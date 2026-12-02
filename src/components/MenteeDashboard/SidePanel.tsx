@@ -95,15 +95,15 @@ export function SidePanel({ mentor, handbook }: { mentor: AssignedMentor; handbo
                     <GraduationCap className="h-5 w-5" />
                 </span>
                 <div>
-                    <p className="text-sm font-semibold text-gray-900">Need to certify a clinical skill?</p>
+                    <p className="text-sm font-semibold text-gray-900">Need mentorship verification?</p>
                     <p className="mt-1 text-xs text-gray-700">
-                        Finish the module quiz, then ask your mentor to verify your skill.
+                        Finish the module quiz, then connect with your mentor for clinical guidance.
                     </p>
                     <Link
-                        href="/clinical-skills"
+                        href="/my-mentor"
                         className="mt-2 inline-block text-xs font-semibold text-[#194611] hover:underline"
                     >
-                        Go to Clinical Skills ›
+                        View My Mentor ›
                     </Link>
                 </div>
             </section>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import type { SubmitEvent } from "react";
 
@@ -282,15 +282,21 @@ export function useMessaging(role: MessagingRole) {
       // Fallback: fetch users of the other role if contacts list requires active assignment
       try {
         const queryRole = role === "mentor" ? "mentee" : "mentor";
-        const res = await apiRequest<any>(`/users?role=${queryRole}&limit=30`);
-        const userList = res?.users || res?.data?.users || res?.data || [];
+        const res = await apiRequest<{
+          users?: Array<Record<string, unknown>>;
+          data?: { users?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>;
+        }>(`/users?role=${queryRole}&limit=30`);
+        const nestedData = res?.data;
+        const userList = Array.isArray(nestedData)
+          ? nestedData
+          : nestedData?.users || res?.users || [];
         if (Array.isArray(userList) && userList.length > 0) {
           setContacts(
-            userList.map((u: any) => ({
+            userList.map((u) => ({
               id: Number(u.id),
-              full_name: u.full_name || u.name || `${queryRole} #${u.id}`,
+              full_name: String(u.full_name || u.name || `${queryRole} #${u.id}`),
               role: queryRole,
-              avatar_url: u.avatar_url || null,
+              avatar_url: typeof u.avatar_url === "string" ? u.avatar_url : null,
             }))
           );
         }
@@ -593,38 +599,74 @@ export function useMessaging(role: MessagingRole) {
     }
   }
 
-  async function startConversationWithContact(participantId: number) {
+  const startConversationWithContact = useCallback(
+    async (participantId: number) => {
+      if (!Number.isSafeInteger(participantId) || participantId <= 0) return;
+      setCreating(true);
+      setError(null);
+      try {
+        const item = await apiRequest<ApiConversation>(
+          "/messages/conversations",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              participantIds: [participantId],
+              type: "direct",
+            }),
+          },
+        );
+        const conversation = mapConversation(item, role, currentUserId);
+        setConversations((current) => [
+          conversation,
+          ...current.filter((existing) => existing.id !== conversation.id),
+        ]);
+        setLoadingMessages(true);
+        setSelectedId(conversation.id);
+        setIsComposing(false);
+        setShowChat(true);
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Could not start conversation.",
+        );
+      } finally {
+        setCreating(false);
+      }
+    },
+    [apiRequest, currentUserId, role],
+  );
+
+  // Auto-open or start direct conversation when navigated with ?participantId=<id>
+  const handledParticipantRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (sessionStatus !== "authenticated" || loading) return;
+
+    const params = new URLSearchParams(window.location.search);
+    const rawId = params.get("participantId");
+    if (!rawId || handledParticipantRef.current === rawId) return;
+
+    const participantId = Number(rawId);
     if (!Number.isSafeInteger(participantId) || participantId <= 0) return;
-    setCreating(true);
-    setError(null);
-    try {
-      const item = await apiRequest<ApiConversation>(
-        "/messages/conversations",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            participantIds: [participantId],
-            type: "direct",
-          }),
-        },
-      );
-      const conversation = mapConversation(item, role, currentUserId);
-      setConversations((current) => [
-        conversation,
-        ...current.filter((existing) => existing.id !== conversation.id),
-      ]);
-      setLoadingMessages(true);
-      setSelectedId(conversation.id);
-      setIsComposing(false);
-      setShowChat(true);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not start conversation.",
-      );
-    } finally {
-      setCreating(false);
-    }
-  }
+
+    handledParticipantRef.current = rawId;
+    let active = true;
+    const initDirectChat = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      await startConversationWithContact(participantId);
+      if (!active) return;
+      const nextParams = new URLSearchParams(window.location.search);
+      nextParams.delete("participantId");
+      const query = nextParams.toString();
+      const cleanUrl = query ? `${window.location.pathname}?${query}` : window.location.pathname;
+      window.history.replaceState({}, "", cleanUrl);
+    };
+    void initDirectChat();
+
+    return () => {
+      active = false;
+    };
+  }, [loading, sessionStatus, startConversationWithContact]);
 
   // Periodic polling for active conversation updates
   useEffect(() => {

@@ -1,4 +1,5 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import {
   Users,
   Activity,
@@ -15,7 +16,18 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 
 export default async function MentorsPage() {
   const session = await getServerSession(authOptions);
-  const facilityId = (session?.user as any)?.facility_id ?? (session?.user as any)?.facilityId;
+  const sessionUser = session?.user as
+    | { role?: string; facility_id?: string | number; facilityId?: string | number }
+    | undefined;
+  const rawRole = String(sessionUser?.role || "").toLowerCase().replace(/[-_\s]/g, "");
+  if (rawRole === "mentee") {
+    redirect("/my-mentor");
+  }
+  if (!rawRole.includes("admin")) {
+    redirect("/dashboard");
+  }
+
+  const facilityId = sessionUser?.facility_id ?? sessionUser?.facilityId;
   const mentors = await getMentors(facilityId);
 
   const totalMentors = mentors.length;
