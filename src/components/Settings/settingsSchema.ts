@@ -1,35 +1,12 @@
 import { z } from "zod";
-
-export const REGIONS = [
-    "Addis Ababa",
-    "Afar",
-    "Amhara",
-    "Benishangul-Gumuz",
-    "Central Ethiopia",
-    "Dire Dawa",
-    "Gambela",
-    "Harari",
-    "Oromia",
-    "Sidama",
-    "Somali",
-    "South Ethiopia",
-    "South West Ethiopia",
-    "Tigray",
-] as const;
+import { zodEmail, zodPhone, zodName } from "@/lib/validators";
 
 export const profileSchema = z.object({
-    fullName: z.string().trim().min(3, "Full name is required"),
+    fullName: zodName("Full name", 3),
     position: z.string().trim().min(2, "Position is required"),
-    email: z.string().trim().min(1, "Email is required").email("Enter a valid email address"),
-    phone: z
-        .string()
-        .trim()
-        .min(1, "Phone number is required")
-        .regex(/^\+?[\d\s-]{7,18}$/, "Enter a valid phone number"),
-    facilityName: z.string().trim().min(2, "Facility name is required"),
-    region: z.string().min(1, "Select a region"),
-    zone: z.string().trim().min(1, "Zone / sub-county is required"),
-    woreda: z.string().trim().min(1, "Woreda / ward is required"),
+    email: zodEmail,
+    phone: zodPhone,
+    facilityName: z.string().trim().optional(),
 });
 
 export type ProfileFormValues = z.infer<typeof profileSchema>;

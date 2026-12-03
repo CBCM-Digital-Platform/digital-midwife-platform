@@ -1,4 +1,5 @@
 import { apiClient } from "@/lib/api-client";
+import { ENDPOINTS } from "@/services/endpoints";
 import type {
   AppNotification,
   NotificationCategory,
@@ -69,124 +70,6 @@ export function setLocalAllRead(role?: string, value: boolean = true) {
   }
 }
 
-// Fallback operational notifications tailored to roles
-export function getFallbackNotifications(role?: string): AppNotification[] {
-  const isSuperAdmin =
-    (role || "").toLowerCase().includes("super") ||
-    ((role || "").toLowerCase().includes("admin") && !(role || "").toLowerCase().includes("facility"));
-
-  const now = Date.now();
-  const formatPast = (minutesAgo: number) => new Date(now - minutesAgo * 60 * 1000).toISOString();
-
-  if (isSuperAdmin) {
-    return [
-      {
-        id: "notif-sa-1",
-        title: "National Facility Reporting Compliance Update",
-        message: "Quarterly facility audit report has been compiled. 11 of 12 accredited hospitals have submitted on-time mentorship reports.",
-        type: "success",
-        category: "compliance",
-        isRead: false,
-        createdAt: formatPast(15),
-        actionUrl: "/reports",
-      },
-      {
-        id: "notif-sa-2",
-        title: "Facility Accreditation Pending Verification",
-        message: "New accreditation profile submitted for 'Gisenyi District Hospital'. Review facility license and appointed administrator credentials.",
-        type: "warning",
-        category: "facility",
-        isRead: false,
-        createdAt: formatPast(120),
-        actionUrl: "/facilities",
-      },
-      {
-        id: "notif-sa-3",
-        title: "Clinical Thematic Domain Synchronized",
-        message: "Curricular competencies for 'Maternal & Neonatal Emergency Care' have been synchronized across all regional teaching hospitals.",
-        type: "info",
-        category: "thematic",
-        isRead: true,
-        createdAt: formatPast(360),
-        actionUrl: "/thematic-areas",
-      },
-      {
-        id: "notif-sa-4",
-        title: "New Facility Administrator Appointed",
-        message: "Dr. Jean-Paul Mugabo was designated as Facility Administrator for Butare University Teaching Hospital.",
-        type: "info",
-        category: "governance",
-        isRead: true,
-        createdAt: formatPast(1440),
-        actionUrl: "/facility-admins",
-      },
-      {
-        id: "notif-sa-5",
-        title: "System Maintenance Scheduled",
-        message: "Platform infrastructure maintenance scheduled for Sunday at 02:00 AM UTC. Estimated downtime is 15 minutes.",
-        type: "system",
-        category: "system",
-        isRead: true,
-        createdAt: formatPast(2880),
-      },
-    ];
-  }
-
-  // Facility Admin Fallbacks
-  return [
-    {
-      id: "notif-fa-1",
-      title: "New Clinical Assessment Submissions",
-      message: "3 resident midwives submitted procedural clinical competency assessments for neonatal resuscitation requiring mentor review.",
-      type: "info",
-      category: "assessment",
-      isRead: false,
-      createdAt: formatPast(25),
-      actionUrl: "/mentees",
-    },
-    {
-      id: "notif-fa-2",
-      title: "Mentorship Cycle Term Milestone",
-      message: "Active Mentorship Cycle Term 1 reaches mid-phase evaluation in 5 days. Verify mentor-mentee pairing progress.",
-      type: "warning",
-      category: "cycle",
-      isRead: false,
-      createdAt: formatPast(180),
-      actionUrl: "/cycles",
-    },
-    {
-      id: "notif-fa-3",
-      title: "New Midwife Mentor Onboarded",
-      message: "Sister Agnes Mukamana was successfully added to the facility preceptor roster with 'Pediatric Emergency ICU' domain certification.",
-      type: "success",
-      category: "mentorship",
-      isRead: true,
-      createdAt: formatPast(720),
-      actionUrl: "/mentors",
-    },
-    {
-      id: "notif-fa-4",
-      title: "Mentorship Pairing Capacity Alert",
-      message: "Preceptor Dr. Beatrice Uwase has reached maximum capacity of 6 assigned mentees for the current cycle.",
-      type: "warning",
-      category: "mentorship",
-      isRead: true,
-      createdAt: formatPast(1440),
-      actionUrl: "/assignments",
-    },
-    {
-      id: "notif-fa-5",
-      title: "Facility Monthly Report Generated",
-      message: "Hospital clinical mentorship performance summary for the previous month is available for download.",
-      type: "info",
-      category: "compliance",
-      isRead: true,
-      createdAt: formatPast(2880),
-      actionUrl: "/reports",
-    },
-  ];
-}
-
 function normalizeNotification(raw: any, role?: string): AppNotification {
   const id = String(raw?.id ?? raw?._id ?? "");
   const isReadRaw =
@@ -199,17 +82,51 @@ function normalizeNotification(raw: any, role?: string): AppNotification {
   const type = (raw?.type ?? raw?.notification_type ?? "info").toLowerCase() as NotificationType;
   const category = (raw?.category ?? raw?.entity_type ?? "general").toLowerCase() as NotificationCategory;
 
+  let actionUrl = raw?.action_url ?? raw?.actionUrl ?? raw?.link ?? undefined;
+
+  // Auto-resolve actionUrl from backend reference fields or notification type
+  if (!actionUrl) {
+    const refType = String(raw?.referenceType ?? raw?.reference_type ?? "").toLowerCase();
+    const refId =
+      raw?.referenceId ??
+      raw?.reference_id ??
+      raw?.data?.conversationId ??
+      raw?.data?.conversation_id ??
+      raw?.data?.userId ??
+      raw?.data?.senderId;
+    const rawType = String(raw?.type ?? raw?.notification_type ?? "").toLowerCase();
+
+    if ((refType === "conversation" || refType === "message") && refId) {
+      actionUrl = `/messaging?conversationId=${refId}`;
+    } else if (refType === "user" && refId) {
+      actionUrl = `/messaging?userId=${refId}`;
+    } else if (rawType === "message_received" || rawType.includes("message")) {
+      actionUrl = refId ? `/messaging?conversationId=${refId}` : "/messaging";
+    } else if (rawType.includes("assessment")) {
+      actionUrl = refId ? `/my-assessments/${refId}` : "/my-assessments";
+    } else if (rawType.includes("module") || rawType.includes("learning")) {
+      actionUrl = refId ? `/learning/modules/${refId}` : "/learning";
+    }
+  }
+
+  const title =
+    raw?.title ??
+    raw?.subject ??
+    (type.includes("message") ? "New message" : "Notification");
+
+  const message = raw?.message ?? raw?.body ?? raw?.content ?? "";
+
   return {
     id,
     userId: raw?.user_id ?? raw?.userId,
-    title: raw?.title ?? raw?.subject ?? "Notification",
-    message: raw?.message ?? raw?.body ?? raw?.content ?? "",
+    title,
+    message,
     type: ["info", "success", "warning", "alert", "system"].includes(type) ? type : "info",
-    category: category || "general",
+    category: category || (type.includes("message") ? "mentorship" : "general"),
     isRead,
     createdAt: raw?.created_at ?? raw?.createdAt ?? new Date().toISOString(),
     readAt: raw?.read_at ?? raw?.readAt ?? null,
-    actionUrl: raw?.action_url ?? raw?.actionUrl ?? raw?.link ?? undefined,
+    actionUrl,
     data: raw?.data,
   };
 }
@@ -219,8 +136,13 @@ function normalizeNotification(raw: any, role?: string): AppNotification {
  * Lists the authenticated user's notifications.
  */
 export async function getNotifications(role?: string): Promise<AppNotification[]> {
+  const resultList: AppNotification[] = [];
+  const deletedIds = getLocalDeletedIds();
+  const localReadIds = getLocalReadIds();
+  const allRead = isLocalAllRead(role);
+
   try {
-    const res = await apiClient.get<any>("/api/v1/notifications");
+    const res = await apiClient.get<any>(ENDPOINTS.NOTIFICATIONS.BASE);
     const rawList = Array.isArray(res?.data)
       ? res.data
       : Array.isArray(res?.notifications)
@@ -230,24 +152,49 @@ export async function getNotifications(role?: string): Promise<AppNotification[]
       : [];
 
     if (rawList.length > 0) {
-      const deletedIds = getLocalDeletedIds();
-      return rawList
-        .map((item: any) => normalizeNotification(item, role))
-        .filter((n: AppNotification) => !deletedIds.has(n.id));
+      for (const item of rawList) {
+        const n = normalizeNotification(item, role);
+        if (!deletedIds.has(n.id)) {
+          resultList.push(n);
+        }
+      }
     }
   } catch (err) {
-    // Backend notifications request failed or table empty, fall back to tailored operational notifications
+    // Backend notifications request failed or table empty
   }
 
-  // Use role-tailored notifications with local state applied
-  const fallbacks = getFallbackNotifications(role);
-  const deletedIds = getLocalDeletedIds();
-  const localReadIds = getLocalReadIds();
-  const allRead = isLocalAllRead(role);
+  // Also check active conversations with unread messages to guarantee message notifications appear
+  try {
+    const { getConversations } = await import("@/services/messages.service");
+    const conversations = await getConversations().catch(() => []);
+    for (const conv of conversations) {
+      if ((conv.unreadCount ?? 0) > 0) {
+        const notifId = `msg-conv-${conv.id}`;
+        if (
+          !deletedIds.has(notifId) &&
+          !resultList.some((n) => n.actionUrl?.includes(`conversationId=${conv.id}`))
+        ) {
+          const partner = conv.participants?.find((p) => p.role !== role) || conv.participants?.[0];
+          const name = partner?.fullName || "Mentorship Partner";
+          const isRead = allRead || localReadIds.has(notifId);
+          resultList.unshift({
+            id: notifId,
+            title: `New message from ${name}`,
+            message: conv.lastMessage?.content || "You received a new direct message.",
+            type: "info",
+            category: "mentorship",
+            isRead,
+            createdAt: conv.lastMessageAt || conv.updatedAt || new Date().toISOString(),
+            actionUrl: `/messaging?conversationId=${conv.id}&name=${encodeURIComponent(name)}`,
+          });
+        }
+      }
+    }
+  } catch {
+    // Non-critical, ignore
+  }
 
-  return fallbacks
-    .filter((n: AppNotification) => !deletedIds.has(n.id))
-    .map((n) => (allRead || localReadIds.has(n.id) ? { ...n, isRead: true } : n));
+  return resultList;
 }
 
 /**
@@ -256,7 +203,7 @@ export async function getNotifications(role?: string): Promise<AppNotification[]
  */
 export async function getUnreadCount(role?: string): Promise<number> {
   try {
-    const res = await apiClient.get<any>("/api/v1/notifications/unread-count");
+    const res = await apiClient.get<any>(ENDPOINTS.NOTIFICATIONS.UNREAD_COUNT);
     const count =
       res?.data?.unread_count ??
       res?.data?.count ??
@@ -281,16 +228,14 @@ export async function getUnreadCount(role?: string): Promise<number> {
  */
 export async function markAllNotificationsAsRead(role?: string): Promise<{ success: boolean }> {
   try {
-    await apiClient.patch("/api/v1/notifications/read-all", {});
+    await apiClient.patch(ENDPOINTS.NOTIFICATIONS.READ_ALL, {});
   } catch (err) {
     // Fall through to local persistence
   }
 
-  // Update local storage for all items of this role
+  // Update local storage for this role
   if (typeof window !== "undefined") {
     setLocalAllRead(role, true);
-    const fallbacks = getFallbackNotifications(role);
-    fallbacks.forEach((n) => saveLocalReadId(n.id));
   }
 
   return { success: true };
@@ -302,7 +247,7 @@ export async function markAllNotificationsAsRead(role?: string): Promise<{ succe
  */
 export async function markNotificationAsRead(id: string): Promise<{ success: boolean }> {
   try {
-    await apiClient.patch(`/api/v1/notifications/${id}/read`, {});
+    await apiClient.patch(ENDPOINTS.NOTIFICATIONS.READ(id), {});
   } catch (err) {
     // Fall through to local persistence
   }
@@ -317,7 +262,7 @@ export async function markNotificationAsRead(id: string): Promise<{ success: boo
  */
 export async function deleteNotification(id: string): Promise<{ success: boolean }> {
   try {
-    await apiClient.delete(`/api/v1/notifications/${id}`);
+    await apiClient.delete(ENDPOINTS.NOTIFICATIONS.DETAIL(id));
   } catch (err) {
     // Fall through to local persistence
   }

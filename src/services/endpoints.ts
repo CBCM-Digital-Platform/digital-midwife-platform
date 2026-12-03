@@ -19,14 +19,25 @@ export const ENDPOINTS = {
     BASE: "/api/v1/facilities",
     DETAIL: (id: string | number) => `/api/v1/facilities/${id}`,
   },
+  THEMATIC_AREAS: {
+    BASE: "/api/v1/thematic-areas",
+    DETAIL: (id: string | number) => `/api/v1/thematic-areas/${id}`,
+  },
   ASSESSMENTS: {
     BASE: "/api/v1/assessments",
     DETAIL: (id: string | number) => `/api/v1/assessments/${id}`,
     FINALIZE: (id: string | number) => `/api/v1/assessments/${id}/finalize`,
     REVIEW: (id: string | number) => `/api/v1/assessments/${id}/review`,
     CRITERIA_SCORES: (id: string | number) => `/api/v1/assessments/${id}/criteria-scores`,
+    THEORY_SCORE: (id: string | number) => `/api/v1/assessments/${id}/theory-score`,
     CHECKLIST_ITEMS: (id: string | number) => `/api/v1/assessments/${id}/checklist-items`,
     EVIDENCE: (id: string | number) => `/api/v1/assessments/${id}/evidence`,
+    PRACTICAL_RESULT: (id: string | number) => `/api/v1/assessments/${id}/practical-result`,
+    SYNC_THEORY: (id: string | number) => `/api/v1/assessments/${id}/sync-theory`,
+    SYNC_CRITERIA: (id: string | number) => `/api/v1/assessments/${id}/sync-criteria`,
+    CERTIFICATE_ELIGIBILITY: (id: string | number) => `/api/v1/assessments/${id}/certificate-eligibility`,
+    PASSING_RULES: "/api/v1/assessment-passing-rules",
+    PASSING_RULE: (id: string | number) => `/api/v1/assessment-passing-rules/${id}`,
   },
   MESSAGES: {
     CONVERSATIONS: "/api/v1/messages/conversations",
@@ -37,19 +48,30 @@ export const ENDPOINTS = {
     READ: (id: string | number) => `/api/v1/messages/conversations/${id}/read`,
     CONTACTS: "/api/v1/messages/contacts",
   },
+  NOTIFICATIONS: {
+    BASE: "/api/v1/notifications",
+    UNREAD_COUNT: "/api/v1/notifications/unread-count",
+    READ_ALL: "/api/v1/notifications/read-all",
+    READ: (id: string | number) => `/api/v1/notifications/${id}/read`,
+    DETAIL: (id: string | number) => `/api/v1/notifications/${id}`,
+  },
   RESOURCES: {
     BASE: "/api/v1/resources",
     DETAIL: (id: string | number) => `/api/v1/resources/${id}`,
-    GRANT_MENTOR: (id: string | number) => `/api/v1/hierarchical-resources/${id}/grant-mentor`,
-    ASSIGN_MENTEE: (id: string | number) => `/api/v1/hierarchical-resources/${id}/assign-mentee`,
+    CONTENT: (id: string | number) => `/api/v1/resources/${id}/content`,
+    ASSIGN_MENTEE: (resourceId: string | number, menteeId: string | number) =>
+      `/api/v1/resources/${resourceId}/mentees/${menteeId}`,
+    REVOKE_MENTEE: (resourceId: string | number, menteeId: string | number) =>
+      `/api/v1/resources/${resourceId}/mentees/${menteeId}`,
+    GRANT_MENTOR: (id: string | number) => `/api/v1/resources/${id}`,
   },
   HIERARCHICAL_RESOURCES: {
-    BASE: "/api/v1/hierarchical-resources",
-    DETAIL: (id: string | number) => `/api/v1/hierarchical-resources/${id}`,
-    GRANT_FACILITIES: (id: string | number) => `/api/v1/hierarchical-resources/${id}`,
-    GRANT_MENTOR: (id: string | number) => `/api/v1/hierarchical-resources/${id}/grant-mentor`,
-    ASSIGN_MENTEE: (id: string | number) => `/api/v1/hierarchical-resources/${id}/assign-mentee`,
-    CONTENT: (id: string | number) => `/api/v1/hierarchical-resources/${id}/content`,
+    BASE: "/api/v1/resources",
+    DETAIL: (id: string | number) => `/api/v1/resources/${id}`,
+    GRANT_FACILITIES: (id: string | number) => `/api/v1/resources/${id}`,
+    GRANT_MENTOR: (id: string | number) => `/api/v1/resources/${id}`,
+    ASSIGN_MENTEE: (id: string | number) => `/api/v1/resources/${id}`,
+    CONTENT: (id: string | number) => `/api/v1/resources/${id}/content`,
   },
   UPLOADS: {
     BASE: "/api/v1/uploads",
@@ -88,5 +110,35 @@ export const ENDPOINTS = {
     MATCHING: "/api/v1/assignments/matching",
     MENTOR_ASSIGNMENTS: (mentorId: string | number) => `/api/v1/assignments/mentors/${mentorId}/assignments`,
     MENTEE_ASSIGNMENTS: (menteeId: string | number) => `/api/v1/assignments/mentees/${menteeId}/assignments`,
+  },
+  LEARNING: {
+    BASE: "/api/v1/learning/modules",
+    DETAIL: (id: string | number) => `/api/v1/learning/modules/${id}`,
+    CONTENTS: (moduleId: string | number) => `/api/v1/learning/modules/${moduleId}/contents`,
+    CONTENT_DETAIL: (moduleId: string | number, contentId: string | number) =>
+      `/api/v1/learning/modules/${moduleId}/contents/${contentId}`,
+    // Mentee module and resource endpoints
+    MY_MODULES: "/api/v1/learning/my/modules",
+    MY_MODULE_DETAIL: (moduleId: string | number) => `/api/v1/learning/my/modules/${moduleId}`,
+    MY_MODULE_PROGRESS: (moduleId: string | number) => `/api/v1/learning/my/modules/${moduleId}/progress`,
+    MY_MODULE_CONTENTS_PROGRESS: (moduleId: string | number) =>
+      `/api/v1/learning/my/modules/${moduleId}/contents/progress`,
+    MY_MODULE_CONTENT_COMPLETE: (moduleId: string | number, contentId: string | number) =>
+      `/api/v1/learning/my/modules/${moduleId}/contents/${contentId}/complete`,
+    MY_MODULE_CONFIRM_COMPLETION: (moduleId: string | number) =>
+      `/api/v1/learning/my/modules/${moduleId}/confirm-completion`,
+    RESOURCES_BY_MODULE: (moduleId: string | number) => `/api/v1/resources?module_id=${moduleId}`,
+    RESOURCE_ASSIGNMENT: (moduleId: string | number, resourceId: string | number) =>
+      `/api/v1/learning/modules/${moduleId}/resources/${resourceId}/assignments`,
+    REVOKE_RESOURCE_ASSIGNMENT: (assignmentId: string | number) =>
+      `/api/v1/learning/resource-assignments/${assignmentId}/revoke`,
+    MENTEE_MODULES: (menteeId: string | number) => `/api/v1/learning/mentees/${menteeId}/modules`,
+    MENTEE_RESOURCES: (menteeId: string | number) => `/api/v1/learning/mentees/${menteeId}/resources`,
+    MY_RESOURCES: "/api/v1/learning/my/resources",
+    MY_RESOURCE_DETAIL: (resourceId: string | number) => `/api/v1/learning/my/resources/${resourceId}`,
+    MY_RESOURCE_CONTENT: (resourceId: string | number) => `/api/v1/learning/my/resources/${resourceId}/content`,
+    MY_RESOURCE_COMPLETE: (resourceId: string | number) => `/api/v1/learning/my/resources/${resourceId}/complete`,
+    QUIZZES: (moduleId: string | number) => `/api/v1/learning/modules/${moduleId}/quizzes`,
+    QUIZ_DETAIL: (quizId: string | number) => `/api/v1/learning/quizzes/${quizId}`,
   },
 } as const;

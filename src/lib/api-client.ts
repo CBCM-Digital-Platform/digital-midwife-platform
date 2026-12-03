@@ -29,6 +29,7 @@ export interface ApiRequestOptions extends Omit<RequestInit, "body"> {
   body?: any;
   token?: string; // Optional manual override
   _isRetry?: boolean;
+  timeout?: number; // Custom timeout in milliseconds
   next?: {
     revalidate?: number | false;
     tags?: string[];
@@ -42,11 +43,44 @@ export interface ApiRequestOptions extends Omit<RequestInit, "body"> {
 let clientCachedToken: string | null = null;
 let clientTokenExpiry = 0;
 let inFlightSessionPromise: Promise<string | null> | null = null;
+const inFlightRefreshes = new Map<string, Promise<string | null>>();
 
 export function clearTokenCache(): void {
   clientCachedToken = null;
   clientTokenExpiry = 0;
   inFlightSessionPromise = null;
+}
+
+async function refreshAccessToken(refreshToken: string): Promise<string | null> {
+  const pendingRefresh = inFlightRefreshes.get(refreshToken);
+  if (pendingRefresh) return pendingRefresh;
+
+  const refreshPromise = (async () => {
+    const baseUrl = (process.env.NEXT_PUBLIC_API_URL || "https://cbcm-backend-tntq.onrender.com").replace(/\/+$/, "");
+    const refreshEndpoint = baseUrl.endsWith("/api/v1")
+      ? `${baseUrl}/auth/refresh-token`
+      : `${baseUrl}/api/v1/auth/refresh-token`;
+    const response = await fetch(refreshEndpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken }),
+    });
+
+    if (!response.ok) return null;
+
+    const data = await response.json().catch(() => null);
+    const payload = data?.data || data;
+    return payload?.accessToken || payload?.token || null;
+  })();
+
+  inFlightRefreshes.set(refreshToken, refreshPromise);
+  try {
+    return await refreshPromise;
+  } finally {
+    if (inFlightRefreshes.get(refreshToken) === refreshPromise) {
+      inFlightRefreshes.delete(refreshToken);
+    }
+  }
 }
 
 /**
@@ -110,7 +144,7 @@ function buildUrl(endpoint: string, params?: Record<string, string | number | bo
   if (/^https?:\/\//i.test(endpoint)) {
     fullUrl = endpoint;
   } else {
-    const rawBase = (process.env.NEXT_PUBLIC_API_URL || "https://cbcm-backend-1.onrender.com/api/v1").replace(/\/+$/, "");
+    const rawBase = (process.env.NEXT_PUBLIC_API_URL || "https://cbcm-backend-tntq.onrender.com/api/v1").replace(/\/+$/, "");
     let cleanEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
 
     // Prevent duplicate `/api/v1` or `/api` if base URL already ends with it
@@ -195,13 +229,34 @@ export async function apiClient<T = any>(
   }
 
   // 4. Execute fetch with safe timeout
-  const signal = fetchOptions.signal || AbortSignal.timeout(12000);
-  const response = await fetch(url, {
-    ...fetchOptions,
-    headers,
-    body: resolvedBody,
-    signal,
-  });
+  const method = (fetchOptions.method || "GET").toUpperCase();
+  const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
+  const defaultTimeout = isMutation ? 60000 : 45000;
+  const timeoutMs = options.timeout || defaultTimeout;
+  const signal = fetchOptions.signal || AbortSignal.timeout(timeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...fetchOptions,
+      headers,
+      body: resolvedBody,
+      signal,
+    });
+  } catch (fetchErr: any) {
+    if (
+      fetchErr?.name === "TimeoutError" ||
+      String(fetchErr?.message || "").toLowerCase().includes("timed out") ||
+      String(fetchErr?.message || "").toLowerCase().includes("signal")
+    ) {
+      throw new ApiError(
+        "The server took too long to respond. The backend may be cold-starting or busy. Please try submitting again.",
+        504,
+        { code: "TIMEOUT", message: fetchErr?.message }
+      );
+    }
+    throw fetchErr;
+  }
 
   // 5. Handle HTTP errors
   if (!response.ok) {
@@ -227,30 +282,13 @@ export async function apiClient<T = any>(
         }
 
         if (refreshToken) {
-          const baseUrl = (process.env.NEXT_PUBLIC_API_URL || "https://cbcm-backend-1.onrender.com").replace(/\/+$/, "");
-          const refreshEndpoint = baseUrl.endsWith("/api/v1")
-            ? `${baseUrl}/auth/refresh-token`
-            : `${baseUrl}/api/v1/auth/refresh-token`;
-
-          const refreshRes = await fetch(refreshEndpoint, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ refreshToken }),
-          });
-
-          if (refreshRes.ok) {
-            const data = await refreshRes.json().catch(() => null);
-            const payload = data?.data || data;
-            const freshAccessToken = payload?.accessToken || payload?.token;
-            if (freshAccessToken) {
-              return apiClient<T>(endpoint, {
-                ...options,
-                _isRetry: true,
-                token: freshAccessToken,
-              });
-            }
+          const freshAccessToken = await refreshAccessToken(refreshToken);
+          if (freshAccessToken) {
+            return apiClient<T>(endpoint, {
+              ...options,
+              _isRetry: true,
+              token: freshAccessToken,
+            });
           }
         }
       } catch {
@@ -323,6 +361,37 @@ apiClient.patch = <T = any>(endpoint: string, body?: any, options?: Omit<ApiRequ
 
 apiClient.delete = <T = any>(endpoint: string, options?: Omit<ApiRequestOptions, "method" | "body">) => {
   return apiClient<T>(endpoint, { ...options, method: "DELETE" });
+};
+
+/** GET a protected binary response while preserving the same API URL and auth handling. */
+apiClient.getBlob = async (endpoint: string, options: Omit<ApiRequestOptions, "method" | "body"> = {}) => {
+  const { params, token: explicitToken, headers: customHeaders, ...fetchOptions } = options;
+  const url = buildUrl(endpoint, params);
+  const headers = new Headers(customHeaders);
+  const token = explicitToken || (await resolveAccessToken());
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  const response = await fetch(url, {
+    ...fetchOptions,
+    method: "GET",
+    headers,
+    signal: fetchOptions.signal || AbortSignal.timeout(options.timeout || 45000),
+  });
+
+  if (!response.ok) {
+    let message = `API request failed with status ${response.status}`;
+    try {
+      const data = await response.json();
+      message = data?.error?.message || data?.message || message;
+    } catch {
+      // Keep the status-based message for non-JSON responses.
+    }
+    throw new ApiError(message, response.status);
+  }
+
+  return response.blob();
 };
 
 export default apiClient;

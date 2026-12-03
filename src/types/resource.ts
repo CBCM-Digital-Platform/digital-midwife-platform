@@ -20,7 +20,16 @@ export interface Resource {
   url: string; // "#" until the backend provides a file or video link
 }
 
-export type AdminResourceType = "document" | "video" | "link";
+export type AdminResourceType = "document" | "video" | "link" | "audio" | "presentation";
+
+export type LearningMaterialCategory =
+  | "PARTICIPANT_MANUAL"
+  | "POWERPOINT_PRESENTATION"
+  | "FACILITATOR_GUIDE"
+  | "EXAMINATION"
+  | "ANSWER_KEY";
+
+export type LearningExaminationStage = "PRETEST" | "POST_TEST";
 
 export interface AdminResource {
   id: string;
@@ -33,6 +42,11 @@ export interface AdminResource {
   fileSizeMb?: number;
   thematicAreaId?: number | string;
   thematicAreaName?: string;
+  moduleId?: number | string;
+  isLearningModule?: boolean;
+  category?: LearningMaterialCategory;
+  examinationStage?: LearningExaminationStage;
+  isRequired?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -45,6 +59,10 @@ export interface CreateResourceInput {
   file?: File;
   fileId?: number | string;
   thematicAreaId?: number | string;
+  moduleId?: number | string;
+  category?: LearningMaterialCategory;
+  examinationStage?: LearningExaminationStage;
+  isRequired?: boolean;
 }
 
 export interface UpdateResourceInput {
@@ -55,4 +73,8 @@ export interface UpdateResourceInput {
   file?: File;
   fileId?: number | string;
   thematicAreaId?: number | string;
+  moduleId?: number | string;
+  category?: LearningMaterialCategory;
+  examinationStage?: LearningExaminationStage;
+  isRequired?: boolean;
 }

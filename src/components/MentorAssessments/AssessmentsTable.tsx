@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ArrowUpDown, ChevronDown, Clock, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { MentorAssessment } from "@/types/mentor-assessment";
@@ -7,16 +8,25 @@ export type SortKey = "name" | "date" | "type";
 export type SortState = { key: SortKey; dir: "asc" | "desc" } | null;
 
 function StatusBadge({ a }: { a: MentorAssessment }) {
-    if (a.status === "PENDING") {
+    if (["PENDING", "DRAFT", "IN_REVIEW"].includes(a.status)) {
         return (
             <span className="inline-flex items-center gap-1 rounded-full bg-yellow-100 px-2.5 py-1 text-[11px] font-semibold uppercase text-amber-800">
                 <Clock className="h-3 w-3" />
-                Pending
+                {a.status === "IN_REVIEW" ? "In Review" : a.status === "DRAFT" ? "Draft" : "Pending"}
             </span>
         );
     }
 
     const needsReview = a.status === "NEEDS_REVIEW";
+    const statusLabel = needsReview
+        ? "Needs Review"
+        : a.status === "PASS"
+        ? "Pass"
+        : a.status === "FINALIZED"
+        ? "Finalized"
+        : a.status === "REVIEWED"
+        ? "Reviewed"
+        : "Completed";
     return (
         <span
             className={cn(
@@ -27,7 +37,7 @@ function StatusBadge({ a }: { a: MentorAssessment }) {
             <span
                 className={cn("h-1.5 w-1.5 rounded-full", needsReview ? "bg-red-600" : "bg-[#194611]")}
             />
-            {needsReview ? "Needs Review" : "Pass"}
+            {statusLabel}
             {a.scorePct !== null && ` (${a.scorePct}%)`}
         </span>
     );
@@ -101,7 +111,16 @@ export function AssessmentsTable({
                         rows.map((a) => (
                             <tr
                                 key={a.id}
-                                className={cn("hover:bg-gray-50/80 transition-colors", a.status === "PENDING" && "bg-yellow-50/60")}
+                                onClick={(e) => {
+                                    const target = e.target as HTMLElement;
+                                    if (target.closest("button, a, input, select, textarea")) return;
+                                    onSelectAssessment?.(a);
+                                }}
+                                className={cn(
+                                    "hover:bg-gray-50/80 transition-colors",
+                                    onSelectAssessment && "cursor-pointer",
+                                    ["PENDING", "DRAFT", "IN_REVIEW"].includes(a.status) && "bg-yellow-50/60"
+                                )}
                             >
                                 <td className="px-4 py-4">
                                     <div className="flex items-center gap-3">
@@ -114,25 +133,24 @@ export function AssessmentsTable({
                                 </td>
                                 <td className="px-4 py-4 text-gray-800">{formatSessionDate(a.date)}</td>
                                 <td className="px-4 py-4 text-gray-800">
-                                    <button
-                                        type="button"
-                                        onClick={() => onSelectAssessment && onSelectAssessment(a)}
-                                        className="text-left font-medium hover:text-[#194611] hover:underline"
+                                    <Link
+                                        href={`/my-assessments/${a.id}`}
+                                        className="text-left font-medium text-gray-900 hover:text-[#194611] hover:underline block"
                                     >
                                         {a.type}
-                                    </button>
+                                    </Link>
                                 </td>
                                 <td className="px-4 py-4">
                                     <StatusBadge a={a} />
                                 </td>
                                 <td className="px-6 py-4 text-right">
-                                    <button
-                                        type="button"
-                                        onClick={() => onSelectAssessment && onSelectAssessment(a)}
-                                        className="text-xs font-semibold text-[#194611] hover:underline cursor-pointer"
+                                    <Link
+                                        href={`/my-assessments/${a.id}`}
+                                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#194611] hover:underline"
                                     >
-                                        View
-                                    </button>
+                                        <span>Evaluate</span>
+                                        <span>→</span>
+                                    </Link>
                                 </td>
                             </tr>
                         ))

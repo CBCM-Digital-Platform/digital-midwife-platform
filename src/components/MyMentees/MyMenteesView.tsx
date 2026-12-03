@@ -9,6 +9,7 @@ import {
     FileText,
     LayoutGrid,
     List,
+    Search,
     SlidersHorizontal,
     UserPlus,
     X,
@@ -22,6 +23,7 @@ import { MenteeCards } from "./MenteeCards";
 import { MenteesPagination } from "./MenteesPagination";
 import { AssessmentDetailDialog } from "@/components/MentorAssessments/AssessmentDetailDialog";
 import { getStoredAssessments } from "@/services/mentor-assessments.service";
+import { getMyMentees } from "@/services/my-mentees.service";
 
 const PAGE_SIZE = 4; // comfortably displays entries per page
 const LEVELS: CompetencyLevel[] = ["NOVICE", "QUALIFIED", "ADVANCED"];
@@ -62,11 +64,19 @@ function downloadRoster(rows: MyMentee[]) {
     URL.revokeObjectURL(url);
 }
 
-export function MyMenteesView({ mentees: initialMentees }: { mentees: MyMentee[] }) {
+export function MyMenteesView({
+    mentees: initialMentees,
+    loadError: initialLoadError = null,
+}: {
+    mentees: MyMentee[];
+    loadError?: string | null;
+}) {
     const [mentees, setMentees] = useState<MyMentee[]>(initialMentees);
+    const [loadError, setLoadError] = useState<string | null>(initialLoadError);
     const [facility, setFacility] = useState("ALL");
     const [level, setLevel] = useState("ALL");
     const [assessmentFilter, setAssessmentFilter] = useState("ALL");
+    const [search, setSearch] = useState("");
     const [view, setView] = useState<"list" | "grid">("list");
     const [page, setPage] = useState(1);
 
@@ -82,8 +92,23 @@ export function MyMenteesView({ mentees: initialMentees }: { mentees: MyMentee[]
     const [selectedMentee, setSelectedMentee] = useState<MyMentee | null>(null);
     const [isDetailOpen, setIsDetailOpen] = useState(false);
 
-    // Synchronize stored assessments from localStorage / client events
+    // Synchronize stored assessments and newly assigned mentees from client-side
     useEffect(() => {
+        let isMounted = true;
+        getMyMentees().then((fresh) => {
+            if (isMounted) {
+                setMentees(fresh);
+                setLoadError(null);
+            }
+        }).catch((error) => {
+            console.error("Could not refresh the mentor's assigned mentees:", error);
+            if (isMounted) {
+                setLoadError(
+                    "We could not reach the backend to load your mentees. Check your connection and try again."
+                );
+            }
+        });
+
         const syncStored = () => {
             const stored = getStoredAssessments();
             if (!stored || stored.length === 0) return;
@@ -168,7 +193,13 @@ export function MyMenteesView({ mentees: initialMentees }: { mentees: MyMentee[]
     );
 
     const filtered = useMemo(() => {
+        const query = search.trim().toLowerCase();
         return mentees.filter((m) => {
+            const matchSearch =
+                !query ||
+                [m.name, m.id, m.code].some((value) =>
+                    value.toLowerCase().includes(query)
+                );
             const matchFac = facility === "ALL" || m.facility === facility;
             const matchLevel = level === "ALL" || m.level === level;
 
@@ -181,9 +212,9 @@ export function MyMenteesView({ mentees: initialMentees }: { mentees: MyMentee[]
                 matchAssessment = !m.assignedAssessment;
             }
 
-            return matchFac && matchLevel && matchAssessment;
+            return matchSearch && matchFac && matchLevel && matchAssessment;
         });
-    }, [mentees, facility, level, assessmentFilter]);
+    }, [mentees, search, facility, level, assessmentFilter]);
 
     const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
     const safePage = Math.min(page, totalPages);
@@ -251,7 +282,9 @@ export function MyMenteesView({ mentees: initialMentees }: { mentees: MyMentee[]
                 <div>
                     <h1 className="text-3xl font-bold tracking-tight text-gray-900">My Mentees</h1>
                     <p className="mt-1 text-sm text-gray-600">
-                        Managing {mentees.length} active clinical mentees and tracking their procedural competencies.
+                        {mentees.length === 0
+                            ? "No mentees currently assigned to your mentorship cohort."
+                            : `Managing ${mentees.length} active clinical mentees and tracking their procedural competencies.`}
                     </p>
                 </div>
 
@@ -274,6 +307,34 @@ export function MyMenteesView({ mentees: initialMentees }: { mentees: MyMentee[]
                 </div>
             </div>
 
+            {loadError && (
+                <div
+                    className="flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 sm:flex-row sm:items-center sm:justify-between"
+                    role="alert"
+                >
+                    <p>{loadError}</p>
+                    <button
+                        type="button"
+                        onClick={() => window.location.reload()}
+                        className="shrink-0 rounded-lg bg-red-700 px-3 py-2 font-semibold text-white hover:bg-red-800"
+                    >
+                        Retry
+                    </button>
+                </div>
+            )}
+
+            {mentees.length === 0 && !loadError ? (
+                <div className="rounded-xl border border-dashed border-gray-300 bg-white p-12 text-center space-y-3 shadow-2xs">
+                    <div className="mx-auto w-12 h-12 rounded-full bg-emerald-50 border border-emerald-100 flex items-center justify-center text-[#194611]">
+                        <UserPlus className="w-6 h-6 text-[#194611]" />
+                    </div>
+                    <h3 className="text-base font-semibold text-gray-900">No Mentees Assigned Yet</h3>
+                    <p className="text-sm text-gray-500 max-w-md mx-auto">
+                        Your facility administrator has not assigned any mentees to your clinical cohort yet. Once assignments are created in the system, they will appear here with active procedural competencies.
+                    </p>
+                </div>
+            ) : mentees.length > 0 ? (
+                <>
             {/* Filter Controls Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white p-4 shadow-xs">
                 <div className="flex flex-wrap items-center gap-3">
@@ -281,6 +342,23 @@ export function MyMenteesView({ mentees: initialMentees }: { mentees: MyMentee[]
                         <SlidersHorizontal className="h-4 w-4" />
                         Filters
                     </span>
+                    <div className="relative">
+                        <Search
+                            aria-hidden="true"
+                            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500"
+                        />
+                        <input
+                            type="search"
+                            aria-label="Search mentees by name or ID"
+                            placeholder="Search by name or ID"
+                            value={search}
+                            onChange={(e) => {
+                                setSearch(e.target.value);
+                                setPage(1);
+                            }}
+                            className="w-full rounded-lg border border-gray-200 bg-gray-100 py-2 pl-9 pr-3 text-sm text-gray-800 outline-none placeholder:text-gray-500 focus:border-[#194611] sm:w-56"
+                        />
+                    </div>
                     <select
                         aria-label="Filter by facility"
                         value={facility}
@@ -397,6 +475,8 @@ export function MyMenteesView({ mentees: initialMentees }: { mentees: MyMentee[]
                 onClose={() => setIsDetailOpen(false)}
                 onAssessmentUpdated={handleAssessmentUpdated}
             />
+                </>
+            ) : null}
         </div>
     );
 }

@@ -3,7 +3,9 @@ import type {
     CurriculumSummary,
     MenteeDashboardData,
     ResumeTarget,
+    AssignedMentor,
 } from "@/types/mentee-dashboard";
+import { getAssignedMentors } from "@/services/mentee.service";
 
 const CHAPTERS: Chapter[] = [
     {
@@ -112,8 +114,17 @@ function findResume(chapters: Chapter[]): ResumeTarget | null {
     };
 }
 
-// TODO: replace with a fetch to the backend (the mentee's curriculum, progress, mentor and CPD credits)
 export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
+    let mentors: AssignedMentor[] = [];
+    let mentorLoadError: string | undefined;
+
+    try {
+        mentors = await getAssignedMentors();
+    } catch (error) {
+        console.error("Could not load the mentee's assigned mentors:", error);
+        mentorLoadError = "Unable to load your mentor assignments right now.";
+    }
+
     return {
         chapters: CHAPTERS,
         summary: summarize(CHAPTERS),
@@ -121,13 +132,8 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
         modulePassRate: 100,
         cpdHours: 28.5,
         cpdTarget: 40,
-        mentor: {
-            name: "Dr. Sarah Jenkins",
-            credentials: "CNM",
-            role: "Lead Midwifery Preceptor",
-            openSlots: 3,
-            active: true,
-        },
+        mentors,
+        mentorLoadError,
         handbook: {
             title: "Maternal-Fetal Clinical & Physical Assessment (PDF)",
             details: "36 Pages • 4.2 MB • WHO/ICM compliant",

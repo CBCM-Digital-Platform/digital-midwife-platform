@@ -25,7 +25,8 @@ export interface CycleMentor {
     name: string;
     email?: string;
     phone?: string;
-    profession?: string;
+    highestQualification?: string;
+    thematicArea?: string;
     facility?: string;
     assignedMenteesCount?: number;
     status?: string;
@@ -45,6 +46,7 @@ export interface CycleMentee {
 export interface Cycle {
     id: string;
     name: string;
+    ownerFacilityId?: string | number;
     code?: string;
     description?: string;
     status: CycleStatus;

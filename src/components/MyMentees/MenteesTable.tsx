@@ -1,6 +1,6 @@
 import React from "react";
 import Link from "next/link";
-import { Building2, Clock, CheckCircle2, AlertCircle, FileText, Plus, Eye } from "lucide-react";
+import { Building2, Clock, CheckCircle2, AlertCircle, FileText, Plus, Eye, MessageSquare } from "lucide-react";
 import type { MyMentee } from "@/types/my-mentee";
 import type { MentorAssessment } from "@/types/mentor-assessment";
 import { CompetencyBadge, LastSession, MenteeAvatar, formatSessionDate } from "./MenteeParts";
@@ -42,8 +42,16 @@ export function MenteesTable({ mentees, onSelectAssessment, highlightMenteeId }:
                                 <tr
                                     key={m.id}
                                     id={`mentee-row-${m.id}`}
+                                    onClick={(e) => {
+                                        const target = e.target as HTMLElement;
+                                        if (target.closest("button, a, input, select, textarea")) return;
+                                        if (assigned && onSelectAssessment) {
+                                            onSelectAssessment(assigned, m);
+                                        }
+                                    }}
                                     className={cn(
                                         "transition-colors duration-150 hover:bg-gray-50/80",
+                                        assigned && onSelectAssessment && "cursor-pointer",
                                         isHighlighted && "bg-emerald-50/80 ring-2 ring-emerald-500/30"
                                     )}
                                 >
@@ -116,7 +124,7 @@ export function MenteesTable({ mentees, onSelectAssessment, highlightMenteeId }:
                                             <div className="flex items-center gap-2 text-xs text-gray-500">
                                                 <span>None active</span>
                                                 <Link
-                                                    href={`/my-assessments/new?menteeId=${m.id}`}
+                                                    href={`/my-assessments?menteeId=${m.id}`}
                                                     className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#194611] hover:underline"
                                                 >
                                                     <Plus className="h-3 w-3" />
@@ -133,7 +141,16 @@ export function MenteesTable({ mentees, onSelectAssessment, highlightMenteeId }:
 
                                     {/* 6. Actions */}
                                     <td className="px-6 py-4 text-right">
-                                        <div className="flex items-center justify-end gap-3">
+                                        <div className="flex items-center justify-end gap-2">
+                                            <Link
+                                                href={m.id ? `/messaging?userId=${String(m.id).replace(/\D/g, "") || m.id}&name=${encodeURIComponent(m.name)}` : "/messaging"}
+                                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-gray-200 bg-white text-xs font-semibold text-gray-700 hover:bg-emerald-50 hover:text-[#194611] transition shadow-2xs"
+                                                title={`Send direct message to ${m.name}`}
+                                            >
+                                                <MessageSquare className="h-3.5 w-3.5 text-[#194611]" />
+                                                <span>Message</span>
+                                            </Link>
+
                                             {assigned && onSelectAssessment && (
                                                 <button
                                                     type="button"
@@ -147,8 +164,8 @@ export function MenteesTable({ mentees, onSelectAssessment, highlightMenteeId }:
                                             )}
 
                                             <Link
-                                                href={`/my-assessments/new?menteeId=${m.id}`}
-                                                className="inline-flex items-center gap-1 text-xs font-semibold text-[#194611] hover:underline"
+                                                href={`/my-assessments?menteeId=${m.id}`}
+                                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#194611] hover:bg-[#14380e] text-white text-xs font-semibold transition shadow-2xs"
                                             >
                                                 <span>{assigned ? "Assess Again" : "Assess"}</span>
                                             </Link>

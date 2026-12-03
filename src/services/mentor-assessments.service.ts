@@ -1,11 +1,12 @@
 import { apiClient } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
 import { getMyMentees } from "@/services/my-mentees.service";
-import type { MyMentee } from "@/types/my-mentee";
 import type {
     AssessmentChecklistItem,
     AssessmentCriterionScore,
     AssessmentEvidence,
+    AssessmentPassingRule,
+    AssessmentTypeOption,
     AssessmentStatus,
     MentorAssessment,
     NewAssessmentInput,
@@ -13,19 +14,61 @@ import type {
 
 export const ASSESSMENT_STORAGE_KEY = "cbcm_mentor_assessments_store";
 
-export const ASSESSMENT_TYPES = [
-    "Labor & Delivery Competency",
-    "Postpartum Care Setup",
-    "Fetal Monitoring Basics",
-    "Neonatal Resuscitation",
-    "Antenatal Care Screening",
-    "Infection Prevention & Control",
-    "Partograph Interpretation",
-    "Newborn Care Essentials",
-];
-
 // Memory cache for SSR and in-process synchronization
 let MEMORY_STORE: MentorAssessment[] = [];
+
+type ApiRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): ApiRecord {
+    return value !== null && typeof value === "object" ? value as ApiRecord : {};
+}
+
+function getApiList(value: unknown, keys: string[] = []): ApiRecord[] {
+    const collectionKeys = [
+        "items",
+        "assessments",
+        "cycles",
+        "thematic_areas",
+        "thematicAreas",
+        "results",
+        ...keys,
+    ];
+    let payload: unknown = value;
+    for (let depth = 0; depth < 5; depth += 1) {
+        if (Array.isArray(payload)) return payload.map(asRecord);
+        const record = asRecord(payload);
+        for (const key of collectionKeys) {
+            if (Array.isArray(record[key])) {
+                return (record[key] as unknown[]).map(asRecord);
+            }
+        }
+        const nested = record.data ?? record.result ?? record.payload;
+        if (nested === undefined || nested === payload) break;
+        payload = nested;
+    }
+    throw new Error("The assessments API returned an unexpected list response.");
+}
+
+function unwrap(value: unknown): unknown {
+    let payload = value;
+    for (let depth = 0; depth < 4; depth += 1) {
+        const record = asRecord(payload);
+        const nested = record.data ?? record.result ?? record.payload;
+        if (nested === undefined || nested === payload) return payload;
+        payload = nested;
+    }
+    return payload;
+}
+
+function optionalNumber(value: unknown): number | undefined {
+    if (value === undefined || value === null || value === "") return undefined;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : undefined;
+}
+
+function optionalId(value: unknown): string | number | undefined {
+    return typeof value === "string" || typeof value === "number" ? value : undefined;
+}
 
 export function getStoredAssessments(): MentorAssessment[] {
     if (typeof window === "undefined") {
@@ -63,126 +106,132 @@ export function saveStoredAssessments(items: MentorAssessment[]): void {
     }
 }
 
-export async function getAssessmentTypes(): Promise<string[]> {
-    return ASSESSMENT_TYPES;
+export async function getAssessmentTypes(): Promise<AssessmentTypeOption[]> {
+    const response = await apiClient.get<unknown>("/api/v1/thematic-areas", {
+        params: { page: 1, limit: 100 },
+    });
+    return getApiList(response, ["thematic_areas"])
+        .filter((area) => String(area.status ?? "active").toLowerCase() === "active")
+        .map((area) => ({
+            id: String(area.id ?? ""),
+            name: String(area.name ?? ""),
+        }))
+        .filter((area) => area.id && area.name);
 }
 
 function mapBackendStatus(rawStatus?: string): AssessmentStatus {
     const s = String(rawStatus || "").toLowerCase();
-    if (s === "finalized" || s === "reviewed" || s === "pass") return "PASS";
-    if (s === "in_review" || s === "needs_review") return "NEEDS_REVIEW";
+    if (s === "finalized") return "FINALIZED";
+    if (s === "reviewed") return "REVIEWED";
+    if (s === "in_review") return "IN_REVIEW";
+    if (s === "needs_review") return "NEEDS_REVIEW";
+    if (s === "draft") return "DRAFT";
+    if (s === "pass") return "PASS";
     return "PENDING";
 }
 
 /**
  * Normalizes backend assessment payload to frontend MentorAssessment model.
  */
-export function normalizeAssessment(raw: any): MentorAssessment {
-    if (!raw) return {} as MentorAssessment;
-
+export function normalizeAssessment(value: unknown): MentorAssessment {
+    const raw = asRecord(value);
+    const mentee = asRecord(raw.mentee);
+    const thematicArea = asRecord(raw.thematic_area ?? raw.thematicArea);
     const id = String(raw.id ?? raw._id ?? "");
-    const mentee = raw.mentee || {};
+    if (!id) throw new Error("The assessments API returned an assessment without an ID.");
+
     const menteeId = String(raw.mentee_id ?? raw.menteeId ?? mentee.id ?? "");
-    const menteeName =
-        raw.mentee_name ||
-        raw.menteeName ||
-        mentee.full_name ||
-        mentee.name ||
-        `Mentee #${menteeId || id}`;
-    const menteeTitle =
-        mentee.highest_qualification ||
-        mentee.training_status ||
-        raw.mentee_title ||
-        raw.menteeTitle ||
-        "Resident Midwife";
-
-    const thematicArea = raw.thematic_area || raw.thematicArea || {};
-    const type =
-        thematicArea.name ||
-        raw.type ||
-        raw.title ||
-        "Labor & Delivery Competency";
-
-    const date = raw.created_at
-        ? new Date(raw.created_at).toISOString().slice(0, 10)
-        : raw.date || new Date().toISOString().slice(0, 10);
-
-    const dueDate = raw.due_date || raw.dueDate || date;
-    const status = mapBackendStatus(raw.status);
-
-    const scorePct =
-        raw.aggregate_score !== undefined && raw.aggregate_score !== null
-            ? Number(raw.aggregate_score)
-            : raw.scorePct !== undefined && raw.scorePct !== null
-            ? Number(raw.scorePct)
-            : null;
-
-    const criteriaScores: AssessmentCriterionScore[] = Array.isArray(raw.criteria_scores)
-        ? raw.criteria_scores.map((c: any) => ({
-              id: c.id,
-              criterion: c.criterion || "Clinical Criterion",
-              score: Number(c.score ?? 0),
-          }))
+    const createdAt = String(raw.created_at ?? raw.createdAt ?? "");
+    const parsedDate = createdAt ? new Date(createdAt) : null;
+    const date = parsedDate && !Number.isNaN(parsedDate.getTime())
+        ? parsedDate.toISOString().slice(0, 10)
+        : String(raw.date ?? "");
+    const criteria = Array.isArray(raw.criteria_scores)
+        ? raw.criteria_scores
         : Array.isArray(raw.criteriaScores)
         ? raw.criteriaScores
-        : [
-              { criterion: "Aseptic Technique & Hand Hygiene", score: scorePct ? Math.min(100, scorePct + 5) : 85 },
-              { criterion: "Clinical Patient Communication", score: scorePct ? scorePct : 80 },
-              { criterion: "Procedural Adherence & Safety", score: scorePct ? Math.max(50, scorePct - 4) : 75 },
-          ];
-
-    const checklistItems: AssessmentChecklistItem[] = Array.isArray(raw.checklist_items)
-        ? raw.checklist_items.map((i: any) => ({
-              id: i.id,
-              item: i.item || "Procedural Step",
-              checked: Boolean(i.checked),
-          }))
+        : [];
+    const checklist = Array.isArray(raw.checklist_items)
+        ? raw.checklist_items
         : Array.isArray(raw.checklistItems)
         ? raw.checklistItems
-        : [
-              { item: "Pre-procedure patient explanation and consent", checked: true },
-              { item: "Emergency supplies and medication tray prepared", checked: true },
-              { item: "Immediate postpartum vitals and monitoring documented", checked: status === "PASS" },
-          ];
-
-    const evidence: AssessmentEvidence[] = Array.isArray(raw.evidence)
-        ? raw.evidence.map((e: any) => ({
-              id: e.id,
-              title: e.title || "Clinical Evidence File",
-              file_id: e.file_id ?? e.fileId,
-              fileId: e.file_id ?? e.fileId,
-              url: e.url,
-              created_at: e.created_at,
-          }))
         : [];
+    const evidence = Array.isArray(raw.evidence) ? raw.evidence : [];
+
+    const criteriaScores: AssessmentCriterionScore[] = criteria.map((item) => {
+        const score = asRecord(item);
+        return {
+            id: optionalNumber(score.id),
+            criterion: String(score.criterion ?? ""),
+            score: optionalNumber(score.score) ?? 0,
+        };
+    });
+    const checklistItems: AssessmentChecklistItem[] = checklist.map((item) => {
+        const checklistItem = asRecord(item);
+        return {
+            id: optionalNumber(checklistItem.id),
+            item: String(checklistItem.item ?? ""),
+            checked: Boolean(checklistItem.checked),
+        };
+    });
+    const normalizedEvidence: AssessmentEvidence[] = evidence.map((item) => {
+        const evidenceItem = asRecord(item);
+        const fileId = optionalNumber(evidenceItem.file_id ?? evidenceItem.fileId);
+        return {
+            id: optionalNumber(evidenceItem.id),
+            title: String(evidenceItem.title ?? "Evidence"),
+            file_id: fileId,
+            fileId,
+            url: typeof evidenceItem.url === "string" ? evidenceItem.url : undefined,
+            created_at: typeof evidenceItem.created_at === "string" ? evidenceItem.created_at : undefined,
+        };
+    });
 
     return {
         id,
         menteeId,
-        menteeName,
-        menteeTitle,
+        menteeName: String(
+            raw.mentee_name ??
+            raw.menteeName ??
+            mentee.full_name ??
+            mentee.name ??
+            (menteeId ? `Mentee #${menteeId}` : "Mentee")
+        ),
+        menteeTitle: String(
+            mentee.highest_qualification ??
+            mentee.training_status ??
+            raw.mentee_title ??
+            raw.menteeTitle ??
+            "Resident Midwife"
+        ),
         date,
-        dueDate,
-        type,
-        status,
-        scorePct,
-        instructions:
-            raw.instructions ||
-            raw.feedback ||
-            "Review procedural checklist, emergency equipment setup, and patient triage protocols.",
-        referenceLink: raw.reference_link || raw.referenceLink || "",
-        feedback: raw.feedback || "",
-        attachmentNames: raw.attachmentNames || (evidence.length > 0 ? evidence.map((e) => e.title) : []),
-        createdAt: raw.created_at || raw.createdAt || new Date().toISOString(),
-        facilityId: raw.facility_id ?? raw.facilityId,
-        facilityName: raw.facility?.name,
-        cycleId: raw.cycle_id ?? raw.cycleId,
-        thematicAreaId: raw.thematic_area_id ?? raw.thematicAreaId,
-        thematicAreaName: thematicArea.name,
+        dueDate: typeof raw.due_date === "string" ? raw.due_date : undefined,
+        type: String(thematicArea.name ?? raw.type ?? raw.title ?? "Assessment"),
+        status: mapBackendStatus(String(raw.status ?? "")),
+        scorePct: optionalNumber(raw.aggregate_score ?? raw.scorePct) ?? null,
+        theoryScore: optionalNumber(raw.theory_score ?? raw.theoryScore) ?? null,
+        practicalScore: optionalNumber(raw.practical_score ?? raw.practicalScore) ?? null,
+        instructions: typeof raw.instructions === "string" ? raw.instructions : "",
+        referenceLink: typeof raw.reference_link === "string" ? raw.reference_link : "",
+        feedback: typeof raw.feedback === "string" ? raw.feedback : "",
+        attachmentNames: Array.isArray(raw.attachmentNames)
+            ? raw.attachmentNames.filter((name): name is string => typeof name === "string")
+            : normalizedEvidence.map((item) => item.title),
+        createdAt: createdAt || undefined,
+        facilityId: optionalId(raw.facility_id ?? raw.facilityId),
+        facilityName: typeof asRecord(raw.facility).name === "string"
+            ? String(asRecord(raw.facility).name)
+            : undefined,
+        cycleId: optionalId(raw.cycle_id ?? raw.cycleId),
+        thematicAreaId: optionalId(raw.thematic_area_id ?? raw.thematicAreaId ?? thematicArea.id),
+        thematicAreaName: typeof thematicArea.name === "string" ? thematicArea.name : undefined,
         criteriaScores,
         checklistItems,
-        evidence,
-        prerequisitesMet: raw.prerequisites_met ?? raw.prerequisitesMet ?? true,
+        evidence: normalizedEvidence,
+        prerequisitesMet:
+            typeof (raw.prerequisites_met ?? raw.prerequisitesMet) === "boolean"
+                ? Boolean(raw.prerequisites_met ?? raw.prerequisitesMet)
+                : undefined,
     };
 }
 
@@ -190,142 +239,21 @@ export function normalizeAssessment(raw: any): MentorAssessment {
  * Returns all assessments, fetching from the backend API with fallback to seed data.
  */
 export async function getAssessments(): Promise<MentorAssessment[]> {
-    const stored = getStoredAssessments();
-
-    try {
-        const res = await apiClient.get<any>(`${ENDPOINTS.ASSESSMENTS.BASE}?limit=100`);
-        const rawList = Array.isArray(res?.data)
-            ? res.data
-            : Array.isArray(res)
-            ? res
-            : [];
-
-        if (rawList.length > 0) {
-            const liveAssessments = rawList.map(normalizeAssessment);
-            const liveIds = new Set(liveAssessments.map((a: MentorAssessment) => a.id));
-            // Include client-stored additions that haven't synced yet
-            const unSyncedStored = stored.filter((s) => !liveIds.has(s.id));
-            return [...unSyncedStored, ...liveAssessments];
-
-        }
-    } catch (err) {
-        console.warn("Could not fetch assessments from backend API (using local/seed data):", err);
-    }
-
-    // Seed list fallback
-    const mentees = await getMyMentees();
-    if (mentees.length === 0) return stored;
-
-    const make = (
-        id: string,
-        mentee: MyMentee,
-        date: string,
-        type: string,
-        status: AssessmentStatus,
-        scorePct: number | null,
-        instructions?: string,
-        dueDate?: string
-    ): MentorAssessment => ({
-        id,
-        menteeId: mentee.id,
-        menteeName: mentee.name,
-        menteeTitle: mentee.title,
-        date,
-        dueDate: dueDate || date,
-        type,
-        status,
-        scorePct,
-        instructions: instructions || "Review procedural checklist and clinical case scenarios with mentor.",
-        criteriaScores: [
-            { criterion: "Aseptic Technique & Hand Hygiene", score: scorePct ? Math.min(100, scorePct + 4) : 85 },
-            { criterion: "Clinical Patient Communication", score: scorePct ? scorePct : 80 },
-            { criterion: "Procedural Adherence & Safety", score: scorePct ? Math.max(50, scorePct - 5) : 75 },
-        ],
-        checklistItems: [
-            { item: "Pre-procedure patient explanation and consent", checked: true },
-            { item: "Emergency supplies and oxytocin refrigeration check", checked: true },
-            { item: "Immediate postpartum vitals and monitoring documented", checked: status === "PASS" },
-        ],
+    const res = await apiClient.get<unknown>(ENDPOINTS.ASSESSMENTS.BASE, {
+        params: { limit: 100 },
     });
-
-    const firstThree = [
-        {
-            type: "Labor & Delivery Competency",
-            status: "PASS" as const,
-            score: 92,
-            date: "2023-10-24",
-            instructions: "Conduct normal spontaneous vaginal delivery with active management of 3rd stage.",
-        },
-        {
-            type: "Postpartum Care Setup",
-            status: "PENDING" as const,
-            score: null,
-            date: "2023-11-02",
-            instructions: "Set up delivery room emergency tray, oxytocin refrigeration check, and postpartum triage.",
-        },
-        {
-            type: "Fetal Monitoring Basics",
-            status: "NEEDS_REVIEW" as const,
-            score: 68,
-            date: "2023-09-15",
-            instructions: "Interpret 3 consecutive CTG / Pinard fetal heart sound traces for deceleration signs.",
-        },
-    ] as const;
-
-    const head = firstThree
-        .slice(0, mentees.length)
-        .map((row, i) =>
-            make(
-                `a${i + 1}`,
-                mentees[i],
-                row.date,
-                row.type,
-                row.status,
-                row.score,
-                row.instructions,
-                row.date
-            )
-        );
-
-    const extra = Array.from({ length: 21 }, (_, i) => {
-        const mentee = mentees[(i + 3) % mentees.length];
-        const status: AssessmentStatus =
-            i === 7 || i === 15 ? "PENDING" : i % 6 === 2 ? "NEEDS_REVIEW" : "PASS";
-        const score =
-            status === "PENDING" ? null : status === "PASS" ? 70 + ((i * 7) % 29) : 52 + ((i * 5) % 17);
-        const date = new Date(Date.UTC(2023, 9, 1 + ((i * 3) % 28))).toISOString().slice(0, 10);
-        return make(
-            `a${i + 4}`,
-            mentee,
-            date,
-            ASSESSMENT_TYPES[i % ASSESSMENT_TYPES.length],
-            status,
-            score
-        );
-    });
-
-    const defaultList = [...head, ...extra];
-    const storedIds = new Set(stored.map((s) => s.id));
-    return [...stored, ...defaultList.filter((d) => !storedIds.has(d.id))];
+    return getApiList(res).map(normalizeAssessment);
 }
 
-/**
- * Retrieves a single assessment by ID from the backend API.
- */
 export async function getAssessmentById(id: string | number): Promise<MentorAssessment | null> {
-    try {
-        const res = await apiClient.get<any>(ENDPOINTS.ASSESSMENTS.DETAIL(id));
-        const raw = res?.data ?? res;
-        if (raw && (raw.id || raw.mentee_id)) {
-            return normalizeAssessment(raw);
-        }
-    } catch (e) {
-        console.warn(`Failed to fetch assessment ${id} from API:`, e);
+    const numericId = Number(id);
+    if (!Number.isInteger(numericId) || numericId < 1) {
+        throw new Error("Assessment ID must be a positive integer.");
     }
-
-    // Check stored and fallback list
-    const all = await getAssessments();
-    return all.find((a) => String(a.id) === String(id)) || null;
+    const res = await apiClient.get<unknown>(ENDPOINTS.ASSESSMENTS.DETAIL(numericId));
+    const raw = asRecord(unwrap(res));
+    const assessment = asRecord(raw.assessment ?? raw);
+    return assessment.id !== undefined ? normalizeAssessment(assessment) : null;
 }
 
 /**
@@ -358,111 +286,99 @@ export async function createAssessment(
 ): Promise<MentorAssessment> {
     const mentees = await getMyMentees();
     const mentee = mentees.find((m) => String(m.id) === String(input.menteeId));
+    if (!mentee) {
+        throw new Error("Select a mentee assigned to your account.");
+    }
 
-    // Try resolving current mentor and active cycle
-    let mentorId = 1;
-    let facilityId = Number(input.facilityId || 1);
-    let cycleId = Number(input.cycleId || 1);
+    const menteeId = Number(input.menteeId);
+    if (!Number.isInteger(menteeId) || menteeId < 1) {
+        throw new Error("The selected mentee has an invalid backend ID.");
+    }
+
+    const currentUserResponse = await apiClient.get<unknown>("/api/v1/users/me");
+    const userData = asRecord(unwrap(currentUserResponse));
+    const currentUser = asRecord(userData.user ?? userData.profile ?? userData);
+    const mentorId = Number(currentUser.id);
+    if (!Number.isInteger(mentorId) || mentorId < 1) {
+        throw new Error("The backend did not return a valid mentor ID for your account.");
+    }
+
+    const cycleId = Number(input.cycleId ?? mentee.cycleId);
+    if (!Number.isInteger(cycleId) || cycleId < 1) {
+        throw new Error("The selected mentee has no valid cycle assignment.");
+    }
+
+    const facilityId = Number(input.facilityId ?? mentee.facilityId);
+    if (!Number.isInteger(facilityId) || facilityId < 1) {
+        throw new Error("The selected mentee has no valid facility assignment.");
+    }
+
+    const thematicAreaId = Number(input.thematicAreaId);
+    if (!Number.isInteger(thematicAreaId) || thematicAreaId < 1) {
+        throw new Error("Select a valid thematic area for this assessment.");
+    }
+
+    const response = await apiClient.post<unknown>(ENDPOINTS.ASSESSMENTS.BASE, {
+        mentee_id: menteeId,
+        mentor_id: mentorId,
+        facility_id: facilityId,
+        cycle_id: cycleId,
+        thematic_area_id: thematicAreaId,
+        prerequisites_met: input.prerequisitesMet ?? true,
+    });
+    const createdData = asRecord(unwrap(response));
+    const createdRaw = asRecord(createdData.assessment ?? createdData);
+    if (!createdRaw.id) {
+        throw new Error("The backend created no assessment record in its response.");
+    }
+
+    const created = normalizeAssessment({
+        ...createdRaw,
+        mentee_id: createdRaw.mentee_id ?? menteeId,
+        mentee_name: createdRaw.mentee_name ?? mentee.name,
+        mentee_title: createdRaw.mentee_title ?? mentee.title,
+        facility_id: createdRaw.facility_id ?? facilityId,
+        cycle_id: createdRaw.cycle_id ?? cycleId,
+        thematic_area_id: createdRaw.thematic_area_id ?? thematicAreaId,
+        thematic_area: createdRaw.thematic_area ?? {
+            id: thematicAreaId,
+            name: input.thematicAreaName,
+        },
+    });
 
     try {
-        const [meRes, cyclesRes] = await Promise.all([
-            apiClient.get<any>("/api/v1/users/me").catch(() => null),
-            apiClient.get<any>("/api/v1/mentorship-cycles?limit=5").catch(() => null),
-        ]);
-
-        const me = meRes?.data || meRes;
-        if (me?.id) mentorId = Number(me.id);
-        if (me?.facility_id) facilityId = Number(me.facility_id);
-
-        const cycles = Array.isArray(cyclesRes?.data) ? cyclesRes.data : [];
-        if (cycles.length > 0) {
-            const activeCycle = cycles.find((c: any) => c.status === "active") || cycles[0];
-            if (activeCycle?.id) cycleId = Number(activeCycle.id);
+        if (input.feedback?.trim()) {
+            await apiClient.patch(ENDPOINTS.ASSESSMENTS.DETAIL(created.id), {
+                feedback: input.feedback.trim(),
+            });
         }
-    } catch {
-        // Use defaults
+
+        for (const file of files) {
+            const fileId = await uploadAssessmentEvidenceFile(file);
+            await addAssessmentEvidence(created.id, file.name, fileId);
+        }
+    } catch (error) {
+        if (error instanceof Error) {
+            throw new Error(`Assessment ${created.id} was created, but a follow-up update failed: ${error.message}`);
+        }
+        throw error;
     }
 
-    const numericMenteeId = Number(input.menteeId);
-    let createdBackendId: string | null = null;
+    const updatedStored = [created, ...getStoredAssessments().filter((item) => item.id !== created.id)];
+    saveStoredAssessments(updatedStored);
+    return created;
+}
 
-    // 1. Create on Backend if mentee is numeric
-    if (!isNaN(numericMenteeId)) {
-        try {
-            const payload = {
-                mentee_id: numericMenteeId,
-                mentor_id: mentorId,
-                facility_id: facilityId,
-                cycle_id: cycleId,
-                thematic_area_id: input.thematicAreaId ? Number(input.thematicAreaId) : 1,
-                prerequisites_met: true,
-            };
-
-            const res = await apiClient.post<any>(ENDPOINTS.ASSESSMENTS.BASE, payload);
-            const createdRaw = res?.data ?? res;
-            if (createdRaw?.id) {
-                createdBackendId = String(createdRaw.id);
-
-                // Set initial criteria scores
-                await apiClient.post(ENDPOINTS.ASSESSMENTS.CRITERIA_SCORES(createdRaw.id), {
-                    criteria_scores: [
-                        { criterion: "Aseptic Technique & Hand Hygiene", score: 85 },
-                        { criterion: "Clinical Patient Communication", score: 80 },
-                        { criterion: "Procedural Adherence & Safety", score: 75 },
-                    ],
-                }).catch(() => null);
-
-                // Set initial checklist items
-                await apiClient.post(ENDPOINTS.ASSESSMENTS.CHECKLIST_ITEMS(createdRaw.id), {
-                    checklist_items: [
-                        { item: "Pre-procedure patient explanation and consent", checked: true },
-                        { item: "Emergency supplies and medication tray prepared", checked: true },
-                        { item: "Immediate postpartum vitals and monitoring documented", checked: false },
-                    ],
-                }).catch(() => null);
-            }
-        } catch (apiErr) {
-            console.warn("Backend assessment creation failed, creating local assessment:", apiErr);
-        }
+function requireAssessmentId(id: string | number): number {
+    const numericId = Number(id);
+    if (!Number.isInteger(numericId) || numericId < 1) {
+        throw new Error("Assessment ID must be a positive integer.");
     }
-
-    const today = new Date().toISOString().slice(0, 10);
-    const newAssessment: MentorAssessment = {
-        id: createdBackendId || `assgn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        menteeId: input.menteeId,
-        menteeName: mentee ? mentee.name : `Mentee #${input.menteeId}`,
-        menteeTitle: mentee ? mentee.title : "Resident Midwife",
-        date: today,
-        dueDate: input.dueDate || today,
-        type: input.type,
-        status: "PENDING",
-        scorePct: null,
-        instructions: input.instructions,
-        referenceLink: input.referenceLink || "",
-        feedback: input.feedback || "",
-        attachmentNames: files.map((f) => f.name),
-        createdAt: new Date().toISOString(),
-        criteriaScores: [
-            { criterion: "Aseptic Technique & Hand Hygiene", score: 85 },
-            { criterion: "Clinical Patient Communication", score: 80 },
-            { criterion: "Procedural Adherence & Safety", score: 75 },
-        ],
-        checklistItems: [
-            { item: "Pre-procedure patient explanation and consent", checked: true },
-            { item: "Emergency supplies and medication tray prepared", checked: true },
-            { item: "Immediate postpartum vitals and monitoring documented", checked: false },
-        ],
-    };
-
-    const currentStored = getStoredAssessments();
-    const updated = [newAssessment, ...currentStored];
-    saveStoredAssessments(updated);
-
-    return newAssessment;
+    return numericId;
 }
 
 /**
- * Updates status, score, or review of an assessment in backend and local store.
+ * Submits an official review and, when passed, finalizes the assessment.
  */
 export async function updateAssessmentStatus(
     assessmentId: string,
@@ -470,109 +386,167 @@ export async function updateAssessmentStatus(
     scorePct: number | null = null,
     feedback?: string
 ): Promise<MentorAssessment | null> {
-    const numId = Number(assessmentId);
-
-    if (!isNaN(numId) && numId > 0) {
-        try {
-            // If setting score, update criteria scores or finalize/review
-            if (scorePct !== null) {
-                await apiClient.post(ENDPOINTS.ASSESSMENTS.CRITERIA_SCORES(numId), {
-                    criteria_scores: [
-                        { criterion: "Aseptic Technique & Hand Hygiene", score: Math.min(100, scorePct + 4) },
-                        { criterion: "Clinical Patient Communication", score: scorePct },
-                        { criterion: "Procedural Adherence & Safety", score: Math.max(50, scorePct - 4) },
-                    ],
-                }).catch(() => null);
-            }
-
-            if (status === "PASS") {
-                // Finalize assessment
-                await apiClient.post(ENDPOINTS.ASSESSMENTS.FINALIZE(numId)).catch(async () => {
-                    // If already finalized, review
-                    await apiClient.post(ENDPOINTS.ASSESSMENTS.REVIEW(numId), {
-                        feedback: feedback || "Clinical assessment evaluated and passed by mentor preceptor.",
-                        aggregate_score: scorePct ?? 90,
-                    }).catch(() => null);
-                });
-            } else if (feedback) {
-                await apiClient.patch(ENDPOINTS.ASSESSMENTS.DETAIL(numId), {
-                    feedback,
-                }).catch(() => null);
-            }
-        } catch (e) {
-            console.warn(`Failed to update assessment ${assessmentId} on backend:`, e);
-        }
+    const id = requireAssessmentId(assessmentId);
+    if (status === "PASS" || status === "FINALIZED") {
+        await reviewAssessment(
+            id,
+            feedback ?? "",
+            scorePct ?? undefined
+        );
+        await finalizeAssessment(id);
+    } else if (status === "NEEDS_REVIEW" || status === "IN_REVIEW" || status === "REVIEWED") {
+        await reviewAssessment(id, feedback ?? "", scorePct ?? undefined);
+    } else if (feedback !== undefined && feedback.trim()) {
+        await patchAssessment(id, { feedback });
     }
 
-    const all = await getAssessments();
-    const target = all.find((a) => String(a.id) === String(assessmentId));
-    if (!target) return null;
-
-    const updatedTarget: MentorAssessment = {
-        ...target,
-        status,
-        scorePct: scorePct !== null ? scorePct : target.scorePct,
-        feedback: feedback || target.feedback,
-    };
-
-    const currentStored = getStoredAssessments();
-    const existingIndex = currentStored.findIndex((a) => String(a.id) === String(assessmentId));
-    let newStored: MentorAssessment[];
-    if (existingIndex >= 0) {
-        newStored = [...currentStored];
-        newStored[existingIndex] = updatedTarget;
-    } else {
-        newStored = [updatedTarget, ...currentStored];
+    const updated = await getAssessmentById(id);
+    if (updated) {
+        saveStoredAssessments([
+            updated,
+            ...getStoredAssessments().filter((assessment) => assessment.id !== updated.id),
+        ]);
     }
-
-    saveStoredAssessments(newStored);
-    return updatedTarget;
+    return updated;
 }
 
-/**
- * Updates criteria scores on the backend.
- */
 export async function setAssessmentCriteriaScores(
     assessmentId: string | number,
     scores: AssessmentCriterionScore[]
-): Promise<boolean> {
-    const numId = Number(assessmentId);
-    if (!isNaN(numId) && numId > 0) {
-        try {
-            await apiClient.post(ENDPOINTS.ASSESSMENTS.CRITERIA_SCORES(numId), {
-                criteria_scores: scores.map((s) => ({
-                    criterion: s.criterion,
-                    score: Number(s.score),
-                })),
-            });
-            return true;
-        } catch (err) {
-            console.warn("Failed to set criteria scores on backend:", err);
-        }
-    }
-    return true;
+): Promise<void> {
+    const id = requireAssessmentId(assessmentId);
+    await apiClient.post(ENDPOINTS.ASSESSMENTS.CRITERIA_SCORES(id), {
+        criteria_scores: scores.map((score) => ({
+            criterion: score.criterion,
+            score: Number(score.score),
+        })),
+    });
 }
 
-/**
- * Updates checklist items on the backend.
- */
 export async function setAssessmentChecklistItems(
     assessmentId: string | number,
     items: AssessmentChecklistItem[]
-): Promise<boolean> {
-    const numId = Number(assessmentId);
-    if (!isNaN(numId) && numId > 0) {
-        try {
-            await apiClient.post(ENDPOINTS.ASSESSMENTS.CHECKLIST_ITEMS(numId), {
-                checklist_items: items.map((i) => ({
-                    item: i.item,
-                    checked: Boolean(i.checked),
-                })),
-            });
-            return true;
-        } catch (err) {
-            console.warn("Failed to set checklist items on backend:", err);
-        }
-    }
-    return true;
+): Promise<void> {
+    const id = requireAssessmentId(assessmentId);
+    await apiClient.post(ENDPOINTS.ASSESSMENTS.CHECKLIST_ITEMS(id), {
+        checklist_items: items.map((item) => ({
+            item: item.item,
+            checked: Boolean(item.checked),
+        })),
+    });
 }
+
+export async function setAssessmentTheoryScore(
+    assessmentId: string | number,
+    theoryScore: number
+): Promise<void> {
+    const id = requireAssessmentId(assessmentId);
+    if (!Number.isFinite(theoryScore) || theoryScore < 0 || theoryScore > 100) {
+        throw new Error("Theory score must be between 0 and 100.");
+    }
+    await apiClient.post(ENDPOINTS.ASSESSMENTS.THEORY_SCORE(id), {
+        theory_score: theoryScore,
+    });
+}
+
+export async function setAssessmentPracticalResult(
+    assessmentId: string | number,
+    practicalScore: number,
+    assessmentDate?: string,
+    practicalFeedback?: string
+): Promise<void> {
+    const id = requireAssessmentId(assessmentId);
+    if (!Number.isInteger(practicalScore) || practicalScore < 1 || practicalScore > 5) {
+        throw new Error("Practical score must be between 1 and 5.");
+    }
+    await apiClient.post(ENDPOINTS.ASSESSMENTS.PRACTICAL_RESULT(id), {
+        practical_score: practicalScore,
+        ...(assessmentDate ? { assessment_date: assessmentDate } : {}),
+        ...(practicalFeedback ? { practical_feedback: practicalFeedback } : {}),
+    });
+}
+
+export async function addAssessmentEvidence(
+    assessmentId: string | number,
+    title: string,
+    fileId: number
+): Promise<AssessmentEvidence> {
+    const id = requireAssessmentId(assessmentId);
+    if (!Number.isInteger(fileId) || fileId < 1) {
+        throw new Error("Evidence file ID must be a positive integer.");
+    }
+    const res = await apiClient.post<unknown>(ENDPOINTS.ASSESSMENTS.EVIDENCE(id), {
+        title,
+        file_id: fileId,
+    });
+    const data = asRecord(unwrap(res));
+    const evidence = asRecord(data.evidence ?? data);
+    return {
+        id: typeof evidence.id === "number" ? evidence.id : undefined,
+        title: String(evidence.title ?? title),
+        file_id: Number(evidence.file_id ?? fileId),
+        fileId: Number(evidence.file_id ?? fileId),
+        url: typeof evidence.url === "string" ? evidence.url : undefined,
+        created_at: typeof evidence.created_at === "string" ? evidence.created_at : undefined,
+    };
+}
+
+export async function uploadAssessmentEvidenceFile(file: File): Promise<number> {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("context", "assessment");
+    const response = await apiClient.post<unknown>(ENDPOINTS.UPLOADS.BASE, formData);
+    const data = asRecord(unwrap(response));
+    const uploaded = asRecord(data.file ?? data);
+    const fileId = Number(uploaded.id);
+    if (!Number.isInteger(fileId) || fileId < 1) {
+        throw new Error(`The upload response did not include a valid file ID for "${file.name}".`);
+    }
+    return fileId;
+}
+
+export async function reviewAssessment(
+    assessmentId: string | number,
+    feedback: string,
+    aggregateScore?: number
+): Promise<void> {
+    const id = requireAssessmentId(assessmentId);
+    await apiClient.post(ENDPOINTS.ASSESSMENTS.REVIEW(id), {
+        feedback,
+        ...(aggregateScore !== undefined ? { aggregate_score: aggregateScore } : {}),
+    });
+}
+
+export async function finalizeAssessment(assessmentId: string | number): Promise<void> {
+    const id = requireAssessmentId(assessmentId);
+    await apiClient.post(ENDPOINTS.ASSESSMENTS.FINALIZE(id));
+}
+
+export async function patchAssessment(
+    assessmentId: string | number,
+    data: { feedback?: string; prerequisites_met?: boolean }
+): Promise<void> {
+    const id = requireAssessmentId(assessmentId);
+    await apiClient.patch(ENDPOINTS.ASSESSMENTS.DETAIL(id), data);
+}
+
+export async function syncAssessmentCriteria(assessmentId: string | number): Promise<unknown> {
+    const id = requireAssessmentId(assessmentId);
+    return apiClient.post<unknown>(ENDPOINTS.ASSESSMENTS.SYNC_CRITERIA(id));
+}
+
+export async function syncAssessmentTheory(assessmentId: string | number): Promise<unknown> {
+    const id = requireAssessmentId(assessmentId);
+    return apiClient.post<unknown>(ENDPOINTS.ASSESSMENTS.SYNC_THEORY(id));
+}
+
+export {
+    getAssessmentPassingRules,
+    getAssessmentPassingRuleById,
+    createAssessmentPassingRule,
+    updateAssessmentPassingRule,
+    deactivateAssessmentPassingRule,
+    deleteAssessmentPassingRule,
+    type AssessmentPassingRule,
+    type AssessmentPassingRuleInput,
+} from "@/services/assessment-passing-rules.service";

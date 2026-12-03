@@ -5,6 +5,7 @@ import type {
   AdminResourceType,
   CreateResourceInput,
   UpdateResourceInput,
+  LearningMaterialCategory,
 } from "@/types/resource";
 
 const LOCAL_STORAGE_KEY = "cbcm_admin_resources_cache";
@@ -56,11 +57,15 @@ export function normalizeAdminResource(raw: any): AdminResource {
   const title = String(raw?.title || raw?.name || "Untitled Resource").trim();
   const description = String(raw?.description || raw?.summary || "").trim();
 
-  // Normalize type to "document" | "video" | "link"
+  // Keep the library's display types while preserving the backend classification fields.
   const rawType = String(raw?.type || raw?.kind || "").toLowerCase().trim();
   let type: AdminResourceType = "document";
   if (rawType.includes("video")) {
     type = "video";
+  } else if (rawType.includes("audio")) {
+    type = "audio";
+  } else if (rawType.includes("presentation") || rawType.includes("powerpoint")) {
+    type = "presentation";
   } else if (rawType.includes("link") || rawType.includes("url")) {
     type = "link";
   } else {
@@ -96,6 +101,10 @@ export function normalizeAdminResource(raw: any): AdminResource {
     fileSizeMb,
     thematicAreaId: raw?.thematic_area_id || raw?.thematicAreaId,
     thematicAreaName: raw?.thematicArea?.name || raw?.thematic_area_name,
+    moduleId: raw?.module_id ?? raw?.moduleId ?? raw?.module?.id,
+    category: raw?.category as LearningMaterialCategory | undefined,
+    examinationStage: raw?.examination_stage ?? raw?.examinationStage,
+    isRequired: raw?.is_required ?? raw?.isRequired,
     createdAt,
     updatedAt,
   };
@@ -192,10 +201,7 @@ async function isMockUserSession(): Promise<boolean> {
   }
 }
 
-/**
- * GET /api/v1/resources & /api/v1/hierarchical-resources
- * Fetches real clinical resources directly from the backend database.
- */
+/** GET /api/v1/resources. Visibility is enforced by the backend actor scope. */
 export async function getResources(): Promise<AdminResource[]> {
   const mergedList: AdminResource[] = [];
   const seenIds = new Set<string>();
@@ -225,40 +231,6 @@ export async function getResources(): Promise<AdminResource[]> {
     }
   } catch (err: any) {
     console.warn("Failed to fetch standard resources from backend API:", err?.message || err);
-  }
-
-  // 2. Fetch hierarchical resources
-  try {
-    const hierRes = await apiClient.get<any>(
-      `${ENDPOINTS.HIERARCHICAL_RESOURCES.BASE}?limit=100`
-    ).catch(() => null);
-
-    const hierList = Array.isArray(hierRes?.data)
-      ? hierRes.data
-      : Array.isArray(hierRes?.data?.resources)
-      ? hierRes.data.resources
-      : Array.isArray(hierRes)
-      ? hierRes
-      : [];
-
-    for (const r of hierList) {
-      const norm = normalizeHierarchicalResource(r);
-      if (norm.id && !seenIds.has(norm.id)) {
-        seenIds.add(norm.id);
-        mergedList.push(norm);
-      }
-    }
-  } catch (err: any) {
-    console.warn("Failed to fetch hierarchical resources from backend API:", err?.message || err);
-  }
-
-  // If in browser, merge with custom locally created items
-  if (typeof window !== "undefined") {
-    const stored = getStoredResources();
-    const localCustom = stored.filter(
-      (s: AdminResource) => !seenIds.has(s.id)
-    );
-    return [...localCustom, ...mergedList];
   }
 
   return mergedList;
@@ -295,14 +267,24 @@ export async function createResource(
     }
   }
 
-  const payload = {
+  const parsedModuleId = input.moduleId ? parsePositiveInt(input.moduleId) : null;
+  const backendType = input.type === "document" || input.type === "link" ? "pdf" : input.type;
+  const category = input.category || "PARTICIPANT_MANUAL";
+  const payload: Record<string, any> = {
     title: input.title.trim(),
     description: input.description?.trim() || null,
-    type: input.type,
+    type: backendType,
     file_id: fileId || null,
     url: input.url?.trim() || null,
     thematic_area_id: input.thematicAreaId || null,
+    category,
+    examination_stage: input.examinationStage || null,
+    is_required: input.isRequired ?? !["FACILITATOR_GUIDE", "ANSWER_KEY"].includes(category),
   };
+  if (parsedModuleId) {
+    payload.module_id = parsedModuleId;
+    payload.moduleId = parsedModuleId;
+  }
 
   const isMock = await isMockUserSession();
 
@@ -314,7 +296,7 @@ export async function createResource(
         return normalizeAdminResource(created);
       }
     } catch (err: any) {
-      console.warn("Live backend resource create failed, persisting locally:", err?.message || err);
+      throw err;
     }
   }
 
@@ -377,6 +359,14 @@ export async function updateResource(
   if (fileId !== undefined) payload.file_id = fileId;
   if (input.url !== undefined) payload.url = input.url?.trim() || null;
   if (input.thematicAreaId !== undefined) payload.thematic_area_id = input.thematicAreaId;
+  if (input.category !== undefined) payload.category = input.category;
+  if (input.examinationStage !== undefined) payload.examination_stage = input.examinationStage;
+  if (input.isRequired !== undefined) payload.is_required = input.isRequired;
+  if (input.moduleId !== undefined) {
+    const parsedMod = parsePositiveInt(input.moduleId);
+    payload.module_id = parsedMod;
+    payload.moduleId = parsedMod;
+  }
 
   const isMock = await isMockUserSession();
 
@@ -438,6 +428,29 @@ export async function deleteResource(
   return { success: true };
 }
 
+/** Marks an assigned learner resource complete using the backend progress workflow. */
+export async function completeAssignedResource(resourceId: string | number): Promise<any> {
+  const response = await apiClient.post<any>(ENDPOINTS.LEARNING.MY_RESOURCE_COMPLETE(resourceId));
+  return response?.data ?? response;
+}
+
+/** Downloads an assigned resource through the authenticated mentee endpoint. */
+export async function downloadAssignedResource(resourceId: string | number): Promise<Blob> {
+  return apiClient.getBlob(ENDPOINTS.LEARNING.MY_RESOURCE_CONTENT(resourceId));
+}
+
+/** Opens a protected resource file in a new tab using the current user's token. */
+export async function openResourceInNewTab(resourceId: string | number): Promise<void> {
+  const blob = await apiClient.getBlob(ENDPOINTS.RESOURCES.CONTENT(resourceId));
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+}
+
 /**
  * POST /api/v1/hierarchical-resources/{id}/grant-mentor
  * Grants/assigns a clinical resource to mentors (Facility Admin action).
@@ -446,21 +459,35 @@ export async function assignResourceToMentor(
   resourceId: string | number,
   mentorIds: (string | number)[],
   facilityId?: string | number,
-  instructions?: string
+  instructions?: string,
+  isLearningModule?: boolean
 ): Promise<{ success: boolean; data?: any }> {
   const numericMentorIds = mentorIds
     .map((id) => (isNaN(Number(id)) ? id : Number(id)))
     .filter((id) => id !== undefined && id !== null && id !== "");
   const numericResourceId = isNaN(Number(resourceId)) ? resourceId : Number(resourceId);
 
-  // Single clean mutation request - fail immediately on error without aggressive cascading retries
+  // If in mock session or custom local resource, save assignment locally without hitting live endpoint
+  const isMock = await isMockUserSession();
+  const idStr = String(resourceId);
+  if (isMock || idStr.startsWith("res-custom-") || idStr.startsWith("r")) {
+    saveMentorResourceAssignment({
+      resourceId: String(resourceId),
+      mentorIds: mentorIds.map(String),
+      facilityId: String(facilityId || "1"),
+      instructions,
+      assignedAt: new Date().toISOString(),
+    });
+    return { success: true, data: { granted: numericMentorIds.length, local: true } };
+  }
+
+  // Module visibility is thematic-area based; use only the resource assignment API.
   try {
     const res = await apiClient.post<any>(
       ENDPOINTS.HIERARCHICAL_RESOURCES.GRANT_MENTOR(numericResourceId),
       { mentor_ids: numericMentorIds }
     );
 
-    // Save assignment locally for client-side cohort tracking
     saveMentorResourceAssignment({
       resourceId: String(resourceId),
       mentorIds: mentorIds.map(String),
@@ -471,36 +498,207 @@ export async function assignResourceToMentor(
 
     return { success: true, data: res?.data || res };
   } catch (err: any) {
-    console.warn("Resource assignment failed on server:", err?.message || err);
-    // Fail immediately and gracefully without aggressive retries or cascading fallback loops
+    console.warn("Hierarchical resource assignment failed:", err?.message || err);
+
     throw err;
   }
 }
 
-export async function assignResourceToMentee(
-  resourceId: string | number,
-  menteeIds: (string | number)[]
-): Promise<{ success: boolean; data?: any }> {
-  const numericMenteeIds = menteeIds.map((id) => (isNaN(Number(id)) ? id : Number(id)));
-
-  try {
-    const res = await apiClient.post<any>(
-      ENDPOINTS.HIERARCHICAL_RESOURCES.ASSIGN_MENTEE(resourceId),
-      { mentee_ids: numericMenteeIds }
-    );
-    return { success: true, data: res?.data || res };
-  } catch (err: any) {
-    try {
-      const fallbackRes = await apiClient.post<any>(
-        `/api/v1/resources/${resourceId}/assign-mentee`,
-        { mentee_ids: numericMenteeIds }
-      );
-      return { success: true, data: fallbackRes?.data || fallbackRes };
-    } catch {
-      console.warn("Mentee resource assignment failed on live endpoints:", err?.message || err);
-      throw err;
+function parsePositiveInt(val: any): number | null {
+  if (typeof val === "number" && !isNaN(val) && val > 0) {
+    return Math.floor(val);
+  }
+  if (!val) return null;
+  const str = String(val).trim();
+  const direct = parseInt(str, 10);
+  if (!isNaN(direct) && direct > 0 && String(direct) === str) {
+    return direct;
+  }
+  const match = str.match(/\d+/);
+  if (match) {
+    const extracted = parseInt(match[0], 10);
+    if (!isNaN(extracted) && extracted > 0) {
+      return extracted;
     }
   }
+  return null;
+}
+
+function extractErrorString(err: any): string {
+  if (!err) return "Failed to assign resource to mentee in the database.";
+  if (typeof err === "string") return err;
+  const data = err.data || err.response?.data;
+  if (data) {
+    if (typeof data.message === "string" && data.message) return data.message;
+    if (data.error && typeof data.error.message === "string") return data.error.message;
+    if (typeof data.error === "string" && data.error) return data.error;
+    if (typeof data.detail === "string" && data.detail) return data.detail;
+  }
+  if (typeof err.message === "string" && err.message) return err.message;
+  if (err.status) return `Server returned status ${err.status}`;
+  return "Failed to assign resource to mentee in the database.";
+}
+
+/**
+ * Live Swagger: POST /api/v1/resources/{id}/mentees/{menteeId}
+ * Mentors assign individual resources to actively assigned mentees.
+ */
+export async function assignResourceToMentee(
+  resourceId: string | number,
+  menteeIds: (string | number)[],
+  moduleId?: string | number,
+  resourceData?: any
+): Promise<{ success: boolean; data?: any; message?: string }> {
+  const numericMenteeIds = menteeIds
+    .map((id) => Number(id))
+    .filter((id) => !isNaN(id) && id > 0);
+
+  if (numericMenteeIds.length === 0) {
+    return { success: false, message: "No valid mentee IDs provided." };
+  }
+
+  // 1. Check if in mock user session or custom/mock resource
+  const isMock = await isMockUserSession();
+  const idStr = String(resourceId);
+
+  // Helper to persist assignment in local preceptor cache
+  const storeLocalAssignment = () => {
+    if (typeof window === "undefined") return;
+    try {
+      const storedKey = "cbcm_mentee_resource_assignments";
+      const raw = localStorage.getItem(storedKey);
+      const existing = raw ? JSON.parse(raw) : [];
+      const newEntry = {
+        resourceId: String(resourceId),
+        moduleId: moduleId ? String(moduleId) : undefined,
+        menteeIds: numericMenteeIds.map(String),
+        assignedAt: new Date().toISOString(),
+        resource: resourceData || null,
+      };
+      existing.unshift(newEntry);
+      localStorage.setItem(storedKey, JSON.stringify(existing));
+
+      if (moduleId && resourceData) {
+        const modKey = `cbcm_module_contents_${moduleId}`;
+        const rawMod = localStorage.getItem(modKey);
+        const existingMod = rawMod ? JSON.parse(rawMod) : [];
+        const found = existingMod.some((m: any) => String(m.id) === String(resourceId));
+        if (!found) {
+          existingMod.push(resourceData);
+          localStorage.setItem(modKey, JSON.stringify(existingMod));
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  if (isMock || idStr.startsWith("content-") || idStr.startsWith("res-custom-")) {
+    storeLocalAssignment();
+    return {
+      success: true,
+      message: `Resource successfully assigned to ${numericMenteeIds.length} mentee(s).`,
+      data: { assigned: numericMenteeIds.length, local: true },
+    };
+  }
+
+  // 2. Dispatch to live backend
+  let lastData: any = null;
+  let lastErrorMsg: string | null = null;
+  let successCount = 0;
+
+  const numModId = parsePositiveInt(moduleId);
+  let numResId = parsePositiveInt(resourceId);
+
+  // Intelligent ID Resolution: verify if numResId exists on the backend
+  if (numResId) {
+    try {
+      const checkRes = await apiClient.get<any>(ENDPOINTS.RESOURCES.DETAIL(numResId)).catch(() => null);
+      if (!checkRes || (!checkRes.id && !checkRes.data?.id)) {
+        // Resource was not found by numResId (e.g. old resource was deleted and new one re-uploaded).
+        // Resolve the active resource from the live database:
+        const allRes = await apiClient.get<any>(`${ENDPOINTS.RESOURCES.BASE}?limit=100`).catch(() => null);
+        const rawList = allRes?.data?.data || allRes?.data?.resources || allRes?.data?.items || allRes?.data || allRes;
+        if (Array.isArray(rawList) && rawList.length > 0) {
+          const match = rawList.find((r: any) =>
+            (resourceData?.title && r.title && r.title.trim().toLowerCase() === resourceData.title.trim().toLowerCase()) ||
+            (numModId && (r.module_id === numModId || r.moduleId === numModId))
+          ) || (rawList.length === 1 ? rawList[0] : null);
+
+          if (match && match.id) {
+            numResId = parsePositiveInt(match.id);
+          }
+        }
+      }
+    } catch {
+      // Proceed with numResId
+    }
+  }
+
+  // Pre-emptively ensure resource is linked to this module in the database (sets resources.module_id = numModId)
+  if (numModId && numResId) {
+    try {
+      await apiClient.patch<any>(ENDPOINTS.RESOURCES.DETAIL(numResId), {
+        module_id: numModId,
+        moduleId: numModId,
+      });
+    } catch {
+      // Ignore if current role does not have resource edit permission
+    }
+  }
+
+  for (const menteeId of numericMenteeIds) {
+    let assigned = false;
+    const numMenteeId = parsePositiveInt(menteeId);
+    if (!numMenteeId) continue;
+
+    // A. Live Swagger primary learning module resource assignment endpoint:
+    // POST /api/v1/learning/modules/{moduleId}/resources/{resourceId}/assignments
+    if (numModId && numResId) {
+      try {
+        const modRes = await apiClient.post<any>(
+          ENDPOINTS.LEARNING.RESOURCE_ASSIGNMENT(numModId, numResId),
+          { mentee_id: numMenteeId }
+        );
+        lastData = modRes?.data || modRes;
+        assigned = true;
+        successCount++;
+      } catch (errA: any) {
+        lastErrorMsg = extractErrorString(errA);
+      }
+    }
+
+    // B. Direct resource assignment endpoint:
+    // POST /api/v1/resources/{id}/mentees/{menteeId}
+    if (!assigned && numResId) {
+      try {
+        const res = await apiClient.post<any>(
+          ENDPOINTS.RESOURCES.ASSIGN_MENTEE(numResId, numMenteeId),
+          {}
+        );
+        lastData = res?.data || res;
+        assigned = true;
+        successCount++;
+      } catch (errB: any) {
+        lastErrorMsg = extractErrorString(errB);
+      }
+    }
+  }
+
+  // If live backend assignment failed, return failure so user is alerted to DB authorization issues
+  if (successCount === 0) {
+    console.error("Live backend resource assignment failed:", lastErrorMsg);
+    return {
+      success: false,
+      message: lastErrorMsg || "Failed to assign resource to mentee in the database.",
+    };
+  }
+
+  return {
+    success: true,
+    data: lastData,
+    message: `Resource successfully assigned to ${successCount} mentee(s).`,
+  };
 }
 
 /**
@@ -524,3 +722,4 @@ export async function grantResourceToFacilities(
     throw err;
   }
 }
+

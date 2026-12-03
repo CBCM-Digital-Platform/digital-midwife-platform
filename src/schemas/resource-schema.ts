@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { validateUrl } from "@/lib/validators";
 
 export const resourceTypeOptions = [
   { value: "document", label: "Document (PDF, Manual, Guideline)" },
+  { value: "audio", label: "Audio" },
   { value: "video", label: "Video (Training, Demonstration)" },
-  { value: "link", label: "Link (External Portal, Guideline Registry)" },
+  { value: "presentation", label: "PowerPoint Presentation" },
 ] as const;
 
 export const resourceFormSchema = z
@@ -19,7 +21,7 @@ export const resourceFormSchema = z
       .max(1000, "Description cannot exceed 1000 characters.")
       .optional()
       .or(z.literal("")),
-    type: z.enum(["document", "video", "link"], {
+    type: z.enum(["document", "audio", "video", "presentation", "link"], {
       errorMap: () => ({ message: "Please select a valid resource type." }),
     }),
     url: z
@@ -27,31 +29,17 @@ export const resourceFormSchema = z
       .trim()
       .optional()
       .or(z.literal("")),
+    moduleId: z.string().min(1, "A learning module is required."),
   })
   .superRefine((data, ctx) => {
-    // If resource type is "link", a valid URL or web reference is required
-    if (data.type === "link") {
-      if (!data.url || data.url.trim().length === 0) {
+    if (data.url && data.url.trim().length > 0) {
+      const urlResult = validateUrl(data.url, false);
+      if (!urlResult.valid) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["url"],
-          message: "A destination URL is required for Link resources.",
+          message: urlResult.error || "Please enter a valid web URL.",
         });
-      } else {
-        const trimmed = data.url.trim();
-        // Allow http://, https://, or standard url format
-        const isValidUrl =
-          trimmed.startsWith("http://") ||
-          trimmed.startsWith("https://") ||
-          trimmed.startsWith("/") ||
-          trimmed.includes(".");
-        if (!isValidUrl) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: ["url"],
-            message: "Please enter a valid web URL (e.g. https://who.int/...)",
-          });
-        }
       }
     }
   });

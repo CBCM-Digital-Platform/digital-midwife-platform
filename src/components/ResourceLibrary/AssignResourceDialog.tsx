@@ -105,7 +105,8 @@ export function AssignResourceDialog({
         resource.id,
         [selectedMentorId],
         undefined,
-        instructions?.trim() || undefined
+        instructions?.trim() || undefined,
+        resource.isLearningModule
       );
 
       const successText = `"${resource?.title || "Clinical Resource"}" was successfully assigned to ${mentorName}.`;
@@ -243,7 +244,7 @@ export function AssignResourceDialog({
                 </option>
                 {mentors.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.name} {m.profession ? `— ${m.profession}` : ""} {m.department ? `(${m.department})` : ""}
+                    {m.name} {m.highestQualification ? `— ${m.highestQualification}` : ""} {m.thematicArea ? `(${m.thematicArea})` : ""}
                   </option>
                 ))}
               </select>

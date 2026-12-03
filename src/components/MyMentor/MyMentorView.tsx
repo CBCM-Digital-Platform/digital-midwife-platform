@@ -362,7 +362,7 @@ export function MyMentorView({ initialData }: { initialData: MyMentorPageData })
                 <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                   {mentor.id && (
                     <Link
-                      href={`/messaging?participantId=${encodeURIComponent(mentor.id)}`}
+                      href={`/messaging?userId=${encodeURIComponent(mentor.id)}&name=${encodeURIComponent(mentor.fullName)}`}
                       className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#194611] hover:bg-[#13360d] text-white text-sm font-semibold transition shadow-xs"
                     >
                       <MessageSquare className="h-4 w-4" />
