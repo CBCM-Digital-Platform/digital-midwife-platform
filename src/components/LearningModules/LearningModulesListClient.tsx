@@ -27,7 +27,9 @@ import {
   Plus,
   ShieldCheck,
   RefreshCw,
+  ClipboardCheck,
 } from "lucide-react";
+import { ExamsManagerModal } from "@/components/LearningModules/ExamsManagerModal";
 import { cn } from "@/lib/utils";
 import { getThematicAreas } from "@/services/thematic-areas.service";
 import {
@@ -57,6 +59,7 @@ export function LearningModulesListClient({
   const [search, setSearch] = useState("");
   const [selectedThematicArea, setSelectedThematicArea] = useState<string>("ALL");
   const [isLoading, setIsLoading] = useState(false);
+  const [isExamsModalOpen, setIsExamsModalOpen] = useState(false);
 
   // Normalize User Role
   const rawRole = String(userRole || "mentor")
@@ -201,16 +204,28 @@ export function LearningModulesListClient({
           </span>
 
           {isSuperAdmin && (
-            <Link
-              href="/admin/modules/create"
-              className={cn(
-                buttonVariants(),
-                "bg-[#194611] hover:bg-[#13360d] text-white shadow-2xs font-semibold h-9 px-3.5 text-xs cursor-pointer"
-              )}
-            >
-              <Plus className="w-3.5 h-3.5 mr-1.5" />
-              Create Module
-            </Link>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsExamsModalOpen(true)}
+                className="border-[#194611] text-[#194611] hover:bg-emerald-50 font-semibold h-9 px-3.5 text-xs cursor-pointer"
+              >
+                <ClipboardCheck className="w-3.5 h-3.5 mr-1.5" />
+                Manage Exams
+              </Button>
+              <Link
+                href="/admin/modules/create"
+                className={cn(
+                  buttonVariants(),
+                  "bg-[#194611] hover:bg-[#13360d] text-white shadow-2xs font-semibold h-9 px-3.5 text-xs cursor-pointer"
+                )}
+              >
+                <Plus className="w-3.5 h-3.5 mr-1.5" />
+                Create Module
+              </Link>
+            </div>
           )}
         </div>
       </div>
@@ -368,6 +383,13 @@ export function LearningModulesListClient({
             );
           })}
         </div>
+      )}
+
+      {isSuperAdmin && (
+        <ExamsManagerModal
+          open={isExamsModalOpen}
+          onOpenChange={setIsExamsModalOpen}
+        />
       )}
     </div>
   );

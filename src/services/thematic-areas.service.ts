@@ -163,35 +163,107 @@ export function normalizeThematicArea(raw: any): ThematicArea {
     id,
     code,
     name,
-    competenciesCount: Number(raw?.competencies_count ?? raw?.competenciesCount ?? 12),
-    modulesCount: Number(raw?.modules_count ?? raw?.modulesCount ?? 3),
+    competenciesCount: Number(raw?.competencies_count ?? raw?.competenciesCount ?? raw?.checklists_count ?? raw?.checklistsCount ?? 0),
+    modulesCount: Number(raw?.modules_count ?? raw?.modulesCount ?? 0),
     status,
-    createdAt: raw?.created_at || raw?.createdAt || new Date().toISOString(),
+    createdAt: raw?.created_at || raw?.createdAt,
     updatedAt: raw?.updated_at || raw?.updatedAt,
   };
 }
 
+function extractItemsArray(res: unknown): Record<string, unknown>[] {
+  if (!res || typeof res !== "object") {
+    return Array.isArray(res) ? (res as Record<string, unknown>[]) : [];
+  }
+  const obj = res as Record<string, unknown>;
+  const data = obj.data;
+  if (Array.isArray(data)) return data as Record<string, unknown>[];
+  if (data && typeof data === "object") {
+    const dataObj = data as Record<string, unknown>;
+    if (Array.isArray(dataObj.items)) return dataObj.items as Record<string, unknown>[];
+    if (Array.isArray(dataObj.modules)) return dataObj.modules as Record<string, unknown>[];
+  }
+  if (Array.isArray(obj.items)) return obj.items as Record<string, unknown>[];
+  if (Array.isArray(obj.modules)) return obj.modules as Record<string, unknown>[];
+  return [];
+}
+
 /**
  * GET /api/v1/thematic-areas
- * Fetches the master list of all curriculum thematic areas directly from live backend API.
+ * Fetches the master list of all curriculum thematic areas directly from live backend API,
+ * enriched with actual module and practical checklist counts per thematic area.
  */
 export async function getThematicAreas(): Promise<ThematicArea[]> {
   try {
-    const res = await apiClient.get<any>("/api/v1/thematic-areas?limit=100").catch(() => null);
-    const rawList = Array.isArray(res?.data?.items)
-      ? res.data.items
-      : Array.isArray(res?.items)
-      ? res.items
-      : Array.isArray(res?.data)
-      ? res.data
-      : Array.isArray(res)
-      ? res
-      : null;
+    const [areasRes, modulesRes, checklistsRes] = await Promise.allSettled([
+      apiClient.get<unknown>("/api/v1/thematic-areas?limit=100"),
+      apiClient.get<unknown>("/api/v1/learning/modules"),
+      apiClient.get<unknown>("/api/v1/practical-checklists?limit=100"),
+    ]);
 
-    if (rawList && rawList.length > 0) {
-      const liveList = rawList.map(normalizeThematicArea);
-      saveStoredAreas(liveList);
-      return liveList;
+    if (areasRes.status === "fulfilled" && areasRes.value) {
+      const res = areasRes.value as Record<string, unknown>;
+      const dataObj = (res?.data && typeof res.data === "object" && !Array.isArray(res.data))
+        ? (res.data as Record<string, unknown>)
+        : null;
+      const rawList = Array.isArray(dataObj?.items)
+        ? dataObj.items
+        : Array.isArray(res?.items)
+          ? res.items
+          : Array.isArray(res?.data)
+            ? res.data
+            : Array.isArray(res)
+              ? res
+              : null;
+
+      if (Array.isArray(rawList)) {
+        const moduleCounts = new Map<string, number>();
+        if (modulesRes.status === "fulfilled") {
+          for (const mod of extractItemsArray(modulesRes.value)) {
+            const areaObj = mod.thematicArea as Record<string, unknown> | undefined;
+            const areaId = mod.thematic_area_id ?? mod.thematicAreaId ?? areaObj?.id;
+            if (areaId !== undefined && areaId !== null && String(areaId).trim() !== "") {
+              const key = String(areaId);
+              moduleCounts.set(key, (moduleCounts.get(key) ?? 0) + 1);
+            }
+          }
+        }
+
+        const checklistCounts = new Map<string, number>();
+        if (checklistsRes.status === "fulfilled") {
+          for (const chk of extractItemsArray(checklistsRes.value)) {
+            const areaObj = chk.thematicArea as Record<string, unknown> | undefined;
+            const areaId = chk.thematic_area_id ?? chk.thematicAreaId ?? areaObj?.id;
+            if (areaId !== undefined && areaId !== null && String(areaId).trim() !== "") {
+              const key = String(areaId);
+              checklistCounts.set(key, (checklistCounts.get(key) ?? 0) + 1);
+            }
+          }
+        }
+
+        const liveList = rawList.map((raw) => {
+          const area = normalizeThematicArea(raw);
+          const hasExplicitModules =
+            raw?.modules_count !== undefined || raw?.modulesCount !== undefined;
+          const hasExplicitChecklists =
+            raw?.competencies_count !== undefined ||
+            raw?.competenciesCount !== undefined ||
+            raw?.checklists_count !== undefined ||
+            raw?.checklistsCount !== undefined;
+          return {
+            ...area,
+            modulesCount: hasExplicitModules
+              ? area.modulesCount
+              : moduleCounts.get(area.id) ?? 0,
+            competenciesCount: hasExplicitChecklists
+              ? area.competenciesCount
+              : checklistCounts.get(area.id) ?? 0,
+          };
+        });
+
+        saveStoredAreas(liveList);
+        return liveList;
+      }
     }
   } catch (err) {
     console.warn("Thematic areas endpoint unavailable or session expired, reading master store:", err);
@@ -290,8 +362,8 @@ export async function createThematicArea(
     id: `ta-${Date.now()}`,
     code: trimmedCode,
     name: trimmedName,
-    competenciesCount: 12,
-    modulesCount: 3,
+    competenciesCount: 0,
+    modulesCount: 0,
     status: data.status || "active",
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),

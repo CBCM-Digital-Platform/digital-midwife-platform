@@ -1,0 +1,307 @@
+import { apiClient } from "@/lib/api-client";
+import { ENDPOINTS } from "@/services/endpoints";
+import { parsePositiveInt } from "@/services/learning.service";
+
+export type ExamStage = "PRE_TEST" | "POST_TEST";
+
+export interface ExamOption {
+  id: number;
+  label: string;
+  text: string;
+}
+
+export interface ExamQuestion {
+  id: number;
+  text: string;
+  type?: string;
+  order: number;
+  marks: number;
+  options: ExamOption[];
+}
+
+export interface ExamSummary {
+  id: number;
+  title: string;
+  description: string | null;
+  stage: ExamStage;
+  cycleId: number | null;
+  thematicAreaId: number | null;
+  version: number;
+  totalQuestions: number;
+  totalMarks: number;
+  isPublished: boolean;
+  isAuthorized: boolean;
+  createdAt: string | null;
+}
+
+export interface ExamDetail extends ExamSummary {
+  questions: ExamQuestion[];
+}
+
+export interface ExamQuestionsBank {
+  id: number;
+  title: string;
+  stage: ExamStage;
+  cycleId: number;
+  thematicAreaId: number;
+  version: number;
+  totalQuestions: number;
+  totalMarks: number;
+  questions: ExamQuestion[];
+}
+
+export interface ImportExamCsvInput {
+  title: string;
+  description?: string;
+  stage: ExamStage;
+  thematicAreaId: number;
+  cycleId: number;
+  version?: number;
+  file: File;
+}
+
+export interface ImportExamCsvResult extends ExamSummary {
+  questionsCreated: number;
+  optionsPerQuestion: number;
+}
+
+type RawRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): RawRecord {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as RawRecord)
+    : {};
+}
+
+function asArray(value: unknown): RawRecord[] {
+  return Array.isArray(value) ? value.map((item) => asRecord(item)) : [];
+}
+
+function asString(value: unknown): string | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  return null;
+}
+
+function asNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function asBoolean(value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  return value === "true" || value === 1;
+}
+
+function unwrapData(payload: unknown): unknown {
+  const rec = asRecord(payload);
+  return rec.data !== undefined ? rec.data : payload;
+}
+
+function normalizeStage(value: unknown): ExamStage {
+  const raw = String(value ?? "").toUpperCase().replace(/[\s-]+/g, "_");
+  return raw === "POST_TEST" || raw.includes("POST") ? "POST_TEST" : "PRE_TEST";
+}
+
+function normalizeOptions(rawQuestion: RawRecord): ExamOption[] {
+  return asArray(rawQuestion.options)
+    .map((opt, idx) => ({
+      id: parsePositiveInt(opt.id) ?? idx + 1,
+      label: (asString(opt.label) ?? String.fromCharCode(65 + idx)).toUpperCase(),
+      text: asString(opt.text) ?? "",
+    }))
+    .filter((opt) => opt.text.length > 0);
+}
+
+function normalizeQuestions(rawQuestions: unknown): ExamQuestion[] {
+  return asArray(rawQuestions)
+    .map((q, idx) => ({
+      id: parsePositiveInt(q.id) ?? idx + 1,
+      text: asString(q.text ?? q.prompt ?? q.questionText) ?? "",
+      type: asString(q.type) ?? undefined,
+      order: asNumber(q.order ?? q.orderNumber) ?? idx + 1,
+      marks: asNumber(q.marks) ?? 1,
+      options: normalizeOptions(q),
+    }))
+    .filter((q) => q.text.length > 0 && q.options.length > 0)
+    .sort((a, b) => a.order - b.order);
+}
+
+function normalizeExamSummary(rawPayload: unknown): ExamSummary | null {
+  const raw = asRecord(rawPayload);
+  const id = parsePositiveInt(raw.id ?? raw.examId ?? raw.exam_id);
+  if (!id) return null;
+
+  const thematicObj = asRecord(raw.thematicArea);
+  const cycleObj = asRecord(raw.cycle);
+
+  return {
+    id,
+    title: asString(raw.title) ?? `Examination #${id}`,
+    description: asString(raw.description),
+    stage: normalizeStage(raw.stage),
+    cycleId: parsePositiveInt(raw.cycleId ?? raw.cycle_id ?? cycleObj.id),
+    thematicAreaId: parsePositiveInt(raw.thematicAreaId ?? raw.thematic_area_id ?? thematicObj.id),
+    version: asNumber(raw.version) ?? 1,
+    totalQuestions: asNumber(raw.totalQuestions ?? raw.total_questions) ?? 0,
+    totalMarks: asNumber(raw.totalMarks ?? raw.total_marks) ?? 0,
+    isPublished: asBoolean(raw.isPublished ?? raw.is_published),
+    isAuthorized: asBoolean(raw.isAuthorized ?? raw.is_authorized),
+    createdAt: asString(raw.createdAt ?? raw.created_at),
+  };
+}
+
+/**
+ * GET /api/v1/exams
+ * Lists examinations for Super Admin or Facility Admin.
+ */
+export async function listExams(): Promise<ExamSummary[]> {
+  const res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.BASE);
+  const unwrapped = unwrapData(res);
+  const list = Array.isArray(unwrapped)
+    ? unwrapped
+    : Array.isArray(asRecord(unwrapped).items)
+      ? (asRecord(unwrapped).items as unknown[])
+      : [];
+
+  return list
+    .map((item) => normalizeExamSummary(item))
+    .filter((item): item is ExamSummary => item !== null);
+}
+
+/**
+ * GET /api/v1/exams/{examId}
+ * Retrieves examination metadata, ordered questions, and ordered options by ID.
+ */
+export async function getExam(examId: string | number): Promise<ExamDetail> {
+  const numericId = parsePositiveInt(examId);
+  if (!numericId) {
+    throw new Error("Invalid examination ID.");
+  }
+  const res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.DETAIL(numericId));
+  const data = unwrapData(res);
+  const summary = normalizeExamSummary(data);
+  if (!summary) {
+    throw new Error("Examination record not found.");
+  }
+  const rec = asRecord(data);
+  const questions = normalizeQuestions(rec.questions);
+  return {
+    ...summary,
+    totalQuestions: summary.totalQuestions || questions.length,
+    questions,
+  };
+}
+
+/**
+ * GET /api/v1/exams/questions?stage=PRE_TEST|POST_TEST&cycle_id=...&thematic_area_id=...
+ * Retrieves published and authorized examination questions for the authenticated mentee.
+ */
+export async function getExamQuestions(params: {
+  stage: ExamStage;
+  cycleId: number;
+  thematicAreaId: number;
+}): Promise<ExamQuestionsBank> {
+  const res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.QUESTIONS, {
+    params: {
+      stage: params.stage,
+      cycle_id: params.cycleId,
+      thematic_area_id: params.thematicAreaId,
+    },
+  });
+  const data = asRecord(unwrapData(res));
+  const id = parsePositiveInt(data.id);
+  if (!id) {
+    throw new Error("No examination questions returned by server.");
+  }
+  const questions = normalizeQuestions(data.questions);
+  return {
+    id,
+    title:
+      asString(data.title) ??
+      (params.stage === "PRE_TEST" ? "Baseline Pre-Examination" : "Comprehensive Post-Examination"),
+    stage: normalizeStage(data.stage ?? params.stage),
+    cycleId: parsePositiveInt(data.cycleId ?? data.cycle_id) ?? params.cycleId,
+    thematicAreaId:
+      parsePositiveInt(data.thematicAreaId ?? data.thematic_area_id) ?? params.thematicAreaId,
+    version: asNumber(data.version) ?? 1,
+    totalQuestions: asNumber(data.totalQuestions ?? data.total_questions) ?? questions.length,
+    totalMarks: asNumber(data.totalMarks ?? data.total_marks) ?? questions.length,
+    questions,
+  };
+}
+
+/**
+ * POST /api/v1/exams/{examId}/publish
+ * Super Admin only. Marks an imported examination as published.
+ */
+export async function publishExam(examId: string | number): Promise<ExamSummary> {
+  const numericId = parsePositiveInt(examId);
+  if (!numericId) {
+    throw new Error("Invalid examination ID.");
+  }
+  const res = await apiClient.post<unknown>(ENDPOINTS.EXAMS.PUBLISH(numericId));
+  const summary = normalizeExamSummary(unwrapData(res));
+  if (!summary) {
+    throw new Error("Failed to parse published examination response.");
+  }
+  return summary;
+}
+
+/**
+ * POST /api/v1/exams/{examId}/authorize
+ * Super Admin only. Authorizes an imported examination for mentee access.
+ */
+export async function authorizeExam(examId: string | number): Promise<ExamSummary> {
+  const numericId = parsePositiveInt(examId);
+  if (!numericId) {
+    throw new Error("Invalid examination ID.");
+  }
+  const res = await apiClient.post<unknown>(ENDPOINTS.EXAMS.AUTHORIZE(numericId));
+  const summary = normalizeExamSummary(unwrapData(res));
+  if (!summary) {
+    throw new Error("Failed to parse authorized examination response.");
+  }
+  return summary;
+}
+
+/**
+ * POST /api/v1/exams/import
+ * Super Admin only. Imports an examination from CSV (multipart/form-data).
+ */
+export async function importExamFromCsv(input: ImportExamCsvInput): Promise<ImportExamCsvResult> {
+  const formData = new FormData();
+  formData.append("title", input.title.trim());
+  if (input.description && input.description.trim().length > 0) {
+    formData.append("description", input.description.trim());
+  }
+  formData.append("stage", input.stage);
+  formData.append("thematic_area_id", String(input.thematicAreaId));
+  formData.append("cycle_id", String(input.cycleId));
+  if (input.version && input.version > 0) {
+    formData.append("version", String(input.version));
+  }
+  formData.append("file", input.file);
+
+  const res = await apiClient.post<unknown>(ENDPOINTS.EXAMS.IMPORT, formData);
+  const data = unwrapData(res);
+  const summary = normalizeExamSummary(data);
+  if (!summary) {
+    throw new Error("Failed to parse imported examination response.");
+  }
+  const importSummary = asRecord(asRecord(data).importSummary);
+  return {
+    ...summary,
+    questionsCreated: asNumber(importSummary.questionsCreated) ?? summary.totalQuestions,
+    optionsPerQuestion: asNumber(importSummary.optionsPerQuestion) ?? 4,
+  };
+}

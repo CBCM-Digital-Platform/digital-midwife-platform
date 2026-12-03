@@ -104,38 +104,40 @@ export function ThematicAreaDetailDialog({
           </div>
         </div>
 
-        {/* Clinical Competencies Metric Tiles */}
+        {/* Modules & Checklists Metric Tiles */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
           <div className="p-3 rounded-lg border border-gray-100 bg-white">
             <div className="flex items-center gap-1.5 text-gray-500 font-medium">
-              <Award className="h-3.5 w-3.5 text-[#194611]" />
-              Competencies
+              <BookOpen className="h-3.5 w-3.5 text-[#194611]" />
+              Learning Modules
             </div>
             <div className="text-base font-bold text-gray-900 mt-1">
-              {thematicArea.competenciesCount || 12} Skills
+              {thematicArea.modulesCount ?? 0} {(thematicArea.modulesCount ?? 0) === 1 ? "Module" : "Modules"}
             </div>
           </div>
 
           <div className="p-3 rounded-lg border border-gray-100 bg-white">
             <div className="flex items-center gap-1.5 text-gray-500 font-medium">
-              <BookOpen className="h-3.5 w-3.5 text-[#194611]" />
-              Learning Units
+              <Award className="h-3.5 w-3.5 text-[#194611]" />
+              Practical Checklists
             </div>
             <div className="text-base font-bold text-gray-900 mt-1">
-              {thematicArea.modulesCount || 3} Modules
+              {thematicArea.competenciesCount ?? 0} {(thematicArea.competenciesCount ?? 0) === 1 ? "Checklist" : "Checklists"}
             </div>
           </div>
 
           <div className="p-3 rounded-lg border border-gray-100 bg-white col-span-2 sm:col-span-1">
             <div className="flex items-center gap-1.5 text-gray-500 font-medium">
               <Calendar className="h-3.5 w-3.5 text-gray-400" />
-              Accredited Since
+              Domain ID
             </div>
             <div className="text-xs font-semibold text-gray-900 mt-1 truncate">
-              {new Date(thematicArea.createdAt || Date.now()).toLocaleDateString("en-US", {
-                year: "numeric",
-                month: "short",
-              })}
+              {thematicArea.createdAt
+                ? new Date(thematicArea.createdAt).toLocaleDateString("en-US", {
+                    year: "numeric",
+                    month: "short",
+                  })
+                : `#${thematicArea.id}`}
             </div>
           </div>
         </div>

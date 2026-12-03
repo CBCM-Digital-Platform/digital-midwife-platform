@@ -10,9 +10,55 @@ import {
   updateThematicArea,
 } from "@/services/thematic-areas.service";
 import type { ThematicArea, ThematicAreaStatus } from "@/types/thematic-area";
-import { Layers, Loader2, AlertCircle, X } from "lucide-react";
+import { Layers, Loader2, AlertCircle, X, Wand2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { validateName } from "@/lib/validators";
+
+const STOP_WORDS = new Set(["and", "or", "of", "the", "for", "in", "with", "to", "on", "at", "by", "a", "an"]);
+
+function generateAreaCodeFromTitle(
+  rawTitle: string,
+  existingAreas: ThematicArea[],
+  excludeId?: string
+): string {
+  const words = rawTitle
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (words.length === 0) return "";
+
+  const meaningful = words.filter((w) => !STOP_WORDS.has(w.toLowerCase()));
+  const sourceWords = meaningful.length > 0 ? meaningful : words;
+
+  let base = "";
+  if (sourceWords.length >= 2) {
+    base = sourceWords.map((w) => w[0]).join("").slice(0, 8);
+  } else {
+    base = sourceWords[0].slice(0, 6);
+  }
+
+  if (base.length < 2) {
+    base = sourceWords.join("").slice(0, 6);
+  }
+  base = base.replace(/[^A-Z0-9\-_]/g, "").slice(0, 12);
+  if (base.length < 2) return "";
+
+  const usedCodes = new Set(
+    existingAreas
+      .filter((a) => a.id !== excludeId)
+      .map((a) => a.code.trim().toUpperCase())
+  );
+
+  if (!usedCodes.has(base)) return base;
+
+  for (let suffix = 2; suffix < 100; suffix++) {
+    const candidate = `${base.slice(0, 15 - String(suffix).length - 1)}-${suffix}`;
+    if (!usedCodes.has(candidate)) return candidate;
+  }
+  return base;
+}
 
 interface ThematicAreaFormDialogProps {
   open: boolean;
@@ -32,6 +78,7 @@ export function ThematicAreaFormDialog({
   const isEditing = Boolean(thematicArea);
 
   const [code, setCode] = useState("");
+  const [autoGenerateCode, setAutoGenerateCode] = useState(!isEditing);
   const [codeError, setCodeError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
@@ -44,10 +91,12 @@ export function ThematicAreaFormDialog({
   useEffect(() => {
     if (thematicArea) {
       setCode(thematicArea.code || "");
+      setAutoGenerateCode(false);
       setName(thematicArea.name || "");
       setStatus(thematicArea.status || "active");
     } else {
       setCode("");
+      setAutoGenerateCode(true);
       setName("");
       setStatus("");
     }
@@ -173,34 +222,6 @@ export function ThematicAreaFormDialog({
           </div>
         )}
 
-        {/* Code */}
-        <div className="space-y-1.5">
-          <Label htmlFor="area-code" className="block text-xs font-semibold text-gray-700">
-            Area Code <span className="text-red-500">*</span>
-          </Label>
-          <Input
-            id="area-code"
-            value={code}
-            onChange={(e) => {
-              setCode(e.target.value.toUpperCase());
-              if (codeError) setCodeError(null);
-            }}
-            required
-            autoComplete="off"
-            placeholder="e.g. EMONC"
-            className={cn(
-              "h-9 text-sm font-mono uppercase font-semibold",
-              codeError && "border-red-500 focus-visible:ring-red-500"
-            )}
-          />
-          {codeError && (
-            <p className="text-[11px] text-red-600 font-medium flex items-center gap-1 mt-1">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-500" />
-              <span>{codeError}</span>
-            </p>
-          )}
-        </div>
-
         {/* Thematic Area Title */}
         <div className="space-y-1.5">
           <Label htmlFor="area-name" className="text-xs font-semibold text-gray-700">
@@ -210,8 +231,13 @@ export function ThematicAreaFormDialog({
             id="area-name"
             value={name}
             onChange={(e) => {
-              setName(e.target.value);
+              const nextName = e.target.value;
+              setName(nextName);
               if (nameError) setNameError(null);
+              if (autoGenerateCode) {
+                setCode(generateAreaCodeFromTitle(nextName, existingAreas, thematicArea?.id));
+                if (codeError) setCodeError(null);
+              }
             }}
             required
             autoComplete="off"
@@ -222,6 +248,60 @@ export function ThematicAreaFormDialog({
             <p className="text-[11px] text-red-600 font-medium flex items-center gap-1 mt-1">
               <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-500" />
               <span>{nameError}</span>
+            </p>
+          )}
+        </div>
+
+        {/* Code */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="area-code" className="block text-xs font-semibold text-gray-700">
+              Area Code <span className="text-red-500">*</span>
+            </Label>
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#194611] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoGenerateCode}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setAutoGenerateCode(checked);
+                  if (checked) {
+                    setCode(generateAreaCodeFromTitle(name, existingAreas, thematicArea?.id));
+                    if (codeError) setCodeError(null);
+                  }
+                }}
+                className="rounded border-gray-300 accent-[#194611] cursor-pointer"
+              />
+              <Wand2 className="w-3 h-3" />
+              <span>Auto-generate from title</span>
+            </label>
+          </div>
+          <Input
+            id="area-code"
+            value={code}
+            onChange={(e) => {
+              if (autoGenerateCode) setAutoGenerateCode(false);
+              setCode(e.target.value.toUpperCase());
+              if (codeError) setCodeError(null);
+            }}
+            required
+            autoComplete="off"
+            placeholder={autoGenerateCode ? "Auto-generated from title..." : "e.g. EMONC"}
+            className={cn(
+              "h-9 text-sm font-mono uppercase font-semibold",
+              autoGenerateCode && "bg-emerald-50/40 border-emerald-200",
+              codeError && "border-red-500 focus-visible:ring-red-500"
+            )}
+          />
+          <p className="text-[11px] text-gray-500">
+            {autoGenerateCode
+              ? "Code updates automatically as you type the title. Uncheck or edit to enter a custom code."
+              : "2-15 uppercase alphanumeric characters (hyphens allowed)."}
+          </p>
+          {codeError && (
+            <p className="text-[11px] text-red-600 font-medium flex items-center gap-1 mt-1">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-500" />
+              <span>{codeError}</span>
             </p>
           )}
         </div>

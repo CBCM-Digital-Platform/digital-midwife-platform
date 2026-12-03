@@ -1,8 +1,13 @@
-export default function Page() {
-  return (
-    <div className="flex flex-col items-center justify-center min-h-[400px] text-gray-500">
-      <h2 className="text-lg font-semibold text-gray-700 capitalize">Progress</h2>
-      <p className="text-sm text-gray-500 mt-1">This page is currently under construction.</p>
-    </div>
-  );
+import { ProgressView } from "@/components/Progress/ProgressView";
+import { getProgressPageData } from "@/services/progress.service";
+
+export const metadata = {
+  title: "Progress & Knowledge Tracking | Digital Midwife Mentoring Platform",
+  description:
+    "View knowledge-score snapshots, competency mastery breakdown by thematic area, and chronological progress trends.",
+};
+
+export default async function ProgressPage() {
+  const initialData = await getProgressPageData();
+  return <ProgressView initialData={initialData} />;
 }

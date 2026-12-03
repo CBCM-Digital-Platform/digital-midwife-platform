@@ -41,6 +41,14 @@ import {
   downloadAssignedResource,
   openResourceInNewTab,
 } from "@/services/resources.service";
+import {
+  getMenteeModuleFlowContext,
+  markModuleMaterialComplete,
+  confirmModuleTrainingCompletion,
+  type MenteeModuleFlowContext,
+  type StageExamBank,
+  type MenteeModuleStage,
+} from "@/services/mentee-module-flow.service";
 import { useAuth } from "@/hooks/useAuth";
 import {
   ArrowLeft,
@@ -184,22 +192,66 @@ export function ModuleDetailClient({
   }, [contents]);
 
   const toggleMaterialCompletion = async (contentId: string | number) => {
+    if (isMentee && isTheoryLocked) {
+      setFeedbackMessage({
+        type: "error",
+        text: "Course theory is locked (is_locked: true) after Post-Exam submission.",
+      });
+      return;
+    }
+
+    const targetItem = contents.find((c) => String(c.id) === String(contentId));
+    if (isMentee && targetItem && isItemGated(targetItem).isLocked) {
+      setFeedbackMessage({
+        type: "error",
+        text: "Complete the Pre-Exam first to unlock training material completion.",
+      });
+      return;
+    }
+
     const idStr = String(contentId);
     if (isMentee && !completedContentIds.has(idStr)) {
-      await completeAssignedResource(contentId);
-    }
-    setCompletedContentIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(idStr)) {
-        next.delete(idStr);
-      } else {
-        next.add(idStr);
+      try {
+        await markModuleMaterialComplete(currentModule.id, contentId);
+        setCompletedContentIds((prev) => {
+          const next = new Set(prev);
+          next.add(idStr);
+          return next;
+        });
+        await refreshMenteeFlow();
+        setFeedbackMessage({
+          type: "success",
+          text: "Training material marked complete and saved.",
+        });
+      } catch (err: unknown) {
+        try {
+          await completeAssignedResource(contentId);
+          setCompletedContentIds((prev) => {
+            const next = new Set(prev);
+            next.add(idStr);
+            return next;
+          });
+          await refreshMenteeFlow();
+        } catch {
+          setFeedbackMessage({
+            type: "error",
+            text: err instanceof Error ? err.message : "Unable to mark material complete on server.",
+          });
+        }
       }
-      return next;
-    });
+      return;
+    }
   };
 
   const openMaterial = async (item: ModuleContent, isExternalLink: boolean) => {
+    if (isMentee && isItemGated(item).isLocked) {
+      setFeedbackMessage({
+        type: "error",
+        text: isItemGated(item).reason || "This material is currently locked.",
+      });
+      return;
+    }
+
     if (isExternalLink) {
       if (item.url && item.url !== "#") window.open(item.url, "_blank", "noopener,noreferrer");
       return;
@@ -211,7 +263,13 @@ export function ModuleDetailClient({
         return;
       }
 
-      const blob = await downloadAssignedResource(item.id);
+      let blob: Blob;
+      try {
+        blob = await downloadAssignedResource(item.id);
+      } catch {
+        await openResourceInNewTab(item.id);
+        return;
+      }
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = objectUrl;
@@ -219,129 +277,126 @@ export function ModuleDetailClient({
       link.rel = "noopener noreferrer";
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
-    } catch (error: any) {
+    } catch (error: unknown) {
       setFeedbackMessage({
         type: "error",
-        text: error?.message || "Unable to open this clinical material.",
+        text: error instanceof Error ? error.message : "Unable to open this clinical material.",
       });
     }
   };
 
   // ----------------------------------------------------
-  // Mentee Sequential Gating & Visibility Helpers
+  // Mentee Sequential 4-Stage Workflow (Live Backend State)
   // ----------------------------------------------------
-  type MenteeProgressStage = 1 | 2 | 3 | 4;
+  type MenteeProgressStage = MenteeModuleStage;
 
-  const [menteeStage, setMenteeStage] = useState<MenteeProgressStage>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const stored = localStorage.getItem(`cbcm_mentee_stage_${currentModule.id}`);
-        if (stored && ["1", "2", "3", "4"].includes(stored)) {
-          return Number(stored) as MenteeProgressStage;
-        }
-      } catch {}
-    }
-    return 1;
-  });
-
-  const [pretestScore, setPretestScore] = useState<number | null>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const stored = localStorage.getItem(`cbcm_mentee_pretest_score_${currentModule.id}`);
-        if (stored !== null && stored !== "") return Number(stored);
-      } catch {}
-    }
-    return null;
-  });
-
-  const [postTestScore, setPostTestScore] = useState<number | null>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const stored = localStorage.getItem(`cbcm_mentee_posttest_score_${currentModule.id}`);
-        if (stored !== null && stored !== "") return Number(stored);
-      } catch {}
-    }
-    return null;
-  });
+  const [flowContext, setFlowContext] = useState<MenteeModuleFlowContext | null>(null);
+  const [isLoadingFlow, setIsLoadingFlow] = useState(false);
+  const [isConfirmingCompletion, setIsConfirmingCompletion] = useState(false);
+  const [menteeStage, setMenteeStage] = useState<MenteeProgressStage>(1);
+  const [pretestScore, setPretestScore] = useState<number | null>(null);
+  const [postTestScore, setPostTestScore] = useState<number | null>(null);
+  const [trainingConfirmed, setTrainingConfirmed] = useState(false);
+  const [isTheoryLocked, setIsTheoryLocked] = useState(false);
+  const [readyForPractical, setReadyForPractical] = useState(false);
+  const [isAnswerKeyModalOpen, setIsAnswerKeyModalOpen] = useState(false);
 
   const [isExamModalOpen, setIsExamModalOpen] = useState(false);
   const [activeExamType, setActiveExamType] = useState<"PRETEST" | "POST_TEST">("PRETEST");
-  const [isSubmittingExam, setIsSubmittingExam] = useState(false);
-  const [examAnswers, setExamAnswers] = useState<{ q1: string; q2: string; q3: string }>({
-    q1: "A",
-    q2: "A",
-    q3: "A",
-  });
+  const [activeExamBank, setActiveExamBank] = useState<StageExamBank | null>(null);
+  const [selectedExamAnswers, setSelectedExamAnswers] = useState<Record<number, number>>({});
+  const [examError, setExamError] = useState<string | null>(null);
 
-  // Calculate dynamic quiz score based on current user answer selections
-  const calculateDynamicExamScore = () => {
-    let correct = 0;
-    if (examAnswers.q1 === "A") correct++;
-    if (examAnswers.q2 === "A") correct++;
-    if (examAnswers.q3 === "A") correct++;
-    return Math.round((correct / 3) * 100);
+  const refreshMenteeFlow = async () => {
+    if (!isMentee || !currentModule?.id) return;
+    setIsLoadingFlow(true);
+    try {
+      const ctx = await getMenteeModuleFlowContext(currentModule.id, {
+        thematicAreaId: currentModule.thematicAreaId,
+        contentItems: contents,
+      });
+      setFlowContext(ctx);
+      setMenteeStage(ctx.stage);
+      setPretestScore(ctx.pretestScore);
+      setPostTestScore(ctx.postTestScore);
+      setTrainingConfirmed(ctx.trainingConfirmed);
+      setIsTheoryLocked(ctx.isTheoryLocked);
+      setReadyForPractical(ctx.readyForPractical);
+
+      if (ctx.assignedResourceIds.length > 0) {
+        setAssignedResourceIds(new Set(ctx.assignedResourceIds));
+      }
+      if (ctx.completedContentIds.length > 0) {
+        setCompletedContentIds((prev) => {
+          const merged = new Set(prev);
+          for (const cid of ctx.completedContentIds) merged.add(cid);
+          return merged;
+        });
+      }
+    } catch {
+      // Preserve current state if network fails temporarily
+    } finally {
+      setIsLoadingFlow(false);
+    }
   };
 
-  const handleSetStage = (s: MenteeProgressStage) => {
-    setMenteeStage(s);
-    if (typeof window !== "undefined") {
-      try {
-        localStorage.setItem(`cbcm_mentee_stage_${currentModule.id}`, String(s));
-      } catch {}
+  useEffect(() => {
+    if (isMentee && currentModule?.id) {
+      refreshMenteeFlow();
     }
-    if (s === 1) {
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isMentee, currentModule?.id, currentModule?.thematicAreaId, contents.length]);
+
+  const handleConfirmTrainingComplete = async () => {
+    if (!isMentee || isTheoryLocked) return;
+    setIsConfirmingCompletion(true);
+    try {
+      const res = await confirmModuleTrainingCompletion(
+        currentModule.id,
+        flowContext?.cycleId
+      );
+      await refreshMenteeFlow();
+      setTrainingConfirmed(true);
       setFeedbackMessage({
         type: "success",
-        text: "Stage 1 Active: Pre-Exam is ready. Training materials, Post-Exam, and Answer Key are locked.",
+        text: res.message || "Training completion confirmed. Your mentor has been notified and Post-Exam will unlock once approved.",
       });
-    } else if (s === 2) {
+    } catch (err: unknown) {
       setFeedbackMessage({
-        type: "success",
-        text: `Stage 2 Active: Pre-Exam completed${pretestScore !== null ? ` (Score: ${pretestScore}%)` : ""}. Participant Manual and training materials unlocked! Answer Key hidden.`,
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Unable to confirm training completion yet. Ensure all required training resources are marked done.",
       });
-    } else if (s === 3) {
-      setFeedbackMessage({
-        type: "success",
-        text: "Stage 3 Active: Clinical Preceptor has unlocked Post-Exam! Ready for examination.",
-      });
-    } else if (s === 4) {
-      setFeedbackMessage({
-        type: "success",
-        text: `Stage 4 Active: Post-Exam submitted${postTestScore !== null ? ` (Score: ${postTestScore}%)` : ""}. Course Theory Completed & Locked! Official Answer Key revealed.`,
-      });
+    } finally {
+      setIsConfirmingCompletion(false);
     }
   };
 
   const handleStartExam = (type: "PRETEST" | "POST_TEST") => {
+    if (isTheoryLocked) {
+      setFeedbackMessage({
+        type: "error",
+        text: "Course theory is locked (is_locked: true). Exam retakes are disabled.",
+      });
+      return;
+    }
+    if (type === "POST_TEST" && menteeStage < 3) {
+      setFeedbackMessage({
+        type: "error",
+        text: "Post-Exam is locked until your mentor unlocks it after module completion.",
+      });
+      return;
+    }
+
+    const bank =
+      type === "PRETEST" ? flowContext?.pretestExam ?? null : flowContext?.postTestExam ?? null;
     setActiveExamType(type);
+    setActiveExamBank(bank);
+    setSelectedExamAnswers({});
+    setExamError(null);
     setIsExamModalOpen(true);
-  };
-
-  const handleConfirmSubmitExam = () => {
-    setIsSubmittingExam(true);
-    const dynamicScore = calculateDynamicExamScore();
-
-    setTimeout(() => {
-      setIsSubmittingExam(false);
-      setIsExamModalOpen(false);
-      if (activeExamType === "PRETEST") {
-        setPretestScore(dynamicScore);
-        if (typeof window !== "undefined") {
-          try {
-            localStorage.setItem(`cbcm_mentee_pretest_score_${currentModule.id}`, String(dynamicScore));
-          } catch {}
-        }
-        handleSetStage(2);
-      } else {
-        setPostTestScore(dynamicScore);
-        if (typeof window !== "undefined") {
-          try {
-            localStorage.setItem(`cbcm_mentee_posttest_score_${currentModule.id}`, String(dynamicScore));
-          } catch {}
-        }
-        handleSetStage(4);
-      }
-    }, 600);
   };
 
   // 1. Facilitator Guide Guard: strictly hide from mentees
@@ -352,28 +407,41 @@ export function ModuleDetailClient({
   };
 
   // 2. Classify content type for sequential gating
-  const getItemStageType = (item: ModuleContent): "PRETEST" | "POST_TEST" | "ANSWER_KEY" | "TRAINING" => {
+  const getItemStageType = (
+    item: ModuleContent
+  ): "PRETEST" | "POST_TEST" | "ANSWER_KEY" | "PARTICIPANT_MANUAL" | "PRACTICAL_ASSESSMENT" | "TRAINING" => {
     const cat = String(item.category || "").toUpperCase();
     const stage = String(item.examinationStage || "").toUpperCase();
     const title = String(item.title || "").toLowerCase();
 
+    if (cat === "PARTICIPANT_MANUAL" || title.includes("participant manual")) {
+      return "PARTICIPANT_MANUAL";
+    }
     if (cat === "ANSWER_KEY" || title.includes("answer key")) {
       return "ANSWER_KEY";
     }
+    if (cat === "PRACTICAL_ASSESSMENT" || title.includes("practical assessment") || title.includes("osce")) {
+      return "PRACTICAL_ASSESSMENT";
+    }
+    if (
+      stage === "PRE_TEST" ||
+      stage === "PRETEST" ||
+      cat === "PRETEST" ||
+      title.includes("pre-test") ||
+      title.includes("pre-exam") ||
+      title.includes("pretest")
+    ) {
+      return "PRETEST";
+    }
     if (
       cat === "EXAMINATION" ||
+      cat === "POST_TEST" ||
       stage === "POST_TEST" ||
       title.includes("post-test") ||
       title.includes("post-exam") ||
       title.includes("posttest")
     ) {
-      if (stage === "PRETEST" || title.includes("pre-test") || title.includes("pre-exam") || title.includes("pretest")) {
-        return "PRETEST";
-      }
       return "POST_TEST";
-    }
-    if (stage === "PRETEST" || title.includes("pre-test") || title.includes("pre-exam") || title.includes("pretest")) {
-      return "PRETEST";
     }
     return "TRAINING";
   };
@@ -398,10 +466,17 @@ export function ModuleDetailClient({
     if (!isMentee) return { isLocked: false, badgeText: null, reason: null };
     const stageType = getItemStageType(item);
 
-    // Stage 1: Pre-Exam active. Training, Post-Exam, and Answer Key are locked!
+    // Stage 1: Pre-Exam and Participant Manual unlocked. All other materials & exams locked.
     if (menteeStage === 1) {
       if (stageType === "PRETEST") {
         return { isLocked: false, badgeText: "Pre-Exam Active", reason: "Ready to take" };
+      }
+      if (stageType === "PARTICIPANT_MANUAL") {
+        return {
+          isLocked: false,
+          badgeText: "Participant Manual Unlocked",
+          reason: "Participant Manual is available during Stage 1.",
+        };
       }
       return {
         isLocked: true,
@@ -410,23 +485,32 @@ export function ModuleDetailClient({
       };
     }
 
-    // Stage 2: Pre-Exam Done. Training materials unlocked. Post-Exam waiting for mentor.
+    // Stage 2: Pre-Exam Done. Training materials unlocked. Post-Exam locked until mentor unlocks.
     if (menteeStage === 2) {
       if (stageType === "PRETEST") {
         return {
           isLocked: true,
           badgeText: pretestScore !== null ? `Pre-Exam: ${pretestScore}% (Completed)` : "Pre-Exam (Completed)",
-          reason: "Baseline established",
+          reason: "Baseline established. Retakes disabled.",
         };
       }
-      if (stageType === "TRAINING") {
-        return { isLocked: false, badgeText: null, reason: "Unlocked for self-study" };
+      if (stageType === "PARTICIPANT_MANUAL" || stageType === "TRAINING") {
+        return { isLocked: false, badgeText: "Training Unlocked", reason: "Unlocked for self-study and completion" };
       }
       if (stageType === "POST_TEST") {
         return {
           isLocked: true,
           badgeText: "Waiting for Mentor to Unlock",
-          reason: "Your clinical preceptor will unlock this exam after verifying clinical preparation.",
+          reason: trainingConfirmed
+            ? "Mentor notified of module completion. Waiting for mentor to unlock Post-Exam."
+            : "Complete training materials and notify your mentor to request Post-Exam unlock.",
+        };
+      }
+      if (stageType === "PRACTICAL_ASSESSMENT") {
+        return {
+          isLocked: true,
+          badgeText: "Complete Post-Exam First",
+          reason: "Practical assessment readiness unlocks after Post-Exam submission.",
         };
       }
       if (stageType === "ANSWER_KEY") {
@@ -443,28 +527,46 @@ export function ModuleDetailClient({
           reason: "Baseline established",
         };
       }
-      if (stageType === "TRAINING") {
-        return { isLocked: false, badgeText: null, reason: "Unlocked for self-study" };
+      if (stageType === "PARTICIPANT_MANUAL" || stageType === "TRAINING") {
+        return { isLocked: false, badgeText: "Training Unlocked", reason: "Unlocked for review" };
       }
       if (stageType === "POST_TEST") {
-        return { isLocked: false, badgeText: "Post-Exam Ready", reason: "Unlocked by mentor - ready to take" };
+        return { isLocked: false, badgeText: "Post-Exam Unlocked", reason: "Unlocked by mentor - ready to take" };
+      }
+      if (stageType === "PRACTICAL_ASSESSMENT") {
+        return {
+          isLocked: true,
+          badgeText: "Complete Post-Exam First",
+          reason: "Submit Post-Exam to become ready for Practical Assessment.",
+        };
       }
       if (stageType === "ANSWER_KEY") {
         return { isLocked: true, badgeText: "Hidden until Post-Exam", reason: "Hidden" };
       }
     }
 
-    // Stage 4: Post-Exam submitted! Answer Key revealed. Course Theory Completed & Locked.
+    // Stage 4: Post-Exam submitted! Answer Key revealed. Course Theory Locked (is_locked: true).
     if (menteeStage === 4) {
       if (stageType === "PRETEST") {
         return {
           isLocked: true,
-          badgeText: pretestScore !== null ? `Pre-Exam: ${pretestScore}% (Completed)` : "Pre-Exam (Completed)",
+          badgeText: pretestScore !== null ? `Pre-Exam: ${pretestScore}% (Locked)` : "Pre-Exam (Locked)",
           reason: "Baseline established",
         };
       }
       if (stageType === "TRAINING") {
-        return { isLocked: false, badgeText: "Curriculum Completed", reason: "Available for reference" };
+        return {
+          isLocked: true,
+          badgeText: "Course Theory Locked",
+          reason: "Course theory is locked (is_locked: true) after Post-Exam completion.",
+        };
+      }
+      if (stageType === "PARTICIPANT_MANUAL") {
+        return {
+          isLocked: false,
+          badgeText: "Participant Manual (Reference)",
+          reason: "Reference manual remains readable.",
+        };
       }
       if (stageType === "POST_TEST") {
         return {
@@ -472,11 +574,18 @@ export function ModuleDetailClient({
           badgeText: postTestScore !== null
             ? `Course Theory Completed & Locked (${postTestScore}%)`
             : "Course Theory Completed & Locked",
-          reason: "Exam finalized. Retakes disabled.",
+          reason: "is_locked: true — Retakes disabled.",
         };
       }
       if (stageType === "ANSWER_KEY") {
         return { isLocked: false, badgeText: "Official Answer Key Revealed", reason: "Unlocked for review" };
+      }
+      if (stageType === "PRACTICAL_ASSESSMENT") {
+        return {
+          isLocked: false,
+          badgeText: "Ready for Practical Assessment",
+          reason: "Course theory passed/completed. Ready for mentor practical observation.",
+        };
       }
     }
 
@@ -750,17 +859,29 @@ export function ModuleDetailClient({
     setIsDeletingModule(true);
     try {
       const res = await deleteModule(currentModule.id);
+      setIsDeleteModuleOpen(false);
       if (res.success) {
-        setIsDeleteModuleOpen(false);
         setFeedbackMessage({ type: "success", text: "Module deleted. Redirecting..." });
         setTimeout(() => {
           router.push("/learning/modules");
         }, 1000);
       } else {
-        throw new Error(res.message || "Failed to delete module.");
+        const msg = res.message || "Failed to delete module.";
+        const needsArchiveHint = msg.toLowerCase().includes("learner access or progress");
+        setFeedbackMessage({
+          type: "error",
+          text: needsArchiveHint
+            ? `${msg} You can change its status to "archived" via Edit Module instead.`
+            : msg,
+        });
+        setIsDeletingModule(false);
       }
-    } catch (err: any) {
-      setFeedbackMessage({ type: "error", text: err?.message || "Failed to delete module." });
+    } catch (err: unknown) {
+      setIsDeleteModuleOpen(false);
+      setFeedbackMessage({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to delete module.",
+      });
       setIsDeletingModule(false);
     }
   };
@@ -1054,121 +1175,69 @@ export function ModuleDetailClient({
         )}
       </div>
 
-      {/* Dev / QA Simulator Toolbar & Sequential Gating Stepper (Mentee View) */}
+      {/* Live Sequential 4-Stage Learning Pathway (Mentee View) */}
       {isMentee && (
         <div className="space-y-4">
-          {/* Dev/QA State Simulator Toolbar */}
-          <div className="bg-amber-50/90 border border-amber-200/90 rounded-2xl p-4 shadow-2xs">
+          <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-amber-200 text-amber-900 font-bold text-[11px]">
-                  QA
-                </span>
-                <div>
-                  <h4 className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
-                    Mentee Gating Flow Simulator
-                    <Badge variant="outline" className="text-[10px] bg-amber-100 text-amber-900 border-amber-300 px-1.5 py-0 font-semibold">
-                      Mock State
-                    </Badge>
-                  </h4>
-                  <p className="text-[11px] text-amber-800">
-                    Switch between the 4 sequential gating stages to test role-based access, lockouts, and answer key visibility.
-                  </p>
-                </div>
+              <div>
+                <h4 className="text-xs font-bold text-gray-900 flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-[#194611]" />
+                  Sequential Clinical Learning Pathway
+                  {isLoadingFlow && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#194611]" />
+                  )}
+                </h4>
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  Progress step-by-step from baseline Pre-Exam through mentor-verified Post-Exam and Practical Assessment readiness.
+                </p>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleSetStage(1)}
-                  className={cn(
-                    "px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer border",
-                    menteeStage === 1
-                      ? "bg-[#194611] text-white border-[#194611] shadow-2xs"
-                      : "bg-white text-gray-700 border-amber-200 hover:bg-amber-100/50"
-                  )}
-                >
-                  Stage 1: Pre-Exam
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetStage(2)}
-                  className={cn(
-                    "px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer border",
-                    menteeStage === 2
-                      ? "bg-[#194611] text-white border-[#194611] shadow-2xs"
-                      : "bg-white text-gray-700 border-amber-200 hover:bg-amber-100/50"
-                  )}
-                >
-                  Stage 2: Training
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetStage(3)}
-                  className={cn(
-                    "px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer border",
-                    menteeStage === 3
-                      ? "bg-[#194611] text-white border-[#194611] shadow-2xs"
-                      : "bg-white text-gray-700 border-amber-200 hover:bg-amber-100/50"
-                  )}
-                >
-                  Stage 3: Post-Exam Ready
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetStage(4)}
-                  className={cn(
-                    "px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer border",
-                    menteeStage === 4
-                      ? "bg-[#194611] text-white border-[#194611] shadow-2xs"
-                      : "bg-white text-gray-700 border-amber-200 hover:bg-amber-100/50"
-                  )}
-                >
-                  Stage 4: Completed & Locked
-                </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {isTheoryLocked && (
+                  <Badge className="bg-[#194611] text-white text-[10px] font-bold px-2.5 py-0.5 flex items-center gap-1">
+                    <Lock className="w-3 h-3" /> Course Theory Locked
+                  </Badge>
+                )}
+                {readyForPractical && (
+                  <Badge className="bg-[#FDD028] text-[#194611] border border-amber-300 text-[10px] font-bold px-2.5 py-0.5 flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" /> Ready for Practical Assessment
+                  </Badge>
+                )}
               </div>
             </div>
-          </div>
 
-          {/* Visual 4-Stage Pathway Stepper */}
-          <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-xs">
-            <h4 className="text-xs font-bold text-gray-900 mb-3 flex items-center gap-2">
-              <Layers className="w-4 h-4 text-[#194611]" />
-              Sequential Clinical Learning Pathway
-            </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {/* Step 1 */}
+              {/* Stage 1: Pre-Exam */}
               <div
                 className={cn(
                   "p-3 rounded-xl border transition flex flex-col justify-between",
                   menteeStage === 1
                     ? "bg-amber-50/70 border-amber-300 ring-2 ring-amber-400/20"
-                    : menteeStage > 1
-                    ? "bg-emerald-50/60 border-emerald-200"
-                    : "bg-gray-50 border-gray-200 opacity-60"
+                    : "bg-emerald-50/60 border-emerald-200"
                 )}
               >
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
-                    Step 1: Baseline
+                    Stage 1: Pre-Exam
                   </span>
                   {menteeStage > 1 ? (
                     <Badge className="bg-emerald-100 text-[#194611] border-emerald-200 text-[10px] font-bold px-1.5 py-0 flex items-center gap-1">
-                      <Check className="w-3 h-3" /> {pretestScore !== null ? `${pretestScore}%` : "Passed"}
+                      <Check className="w-3 h-3" /> {pretestScore !== null ? `${pretestScore}%` : "Submitted"}
                     </Badge>
                   ) : (
-                    <Badge className="bg-amber-100 text-amber-900 border-amber-300 text-[10px] font-bold px-1.5 py-0 animate-pulse">
-                      Active Now
+                    <Badge className="bg-[#FDD028] text-[#194611] border-amber-300 text-[10px] font-bold px-1.5 py-0">
+                      Unlocked First
                     </Badge>
                   )}
                 </div>
                 <div>
-                  <h5 className="text-xs font-bold text-gray-900">Theoretical Pre-Exam</h5>
+                  <h5 className="text-xs font-bold text-gray-900">Baseline Pre-Exam</h5>
                   <p className="text-[11px] text-gray-500 mt-0.5">
                     {menteeStage === 1
-                      ? "Mandatory baseline evaluation. Complete to unlock training materials."
+                      ? "Only Pre-Exam and Participant Manual are unlocked. Submit Pre-Exam to begin training."
                       : pretestScore !== null
-                      ? `Passed with baseline score of ${pretestScore}%. Materials unlocked.`
-                      : "Baseline pre-exam completed. Materials unlocked."}
+                      ? `Computed baseline score: ${pretestScore}%. Answer Key hidden until Stage 4.`
+                      : "Baseline Pre-Exam submitted. Training materials unlocked."}
                   </p>
                 </div>
                 {menteeStage === 1 && (
@@ -1182,7 +1251,7 @@ export function ModuleDetailClient({
                 )}
               </div>
 
-              {/* Step 2 */}
+              {/* Stage 2: Course Training */}
               <div
                 className={cn(
                   "p-3 rounded-xl border transition flex flex-col justify-between",
@@ -1190,16 +1259,24 @@ export function ModuleDetailClient({
                     ? "bg-amber-50/70 border-amber-300 ring-2 ring-amber-400/20"
                     : menteeStage > 2
                     ? "bg-emerald-50/60 border-emerald-200"
-                    : "bg-gray-50 border-gray-200 opacity-60"
+                    : "bg-gray-50 border-gray-200 opacity-75"
                 )}
               >
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
-                    Step 2: Training
+                    Stage 2: Training
                   </span>
                   {menteeStage < 2 ? (
                     <Badge variant="outline" className="text-[10px] text-gray-500 border-gray-300 px-1.5 py-0 flex items-center gap-1">
                       <Lock className="w-2.5 h-2.5" /> Locked
+                    </Badge>
+                  ) : isTheoryLocked ? (
+                    <Badge className="bg-[#194611] text-white text-[10px] font-bold px-1.5 py-0 flex items-center gap-1">
+                      <Lock className="w-2.5 h-2.5" /> Theory Locked
+                    </Badge>
+                  ) : trainingConfirmed ? (
+                    <Badge className="bg-emerald-100 text-[#194611] border-emerald-200 text-[10px] font-bold px-1.5 py-0 flex items-center gap-1">
+                      <Check className="w-3 h-3" /> Notified Mentor
                     </Badge>
                   ) : (
                     <Badge className="bg-emerald-100 text-[#194611] border-emerald-200 text-[10px] font-bold px-1.5 py-0">
@@ -1208,16 +1285,33 @@ export function ModuleDetailClient({
                   )}
                 </div>
                 <div>
-                  <h5 className="text-xs font-bold text-gray-900">Training Materials</h5>
+                  <h5 className="text-xs font-bold text-gray-900">Course Training</h5>
                   <p className="text-[11px] text-gray-500 mt-0.5">
                     {menteeStage < 2
-                      ? "Manuals & presentations unlocked upon completing baseline Pre-Exam."
-                      : "Participant manuals & presentations unlocked for clinical study."}
+                      ? "Participant Manual is open; remaining course materials unlock after Pre-Exam."
+                      : isTheoryLocked
+                      ? "Training & theory locked after Post-Exam completion."
+                      : trainingConfirmed
+                      ? "Training completion confirmed. Waiting for mentor to unlock Post-Exam."
+                      : "Study unlocked materials and mark each complete, then notify your mentor."}
                   </p>
                 </div>
+                {menteeStage === 2 && !trainingConfirmed && (
+                  <Button
+                    size="sm"
+                    disabled={isConfirmingCompletion}
+                    onClick={handleConfirmTrainingComplete}
+                    className="mt-3 w-full bg-[#194611] hover:bg-[#13360d] text-white text-[11px] font-semibold h-7 cursor-pointer"
+                  >
+                    {isConfirmingCompletion ? (
+                      <Loader2 className="w-3 h-3 animate-spin mr-1" />
+                    ) : null}
+                    Complete Training & Notify Mentor
+                  </Button>
+                )}
               </div>
 
-              {/* Step 3 */}
+              {/* Stage 3: Post-Exam */}
               <div
                 className={cn(
                   "p-3 rounded-xl border transition flex flex-col justify-between",
@@ -1225,24 +1319,24 @@ export function ModuleDetailClient({
                     ? "bg-amber-50/70 border-amber-300 ring-2 ring-amber-400/20"
                     : menteeStage > 3
                     ? "bg-emerald-50/60 border-emerald-200"
-                    : "bg-gray-50 border-gray-200 opacity-60"
+                    : "bg-gray-50 border-gray-200 opacity-75"
                 )}
               >
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
-                    Step 3: Verification
+                    Stage 3: Post-Exam
                   </span>
                   {menteeStage < 3 ? (
                     <Badge variant="outline" className="text-[10px] text-amber-800 bg-amber-50 border-amber-200 px-1.5 py-0 flex items-center gap-1">
-                      <Lock className="w-2.5 h-2.5" /> Waiting Mentor
+                      <Lock className="w-2.5 h-2.5" /> Waiting for Mentor to Unlock
                     </Badge>
                   ) : menteeStage === 3 ? (
                     <Badge className="bg-[#194611] text-white text-[10px] font-bold px-1.5 py-0">
-                      Ready to Take
+                      Unlocked
                     </Badge>
                   ) : (
                     <Badge className="bg-emerald-100 text-[#194611] border-emerald-200 text-[10px] font-bold px-1.5 py-0 flex items-center gap-1">
-                      <Check className="w-3 h-3" /> {postTestScore !== null ? `${postTestScore}%` : "Passed"}
+                      <Check className="w-3 h-3" /> {postTestScore !== null ? `${postTestScore}%` : "Submitted"}
                     </Badge>
                   )}
                 </div>
@@ -1250,12 +1344,12 @@ export function ModuleDetailClient({
                   <h5 className="text-xs font-bold text-gray-900">Theoretical Post-Exam</h5>
                   <p className="text-[11px] text-gray-500 mt-0.5">
                     {menteeStage < 3
-                      ? "Preceptor must unlock post-exam after clinical preparation."
+                      ? "Remains locked until your mentor receives completion notice and unlocks it."
                       : menteeStage === 3
-                      ? "Preceptor unlocked! Complete post-exam to finalize theory."
+                      ? "Post-Exam question bank is open. Submit to complete course theory."
                       : postTestScore !== null
-                      ? `Submitted & scored ${postTestScore}%. Exam finalized.`
-                      : "Submitted & evaluated. Exam finalized."}
+                      ? `Computed Post-Exam score: ${postTestScore}%. Retakes disabled.`
+                      : "Post-Exam submitted and finalized."}
                   </p>
                 </div>
                 {menteeStage === 3 && (
@@ -1269,18 +1363,18 @@ export function ModuleDetailClient({
                 )}
               </div>
 
-              {/* Step 4 */}
+              {/* Stage 4: Completion, Answer Key & Lockout */}
               <div
                 className={cn(
                   "p-3 rounded-xl border transition flex flex-col justify-between",
                   menteeStage === 4
                     ? "bg-emerald-50/70 border-emerald-300 ring-2 ring-emerald-400/20"
-                    : "bg-gray-50 border-gray-200 opacity-60"
+                    : "bg-gray-50 border-gray-200 opacity-75"
                 )}
               >
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
-                    Step 4: Lockout
+                    Stage 4: Completion
                   </span>
                   {menteeStage < 4 ? (
                     <Badge variant="outline" className="text-[10px] text-gray-400 border-gray-200 px-1.5 py-0">
@@ -1288,18 +1382,29 @@ export function ModuleDetailClient({
                     </Badge>
                   ) : (
                     <Badge className="bg-[#194611] text-white text-[10px] font-bold px-1.5 py-0 flex items-center gap-1">
-                      <Lock className="w-2.5 h-2.5" /> Locked
+                      <Lock className="w-2.5 h-2.5" /> Theory Locked
                     </Badge>
                   )}
                 </div>
                 <div>
-                  <h5 className="text-xs font-bold text-gray-900">Theory Sign-Off & Key</h5>
+                  <h5 className="text-xs font-bold text-gray-900">Answer Key & Practical Ready</h5>
                   <p className="text-[11px] text-gray-500 mt-0.5">
                     {menteeStage < 4
-                      ? "Official Answer Key revealed and exam retakes disabled upon post-test submission."
-                      : "Course Theory Completed & Locked. Retakes disabled. Official Answer Key unlocked."}
+                      ? "Answer Key reveals and course theory locks upon Post-Exam submission."
+                      : "Answer Key revealed. Theory locked (retakes disabled). Ready for Practical Assessment."}
                   </p>
                 </div>
+                {menteeStage === 4 && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setIsAnswerKeyModalOpen(true)}
+                    className="mt-3 w-full border-[#194611] text-[#194611] hover:bg-emerald-100 text-xs font-semibold h-7 cursor-pointer"
+                  >
+                    <KeyRound className="w-3 h-3 mr-1" />
+                    View Answer Key
+                  </Button>
+                )}
               </div>
             </div>
           </div>
@@ -1509,8 +1614,19 @@ export function ModuleDetailClient({
                       </h4>
                       {menteeStage === 1 && (
                         <Badge variant="outline" className="text-[10px] text-amber-800 bg-amber-50 border-amber-200 flex items-center gap-1">
-                          <Lock className="w-2.5 h-2.5" /> Complete Pre-Exam to Unlock
+                          <Lock className="w-2.5 h-2.5" /> Participant Manual Open • Others Locked
                         </Badge>
+                      )}
+                      {menteeStage === 2 && !trainingConfirmed && (
+                        <Button
+                          size="sm"
+                          disabled={isConfirmingCompletion}
+                          onClick={handleConfirmTrainingComplete}
+                          className="bg-[#194611] hover:bg-[#13360d] text-white text-[11px] font-semibold h-7 px-3 cursor-pointer"
+                        >
+                          {isConfirmingCompletion ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : null}
+                          Complete Training & Notify Mentor
+                        </Button>
                       )}
                     </div>
 
@@ -1518,7 +1634,9 @@ export function ModuleDetailClient({
                       <div className="divide-y divide-gray-100 border border-gray-100 rounded-xl overflow-hidden">
                         {visibleContents.map((item: ModuleContent, idx: number) => {
                           const gating = isItemGated(item);
+                          const stageType = getItemStageType(item);
                           const isCompleted = completedContentIds.has(String(item.id));
+                          const isExternal = item.type === "link" || Boolean(item.url && /^https?:\/\//i.test(item.url) && !item.fileId);
 
                           return (
                             <div
@@ -1531,11 +1649,11 @@ export function ModuleDetailClient({
                               )}
                             >
                               <div className="min-w-0 space-y-0.5">
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2 flex-wrap">
                                   <p
                                     className={cn(
                                       "text-xs font-bold truncate",
-                                      gating.isLocked ? "text-gray-500 filter blur-[0.5px]" : "text-gray-900"
+                                      gating.isLocked ? "text-gray-500" : "text-gray-900"
                                     )}
                                   >
                                     {item.title}
@@ -1555,7 +1673,7 @@ export function ModuleDetailClient({
                                   )}
                                   {isCompleted && (
                                     <Badge className="bg-emerald-100 text-[#194611] text-[9px] border-emerald-200">
-                                      Reviewed
+                                      Completed
                                     </Badge>
                                   )}
                                 </div>
@@ -1567,26 +1685,37 @@ export function ModuleDetailClient({
                               <div className="flex items-center gap-2 shrink-0">
                                 {gating.isLocked ? (
                                   <span
-                                    title={gating.reason || "Complete previous step to unlock"}
+                                    title={gating.reason || "Locked"}
                                     className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-gray-500 bg-gray-100 rounded-lg border border-gray-200 cursor-not-allowed"
                                   >
                                     <Lock className="w-3 h-3 text-gray-400" />
                                     <span>Locked</span>
                                   </span>
+                                ) : stageType === "PRETEST" ? (
+                                  <Button
+                                    size="sm"
+                                    onClick={() => handleStartExam("PRETEST")}
+                                    className="bg-[#194611] text-white hover:bg-[#13360d] text-xs font-semibold h-7 px-3 cursor-pointer"
+                                  >
+                                    Take Pre-Exam
+                                  </Button>
+                                ) : stageType === "POST_TEST" ? (
+                                  <Button
+                                    size="sm"
+                                    onClick={() => handleStartExam("POST_TEST")}
+                                    className="bg-[#194611] text-white hover:bg-[#13360d] text-xs font-semibold h-7 px-3 cursor-pointer"
+                                  >
+                                    Take Post-Exam
+                                  </Button>
                                 ) : (
-                                  item.url && item.url !== "#" ? (
-                                    <a
-                                      href={item.url}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#194611] text-white hover:bg-[#13360d] transition shadow-2xs"
-                                    >
-                                      <Download className="w-3.5 h-3.5" />
-                                      <span>Study</span>
-                                    </a>
-                                  ) : (
-                                    <span className="text-xs text-gray-400 italic">Attached file</span>
-                                  )
+                                  <button
+                                    type="button"
+                                    onClick={() => openMaterial(item, isExternal)}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#194611] text-white hover:bg-[#13360d] transition shadow-2xs cursor-pointer"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span>Study</span>
+                                  </button>
                                 )}
                               </div>
                             </div>
@@ -1681,39 +1810,66 @@ export function ModuleDetailClient({
                     </div>
                   </div>
 
-                  {/* 4. Official Answer Key Reveal Card (Stage 4 Only) */}
+                  {/* 4. Official Answer Key Reveal & Practical Readiness Cards (Stage 4 Only) */}
                   {menteeStage === 4 && (
-                    <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in-50">
-                      <div className="flex items-start gap-3">
-                        <div className="w-9 h-9 rounded-lg bg-emerald-200 text-[#194611] flex items-center justify-center shrink-0">
-                          <KeyRound className="w-5 h-5" />
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h4 className="text-xs font-bold text-[#194611]">Official Theoretical Answer Key</h4>
-                            <Badge className="bg-emerald-100 text-[#194611] border-emerald-300 text-[10px] font-bold">
-                              Revealed
-                            </Badge>
+                    <div className="space-y-3">
+                      <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in-50">
+                        <div className="flex items-start gap-3">
+                          <div className="w-9 h-9 rounded-lg bg-emerald-200 text-[#194611] flex items-center justify-center shrink-0">
+                            <KeyRound className="w-5 h-5" />
                           </div>
-                          <p className="text-[11px] text-emerald-900 mt-0.5">
-                            Unlocked following successful Post-Exam completion. Review correct rationales and clinical guidance.
-                          </p>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h4 className="text-xs font-bold text-[#194611]">Official Theoretical Answer Key</h4>
+                              <Badge className="bg-emerald-100 text-[#194611] border-emerald-300 text-[10px] font-bold">
+                                Revealed
+                              </Badge>
+                            </div>
+                            <p className="text-[11px] text-emerald-900 mt-0.5">
+                              Unlocked following Post-Exam submission. Course theory is locked (is_locked: true) with retakes disabled.
+                            </p>
+                          </div>
                         </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setIsAnswerKeyModalOpen(true)}
+                          className="border-[#194611] text-[#194611] hover:bg-emerald-100 text-xs font-semibold shrink-0 cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5 mr-1" />
+                          Review Answer Key
+                        </Button>
                       </div>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setFeedbackMessage({
-                            type: "success",
-                            text: "Official Answer Key opened for post-exam review and clinical self-reflection.",
-                          });
-                        }}
-                        className="border-[#194611] text-[#194611] hover:bg-emerald-100 text-xs font-semibold shrink-0 cursor-pointer"
-                      >
-                        <FileText className="w-3.5 h-3.5 mr-1" />
-                        Review Answer Key
-                      </Button>
+
+                      {readyForPractical && (
+                        <div className="p-4 rounded-xl border border-amber-300 bg-[#FDD028]/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="flex items-start gap-3">
+                            <div className="w-9 h-9 rounded-lg bg-[#FDD028] text-[#194611] flex items-center justify-center shrink-0">
+                              <Stethoscope className="w-5 h-5" />
+                            </div>
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <h4 className="text-xs font-bold text-[#194611]">Ready for Practical Assessment</h4>
+                                <Badge className="bg-[#FDD028] text-[#194611] border-amber-300 text-[10px] font-bold">
+                                  Unlocked
+                                </Badge>
+                              </div>
+                              <p className="text-[11px] text-gray-700 mt-0.5">
+                                Theoretical Post-Exam is complete. You are now marked ready for bedside Practical Assessment with your clinical mentor.
+                              </p>
+                            </div>
+                          </div>
+                          <Link
+                            href="/sessions"
+                            className={cn(
+                              buttonVariants({ size: "sm", variant: "outline" }),
+                              "border-[#194611] text-[#194611] hover:bg-amber-100/60 text-xs font-semibold shrink-0"
+                            )}
+                          >
+                            View Mentoring Sessions
+                          </Link>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2129,8 +2285,11 @@ export function ModuleDetailClient({
 
                         {/* Action Links & Conditional Edit/Trash for Super Admin */}
                         <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                          {/* Mentee Mark Completed Toggle (only active if unlocked) */}
-                          {isMentee && !gating.isLocked && (
+                          {/* Mentee Mark Completed Toggle (only active for unlocked training materials before theory lockout) */}
+                          {isMentee &&
+                            !gating.isLocked &&
+                            !isTheoryLocked &&
+                            (stageType === "TRAINING" || stageType === "PARTICIPANT_MANUAL") && (
                             <button
                               type="button"
                               onClick={() => toggleMaterialCompletion(item.id)}
@@ -2372,12 +2531,7 @@ export function ModuleDetailClient({
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => {
-                        setFeedbackMessage({
-                          type: "success",
-                          text: "Official Answer Key opened for post-exam review and clinical self-reflection.",
-                        });
-                      }}
+                      onClick={() => setIsAnswerKeyModalOpen(true)}
                       className="border-[#194611] text-[#194611] hover:bg-emerald-100 text-xs font-semibold shrink-0 cursor-pointer h-8 px-3.5"
                     >
                       <FileText className="w-3.5 h-3.5 mr-1" />
@@ -3097,10 +3251,10 @@ export function ModuleDetailClient({
         </Dialog>
       )}
 
-      {/* Modal 6: Mentee Clinical Examination Simulation Modal */}
+      {/* Modal 6: Live Backend Clinical Examination Modal (PRETEST / POST_TEST) */}
       {isMentee && (
         <Dialog open={isExamModalOpen} onOpenChange={setIsExamModalOpen}>
-          <DialogContent className="max-w-xl bg-white p-6 rounded-2xl shadow-xl">
+          <DialogContent className="max-w-2xl bg-white p-6 rounded-2xl shadow-xl">
             <DialogHeader className="pb-3 border-b border-gray-100">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-emerald-100 text-[#194611] flex items-center justify-center shrink-0">
@@ -3108,236 +3262,189 @@ export function ModuleDetailClient({
                 </div>
                 <div>
                   <DialogTitle className="text-base font-bold text-gray-900">
-                    {activeExamType === "PRETEST"
-                      ? "Theoretical Pre-Exam (Baseline Assessment)"
-                      : "Comprehensive Theoretical Post-Exam"}
+                    {activeExamBank?.title ||
+                      (activeExamType === "PRETEST"
+                        ? "Theoretical Pre-Exam (Baseline Assessment)"
+                        : "Comprehensive Theoretical Post-Exam")}
                   </DialogTitle>
                   <DialogDescription className="text-xs text-gray-500 mt-0.5">
                     {activeExamType === "PRETEST"
-                      ? "Establish baseline clinical knowledge before unlocking training manuals. Single attempt."
-                      : "Clinical preceptor authorized post-examination. Passing establishes course theory sign-off."}
+                      ? "Baseline Pre-Examination loaded from /api/v1/exams/questions. Correct answers are never returned."
+                      : "Post-Examination loaded from /api/v1/exams/questions. Correct answers remain hidden until completion."}
                   </DialogDescription>
                 </div>
               </div>
             </DialogHeader>
 
-            <div className="py-4 space-y-5 max-h-[60vh] overflow-y-auto pr-1 text-xs">
-              {/* Question 1 */}
-              <div className="p-4 rounded-xl border border-gray-200 bg-gray-50/50 space-y-3">
-                <p className="font-bold text-gray-900">
-                  1. What is the recommended first-line uterotonic for Active Management of the Third Stage of Labor (AMTSL)?
-                </p>
-                <div className="space-y-2">
-                  <label
-                    onClick={() => setExamAnswers((prev) => ({ ...prev, q1: "A" }))}
-                    className={cn(
-                      "flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition",
-                      examAnswers.q1 === "A" ? "border-emerald-300 bg-emerald-50/50" : "border-gray-200 bg-white hover:bg-gray-50"
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="q1"
-                      checked={examAnswers.q1 === "A"}
-                      onChange={() => setExamAnswers((prev) => ({ ...prev, q1: "A" }))}
-                      className="accent-[#194611]"
-                    />
-                    <span className={cn(examAnswers.q1 === "A" ? "font-semibold text-emerald-950" : "text-gray-700")}>
-                      A) Oxytocin 10 IU IM immediately after delivery of the anterior shoulder or neonate
-                    </span>
-                  </label>
-                  <label
-                    onClick={() => setExamAnswers((prev) => ({ ...prev, q1: "B" }))}
-                    className={cn(
-                      "flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition",
-                      examAnswers.q1 === "B" ? "border-emerald-300 bg-emerald-50/50" : "border-gray-200 bg-white hover:bg-gray-50"
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="q1"
-                      checked={examAnswers.q1 === "B"}
-                      onChange={() => setExamAnswers((prev) => ({ ...prev, q1: "B" }))}
-                      className="accent-[#194611]"
-                    />
-                    <span className={cn(examAnswers.q1 === "B" ? "font-semibold text-emerald-950" : "text-gray-700")}>
-                      B) Methylergometrine 0.2 mg IV push regardless of maternal blood pressure
-                    </span>
-                  </label>
-                  <label
-                    onClick={() => setExamAnswers((prev) => ({ ...prev, q1: "C" }))}
-                    className={cn(
-                      "flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition",
-                      examAnswers.q1 === "C" ? "border-emerald-300 bg-emerald-50/50" : "border-gray-200 bg-white hover:bg-gray-50"
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="q1"
-                      checked={examAnswers.q1 === "C"}
-                      onChange={() => setExamAnswers((prev) => ({ ...prev, q1: "C" }))}
-                      className="accent-[#194611]"
-                    />
-                    <span className={cn(examAnswers.q1 === "C" ? "font-semibold text-emerald-950" : "text-gray-700")}>
-                      C) Misoprostol 800 mcg rectal suppository as routine prophylaxis
-                    </span>
-                  </label>
+            <div className="py-4 space-y-4 max-h-[60vh] overflow-y-auto pr-1 text-xs">
+              {examError && (
+                <div className="p-3 rounded-xl border border-red-200 bg-red-50 text-red-800 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <span>{examError}</span>
                 </div>
-              </div>
+              )}
 
-              {/* Question 2 */}
-              <div className="p-4 rounded-xl border border-gray-200 bg-gray-50/50 space-y-3">
-                <p className="font-bold text-gray-900">
-                  2. In the immediate postpartum period, how frequently should uterine tone and vital signs be monitored during the first 2 hours?
-                </p>
-                <div className="space-y-2">
-                  <label
-                    onClick={() => setExamAnswers((prev) => ({ ...prev, q2: "A" }))}
-                    className={cn(
-                      "flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition",
-                      examAnswers.q2 === "A" ? "border-emerald-300 bg-emerald-50/50" : "border-gray-200 bg-white hover:bg-gray-50"
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="q2"
-                      checked={examAnswers.q2 === "A"}
-                      onChange={() => setExamAnswers((prev) => ({ ...prev, q2: "A" }))}
-                      className="accent-[#194611]"
-                    />
-                    <span className={cn(examAnswers.q2 === "A" ? "font-semibold text-emerald-950" : "text-gray-700")}>
-                      A) Every 15 minutes for the first hour, then every 30 minutes for the second hour
-                    </span>
-                  </label>
-                  <label
-                    onClick={() => setExamAnswers((prev) => ({ ...prev, q2: "B" }))}
-                    className={cn(
-                      "flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition",
-                      examAnswers.q2 === "B" ? "border-emerald-300 bg-emerald-50/50" : "border-gray-200 bg-white hover:bg-gray-50"
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="q2"
-                      checked={examAnswers.q2 === "B"}
-                      onChange={() => setExamAnswers((prev) => ({ ...prev, q2: "B" }))}
-                      className="accent-[#194611]"
-                    />
-                    <span className={cn(examAnswers.q2 === "B" ? "font-semibold text-emerald-950" : "text-gray-700")}>
-                      B) Once at 60 minutes and once at discharge
-                    </span>
-                  </label>
-                  <label
-                    onClick={() => setExamAnswers((prev) => ({ ...prev, q2: "C" }))}
-                    className={cn(
-                      "flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition",
-                      examAnswers.q2 === "C" ? "border-emerald-300 bg-emerald-50/50" : "border-gray-200 bg-white hover:bg-gray-50"
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="q2"
-                      checked={examAnswers.q2 === "C"}
-                      onChange={() => setExamAnswers((prev) => ({ ...prev, q2: "C" }))}
-                      className="accent-[#194611]"
-                    />
-                    <span className={cn(examAnswers.q2 === "C" ? "font-semibold text-emerald-950" : "text-gray-700")}>
-                      C) Every 4 hours if the patient is resting comfortably
-                    </span>
-                  </label>
+              {!activeExamBank || activeExamBank.questions.length === 0 ? (
+                <div className="p-6 rounded-xl border border-dashed border-gray-200 bg-gray-50 text-center space-y-2">
+                  <AlertCircle className="w-6 h-6 text-amber-600 mx-auto" />
+                  <p className="font-bold text-gray-900">
+                    No published {activeExamType === "PRETEST" ? "PRE_TEST" : "POST_TEST"} examination available
+                  </p>
+                  <p className="text-gray-500 max-w-md mx-auto">
+                    {flowContext?.examsNotice ||
+                      "No published and authorized examination exists yet for your active cycle and thematic area."}
+                  </p>
                 </div>
-              </div>
-
-              {/* Question 3 */}
-              <div className="p-4 rounded-xl border border-gray-200 bg-gray-50/50 space-y-3">
-                <p className="font-bold text-gray-900">
-                  3. When assessing neonatal resuscitation within the golden first minute, which indicator dictates immediate bag-mask ventilation?
-                </p>
-                <div className="space-y-2">
-                  <label
-                    onClick={() => setExamAnswers((prev) => ({ ...prev, q3: "A" }))}
-                    className={cn(
-                      "flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition",
-                      examAnswers.q3 === "A" ? "border-emerald-300 bg-emerald-50/50" : "border-gray-200 bg-white hover:bg-gray-50"
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="q3"
-                      checked={examAnswers.q3 === "A"}
-                      onChange={() => setExamAnswers((prev) => ({ ...prev, q3: "A" }))}
-                      className="accent-[#194611]"
-                    />
-                    <span className={cn(examAnswers.q3 === "A" ? "font-semibold text-emerald-950" : "text-gray-700")}>
-                      A) Apnea/gasping or heart rate &lt; 100 bpm despite thorough drying and stimulation
+              ) : (
+                <>
+                  <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/70 text-amber-900 flex items-start gap-2">
+                    <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <span>
+                      Questions are loaded from <code className="font-mono">/api/v1/exams/questions</code> (v{activeExamBank.version} • {activeExamBank.totalQuestions} questions • {activeExamBank.totalMarks} marks).
+                      The Exams API does not yet provide a mentee answer-submission endpoint; scores are synced by your evaluator or once the submission endpoint is added.
                     </span>
-                  </label>
-                  <label
-                    onClick={() => setExamAnswers((prev) => ({ ...prev, q3: "B" }))}
-                    className={cn(
-                      "flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition",
-                      examAnswers.q3 === "B" ? "border-emerald-300 bg-emerald-50/50" : "border-gray-200 bg-white hover:bg-gray-50"
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="q3"
-                      checked={examAnswers.q3 === "B"}
-                      onChange={() => setExamAnswers((prev) => ({ ...prev, q3: "B" }))}
-                      className="accent-[#194611]"
-                    />
-                    <span className={cn(examAnswers.q3 === "B" ? "font-semibold text-emerald-950" : "text-gray-700")}>
-                      B) Mild acrocyanosis with vigorous crying
-                    </span>
-                  </label>
-                  <label
-                    onClick={() => setExamAnswers((prev) => ({ ...prev, q3: "C" }))}
-                    className={cn(
-                      "flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition",
-                      examAnswers.q3 === "C" ? "border-emerald-300 bg-emerald-50/50" : "border-gray-200 bg-white hover:bg-gray-50"
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="q3"
-                      checked={examAnswers.q3 === "C"}
-                      onChange={() => setExamAnswers((prev) => ({ ...prev, q3: "C" }))}
-                      className="accent-[#194611]"
-                    />
-                    <span className={cn(examAnswers.q3 === "C" ? "font-semibold text-emerald-950" : "text-gray-700")}>
-                      C) Heart rate 130 bpm with regular spontaneous respirations
-                    </span>
-                  </label>
-                </div>
-              </div>
+                  </div>
+                  {activeExamBank.questions.map((question, qIndex) => {
+                    const selectedId = selectedExamAnswers[question.id];
+                    return (
+                      <div
+                        key={question.id}
+                        className="p-4 rounded-xl border border-gray-200 bg-gray-50/50 space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="font-bold text-gray-900">
+                            {qIndex + 1}. {question.prompt}
+                          </p>
+                          <Badge variant="outline" className="text-[10px] shrink-0 text-gray-600 bg-white">
+                            {question.marks} {question.marks === 1 ? "mark" : "marks"}
+                          </Badge>
+                        </div>
+                        <div className="space-y-2">
+                          {question.options.map((option) => {
+                            const isChecked = selectedId === option.id;
+                            return (
+                              <label
+                                key={option.id}
+                                className={cn(
+                                  "flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer transition",
+                                  isChecked
+                                    ? "border-emerald-300 bg-emerald-50/60"
+                                    : "border-gray-200 bg-white hover:bg-gray-50"
+                                )}
+                              >
+                                <input
+                                  type="radio"
+                                  name={`exam_q_${question.id}`}
+                                  checked={isChecked}
+                                  onChange={() => {
+                                    setExamError(null);
+                                    setSelectedExamAnswers((prev) => ({
+                                      ...prev,
+                                      [question.id]: option.id,
+                                    }));
+                                  }}
+                                  className="accent-[#194611]"
+                                />
+                                <span
+                                  className={cn(
+                                    isChecked ? "font-semibold text-emerald-950" : "text-gray-700"
+                                  )}
+                                >
+                                  {option.label}) {option.text}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
             </div>
 
             <DialogFooter className="pt-3 border-t border-gray-100 flex items-center justify-between">
               <span className="text-[11px] text-gray-500 font-medium">
-                Calculated Score: {calculateDynamicExamScore()}%
+                {activeExamBank && activeExamBank.questions.length > 0
+                  ? `${Object.keys(selectedExamAnswers).length} of ${activeExamBank.questions.length} selected`
+                  : "Awaiting published & authorized exam"}
               </span>
               <div className="flex items-center gap-2">
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={isSubmittingExam}
                   onClick={() => setIsExamModalOpen(false)}
-                  className="h-8 text-xs border-gray-200"
+                  className="h-8 text-xs border-gray-200 cursor-pointer"
                 >
-                  Exit Exam
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={isSubmittingExam}
-                  onClick={handleConfirmSubmitExam}
-                  className="bg-[#194611] hover:bg-[#13360d] text-white h-8 px-4 text-xs font-semibold shadow-2xs cursor-pointer"
-                >
-                  {isSubmittingExam ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : null}
-                  Submit {activeExamType === "PRETEST" ? "Pre-Exam" : "Post-Exam"} ({calculateDynamicExamScore()}%)
+                  Close
                 </Button>
               </div>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Modal 7: Official Answer Key & Stage 4 Summary Modal */}
+      {isMentee && menteeStage === 4 && (
+        <Dialog open={isAnswerKeyModalOpen} onOpenChange={setIsAnswerKeyModalOpen}>
+          <DialogContent className="max-w-2xl bg-white p-6 rounded-2xl shadow-xl">
+            <DialogHeader className="pb-3 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-[#194611] flex items-center justify-center shrink-0">
+                  <KeyRound className="w-4 h-4" />
+                </div>
+                <div>
+                  <DialogTitle className="text-base font-bold text-[#194611]">
+                    Official Theoretical Answer Key
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-gray-500 mt-0.5">
+                    Post-Exam completed{postTestScore !== null ? ` (Score: ${postTestScore}%)` : ""}. Course theory is locked (is_locked: true) and you are marked Ready for Practical Assessment.
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+
+            <div className="py-4 space-y-3 max-h-[60vh] overflow-y-auto pr-1 text-xs">
+              {visibleContents.filter((c) => getItemStageType(c) === "ANSWER_KEY").length > 0 ? (
+                visibleContents
+                  .filter((c) => getItemStageType(c) === "ANSWER_KEY")
+                  .map((akItem) => (
+                    <div
+                      key={akItem.id}
+                      className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/50 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <p className="font-bold text-gray-900">{akItem.title}</p>
+                        {akItem.description && (
+                          <p className="text-[11px] text-gray-600 mt-0.5">{akItem.description}</p>
+                        )}
+                      </div>
+                      <Button
+                        size="sm"
+                        onClick={() => openMaterial(akItem, akItem.type === "link")}
+                        className="bg-[#194611] hover:bg-[#13360d] text-white text-xs cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5 mr-1" /> Open Answer Key
+                      </Button>
+                    </div>
+                  ))
+              ) : (
+                <div className="p-5 rounded-xl border border-dashed border-emerald-200 bg-emerald-50/30 text-center text-gray-600">
+                  No Answer Key resource is attached to this module yet. Check back once your facilitator uploads an Answer Key file.
+                </div>
+              )}
+            </div>
+
+            <DialogFooter className="pt-3 border-t border-gray-100">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setIsAnswerKeyModalOpen(false)}
+                className="bg-[#194611] hover:bg-[#13360d] text-white h-8 px-4 text-xs font-semibold cursor-pointer"
+              >
+                Close
+              </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

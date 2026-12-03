@@ -239,9 +239,16 @@ export async function deleteModule(
       success: true,
       message: res?.message || "Module deleted successfully.",
     };
-  } catch (error: any) {
-    console.error(`Delete module #${id} failed:`, error?.message);
-    throw error;
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error && error.message
+        ? error.message
+        : "Failed to delete module.";
+    console.warn(`Delete module #${id} rejected:`, message);
+    return {
+      success: false,
+      message,
+    };
   }
 }
 

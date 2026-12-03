@@ -304,6 +304,23 @@ export async function getModuleDetails(id: string | number): Promise<LearningMod
     const status = error?.response?.status || error?.status;
     const msg = String(error?.response?.data?.message || error?.message || "");
 
+    // Fallback: if GET /learning/modules/{id} fails (e.g. backend DB relation "quizzes" does not exist),
+    // resolve the module metadata cleanly from GET /learning/modules list.
+    try {
+      const allModules = await getModules();
+      const matched = allModules.find(
+        (m) => String(m.id) === String(numericId) || String(m.id) === String(id)
+      );
+      if (matched) {
+        console.warn(
+          `Detail endpoint failed for module #${id} (${msg}); resolved from modules list fallback.`
+        );
+        return matched;
+      }
+    } catch {
+      // Fall through to role/error handling below
+    }
+
     // Gracefully handle expected RBAC facility boundary (403 Forbidden)
     if (status === 403 || msg.toLowerCase().includes("permission")) {
       // If user is an enrolled mentee, try mentee enrolled module endpoint
@@ -331,7 +348,7 @@ export async function getModuleDetails(id: string | number): Promise<LearningMod
       };
     }
 
-    console.error(`Failed to fetch learning module details #${id}:`, error?.message || error);
+    console.warn(`Unable to fetch learning module details #${id}:`, error?.message || error);
     return null;
   }
 }

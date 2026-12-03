@@ -45,12 +45,11 @@ export function ThematicAreasTableClient({
     text: string;
   } | null>(null);
 
-  // Synchronize with client-side storage on mount to ensure created/edited areas persist across page reloads
+  // Merge only locally created custom mock areas if present (never overwrite live backend counts)
   useEffect(() => {
     const stored = getStoredAreas();
     if (stored && stored.length > 0) {
       setAreas((prev) => {
-        // If stored has local custom additions (e.g. created during mock development), merge them at the top
         const prevIds = new Set(prev.map((a) => a.id));
         const localCustomItems = stored.filter(
           (a) => a.id.startsWith("ta-") && !prevIds.has(a.id)
@@ -58,13 +57,6 @@ export function ThematicAreasTableClient({
         if (localCustomItems.length > 0) {
           return [...localCustomItems, ...prev];
         }
-
-        // If stored has custom items, preserve the full stored set
-        const hasCustomItems = stored.some((a) => a.id.startsWith("ta-"));
-        if (hasCustomItems) {
-          return stored;
-        }
-
         return prev;
       });
     }
@@ -181,20 +173,22 @@ export function ThematicAreasTableClient({
         },
       },
       {
-        accessorKey: "competenciesCount",
-        header: "Competencies & Modules",
+        accessorKey: "modulesCount",
+        header: "Modules & Checklists",
         cell: ({ row }) => {
           const a = row.original;
+          const modulesCount = a.modulesCount ?? 0;
+          const checklistsCount = a.competenciesCount ?? 0;
           return (
             <div className="flex items-center gap-2 text-xs text-gray-600 whitespace-nowrap">
               <span className="flex items-center gap-1 font-medium">
-                <Award className="h-3.5 w-3.5 text-gray-400" />
-                {a.competenciesCount || 12} Skills
+                <BookOpen className="h-3.5 w-3.5 text-gray-400" />
+                {modulesCount} {modulesCount === 1 ? "Module" : "Modules"}
               </span>
               <span className="text-gray-300">•</span>
               <span className="flex items-center gap-1 font-medium">
-                <BookOpen className="h-3.5 w-3.5 text-gray-400" />
-                {a.modulesCount || 3} Modules
+                <Award className="h-3.5 w-3.5 text-gray-400" />
+                {checklistsCount} {checklistsCount === 1 ? "Checklist" : "Checklists"}
               </span>
             </div>
           );
