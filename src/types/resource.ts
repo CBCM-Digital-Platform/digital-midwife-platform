@@ -27,7 +27,8 @@ export type LearningMaterialCategory =
   | "POWERPOINT_PRESENTATION"
   | "FACILITATOR_GUIDE"
   | "EXAMINATION"
-  | "ANSWER_KEY";
+  | "ANSWER_KEY"
+  | "PRACTICAL_ASSESSMENT";
 
 export type LearningExaminationStage = "PRETEST" | "POST_TEST";
 
@@ -54,7 +55,7 @@ export interface AdminResource {
 export interface CreateResourceInput {
   title: string;
   description?: string;
-  type: AdminResourceType;
+  type: AdminResourceType | "pdf" | string;
   url?: string;
   file?: File;
   fileId?: number | string;
@@ -68,7 +69,7 @@ export interface CreateResourceInput {
 export interface UpdateResourceInput {
   title?: string;
   description?: string;
-  type?: AdminResourceType;
+  type?: AdminResourceType | "pdf" | string;
   url?: string;
   file?: File;
   fileId?: number | string;

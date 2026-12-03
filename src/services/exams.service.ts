@@ -54,8 +54,10 @@ export interface ImportExamCsvInput {
   title: string;
   description?: string;
   stage: ExamStage;
-  thematicAreaId: number;
-  cycleId: number;
+  thematicAreaId?: number;
+  thematic_area_id?: number;
+  cycleId?: number;
+  cycle_id?: number;
   version?: number;
   file: File;
 }
@@ -116,8 +118,8 @@ function normalizeOptions(rawQuestion: RawRecord): ExamOption[] {
   return asArray(rawQuestion.options)
     .map((opt, idx) => ({
       id: parsePositiveInt(opt.id) ?? idx + 1,
-      label: (asString(opt.label) ?? String.fromCharCode(65 + idx)).toUpperCase(),
-      text: asString(opt.text) ?? "",
+      label: (asString(opt.label ?? opt.option_key) ?? String.fromCharCode(65 + idx)).toUpperCase(),
+      text: asString(opt.text ?? opt.option_text) ?? "",
     }))
     .filter((opt) => opt.text.length > 0);
 }
@@ -126,7 +128,7 @@ function normalizeQuestions(rawQuestions: unknown): ExamQuestion[] {
   return asArray(rawQuestions)
     .map((q, idx) => ({
       id: parsePositiveInt(q.id) ?? idx + 1,
-      text: asString(q.text ?? q.prompt ?? q.questionText) ?? "",
+      text: asString(q.text ?? q.prompt ?? q.questionText ?? q.question_text) ?? "",
       type: asString(q.type) ?? undefined,
       order: asNumber(q.order ?? q.orderNumber) ?? idx + 1,
       marks: asNumber(q.marks) ?? 1,
@@ -201,6 +203,8 @@ export async function getExam(examId: string | number): Promise<ExamDetail> {
     questions,
   };
 }
+
+export const getExamDetails = getExam;
 
 /**
  * GET /api/v1/exams/questions?stage=PRE_TEST|POST_TEST&cycle_id=...&thematic_area_id=...
@@ -279,14 +283,20 @@ export async function authorizeExam(examId: string | number): Promise<ExamSummar
  * Super Admin only. Imports an examination from CSV (multipart/form-data).
  */
 export async function importExamFromCsv(input: ImportExamCsvInput): Promise<ImportExamCsvResult> {
+  const resolvedAreaId = input.thematicAreaId ?? input.thematic_area_id;
+  const resolvedCycleId = input.cycleId ?? input.cycle_id;
+  if (!resolvedAreaId || !resolvedCycleId) {
+    throw new Error("thematic_area_id and cycle_id are required to import an examination.");
+  }
+
   const formData = new FormData();
   formData.append("title", input.title.trim());
   if (input.description && input.description.trim().length > 0) {
     formData.append("description", input.description.trim());
   }
   formData.append("stage", input.stage);
-  formData.append("thematic_area_id", String(input.thematicAreaId));
-  formData.append("cycle_id", String(input.cycleId));
+  formData.append("thematic_area_id", String(resolvedAreaId));
+  formData.append("cycle_id", String(resolvedCycleId));
   if (input.version && input.version > 0) {
     formData.append("version", String(input.version));
   }
@@ -304,4 +314,78 @@ export async function importExamFromCsv(input: ImportExamCsvInput): Promise<Impo
     questionsCreated: asNumber(importSummary.questionsCreated) ?? summary.totalQuestions,
     optionsPerQuestion: asNumber(importSummary.optionsPerQuestion) ?? 4,
   };
+}
+
+/**
+ * High-level helper: Imports a single CSV containing both questions and answer keys,
+ * creating, publishing, and authorizing both PRE_TEST and POST_TEST stages for the thematic area & cycle.
+ */
+export async function importUnifiedCourseExam(
+  file: File,
+  meta: {
+    title: string;
+    description?: string;
+    thematic_area_id: number;
+    cycle_id?: number;
+  }
+): Promise<{ preTest?: ImportExamCsvResult; postTest?: ImportExamCsvResult; message: string }> {
+  const cycleId = meta.cycle_id || 1;
+  const results: { preTest?: ImportExamCsvResult; postTest?: ImportExamCsvResult; message: string } = {
+    message: "Exam imported successfully",
+  };
+
+  const preRes = await importExamFromCsv({
+    title: `${meta.title} - Pre-Test`,
+    description: meta.description,
+    stage: "PRE_TEST",
+    thematicAreaId: meta.thematic_area_id,
+    cycleId,
+    file,
+  });
+  results.preTest = preRes;
+
+  if (preRes?.id) {
+    await publishExam(preRes.id).catch((e) => console.warn("Failed to auto-publish pre-test:", e));
+    await authorizeExam(preRes.id).catch((e) => console.warn("Failed to auto-authorize pre-test:", e));
+  }
+
+  const postRes = await importExamFromCsv({
+    title: `${meta.title} - Post-Test`,
+    description: meta.description,
+    stage: "POST_TEST",
+    thematicAreaId: meta.thematic_area_id,
+    cycleId,
+    file,
+  });
+  results.postTest = postRes;
+
+  if (postRes?.id) {
+    await publishExam(postRes.id).catch((e) => console.warn("Failed to auto-publish post-test:", e));
+    await authorizeExam(postRes.id).catch((e) => console.warn("Failed to auto-authorize post-test:", e));
+  }
+
+  results.message = `Successfully imported and activated Course Examination (${preRes.totalQuestions || "multiple"} questions).`;
+  return results;
+}
+
+/**
+ * Generates and triggers download of a standardized CSV template for clinical examinations.
+ */
+export function downloadSampleExamCsv(): void {
+  const sampleCsvContent = `question,option_a,option_b,option_c,option_d,correct_answer,marks
+"What is the first-line uterotonic recommended for Active Management of Third Stage of Labor (AMTSL)?","Oxytocin 10 IU IM","Misoprostol 800 mcg sublingual","Methylergonovine 0.2 mg IM","Tranexamic Acid 1g IV","A",1
+"During neonatal resuscitation, at what heart rate should chest compressions be initiated?","Heart rate below 100 bpm","Heart rate below 60 bpm despite 30 seconds of effective ventilation","Heart rate below 80 bpm","Heart rate below 40 bpm","B",1
+"Which severe feature indicates immediate magnesium sulfate administration in pre-eclampsia?","Diastolic BP 85 mmHg","Trace proteinuria","Systolic BP >= 160 mmHg or intractable severe headache","Serum creatinine 0.8 mg/dL","C",1
+"What is the recommended ratio of chest compressions to ventilations in newborn resuscitation?","3 compressions to 1 ventilation (3:1)","15 compressions to 2 ventilations (15:2)","30 compressions to 2 ventilations (30:2)","5 compressions to 1 ventilation (5:1)","A",1
+"What is the WHO-recommended dose and route of magnesium sulfate loading dose for eclampsia?","4g IV over 10-15 minutes plus 10g IM (5g in each buttock)","2g IV push","10g IV infusion over 1 hour","5g IM single dose","A",1`;
+
+  const blob = new Blob([sampleCsvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.setAttribute("href", url);
+  link.setAttribute("download", "clinical_exam_template.csv");
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

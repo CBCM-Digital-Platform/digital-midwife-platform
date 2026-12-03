@@ -41,6 +41,10 @@ export const ENDPOINTS = {
     PASSING_RULES: "/api/v1/assessment-passing-rules",
     PASSING_RULE: (id: string | number) => `/api/v1/assessment-passing-rules/${id}`,
   },
+  PRACTICAL_CHECKLISTS: {
+    BASE: "/api/v1/practical-checklists",
+    DETAIL: (id: string | number) => `/api/v1/practical-checklists/${id}`,
+  },
   EXAMS: {
     BASE: "/api/v1/exams",
     DETAIL: (examId: string | number) => `/api/v1/exams/${examId}`,

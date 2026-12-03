@@ -5,7 +5,10 @@ import type {
   LearningExaminationStage,
   LearningMaterialCategory,
 } from "@/types/resource";
-import { createResource } from "@/services/resources.service";
+import {
+  createResource,
+  detectBackendResourceType,
+} from "@/services/resources.service";
 import {
   normalizeLearningModule,
   normalizeModuleContent,
@@ -136,18 +139,24 @@ export async function addContent(
   }
 
   try {
+    // If category is PRACTICAL_ASSESSMENT, map to FACILITATOR_GUIDE for the resources table so backend enum doesn't reject
+    const backendCategory = payload.category === "PRACTICAL_ASSESSMENT"
+      ? "FACILITATOR_GUIDE"
+      : payload.category;
+
+    // Detect actual file type from uploaded file to prevent MIME type mismatch errors on the backend
+    const detectedType = detectBackendResourceType(payload.type, payload.file);
+
     const rawData = await createResource({
       title: payload.title.trim(),
-      type: payload.type === "audio" || payload.type === "video" || payload.type === "presentation"
-        ? payload.type
-        : "document",
+      type: detectedType,
       description: payload.description,
       url: payload.url,
       file: payload.file,
       fileId: payload.fileId,
       moduleId,
       thematicAreaId: payload.thematicAreaId,
-      category: payload.category,
+      category: backendCategory,
       examinationStage: payload.examinationStage,
       isRequired: payload.isRequired,
     });
@@ -164,6 +173,7 @@ export async function addContent(
         url: payload.url,
         fileName: payload.file?.name,
         fileSizeMb: payload.file ? payload.file.size / (1024 * 1024) : undefined,
+        category: payload.category,
       },
       moduleId
     );
