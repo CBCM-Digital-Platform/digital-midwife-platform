@@ -16,13 +16,19 @@ import type { Cycle, CycleStatus } from "@/types/cycle";
 import CycleStatusBadge from "./CycleStatusBadge";
 
 function formatRange(start: string, end: string) {
+    if (!start && !end) return "Dates not scheduled";
     const opts: Intl.DateTimeFormatOptions = {
         month: "short",
         day: "2-digit",
         timeZone: "UTC",
     };
-    const s = new Date(start).toLocaleDateString("en-US", opts);
-    const e = new Date(end).toLocaleDateString("en-US", { ...opts, year: "numeric" });
+    const startTime = start ? new Date(start).getTime() : NaN;
+    const endTime = end ? new Date(end).getTime() : NaN;
+    if (!Number.isFinite(startTime) && !Number.isFinite(endTime)) return "Dates not scheduled";
+    const s = Number.isFinite(startTime) ? new Date(startTime).toLocaleDateString("en-US", opts) : "TBD";
+    const e = Number.isFinite(endTime)
+        ? new Date(endTime).toLocaleDateString("en-US", { ...opts, year: "numeric" })
+        : "TBD";
     return `${s} - ${e}`;
 }
 
@@ -47,7 +53,7 @@ export default function CycleCard({
 
     const isTerminal = cycle.status === "COMPLETED" || cycle.status === "CANCELLED";
     const progressLabel = cycle.status === "PLANNING" || cycle.status === "DRAFT" ? "Readiness" : "Progress";
-    const barColor = cycle.status === "PLANNING" || cycle.status === "DRAFT" ? "bg-amber-400" : "bg-[#0B5D3B]";
+    const barColor = cycle.status === "PLANNING" || cycle.status === "DRAFT" ? "bg-[#FDD028]" : "bg-[#194611]";
 
     const handleDelete = async (e: React.MouseEvent) => {
         e.stopPropagation();
@@ -74,9 +80,11 @@ export default function CycleCard({
                     onSelect();
                 }
             }}
-            className={`relative cursor-pointer rounded-xl border bg-white p-5 shadow-sm transition ${
-                selected ? "border-2 border-[#0B5D3B]" : "border-gray-200 hover:border-gray-300"
-            } ${isTerminal ? "opacity-75" : ""}`}
+            className={`relative cursor-pointer rounded-xl border bg-white p-5 shadow-2xs transition ${
+                selected
+                    ? "border-2 border-[#194611] ring-2 ring-[#194611]/10"
+                    : "border-gray-200 hover:border-gray-300 hover:shadow-xs"
+            } ${isTerminal ? "opacity-80" : ""}`}
         >
             <div className="flex items-start justify-between gap-3">
                 <div>
@@ -203,7 +211,7 @@ export default function CycleCard({
                         </div>
 
                         <p className="mt-3 text-sm text-gray-600">
-                            Are you sure you want to delete <span className="font-semibold text-gray-900">"{cycle.name}"</span>? This will decommission and cancel this cycle in the backend.
+                            Are you sure you want to delete <span className="font-semibold text-gray-900">&ldquo;{cycle.name}&rdquo;</span>? This will decommission and cancel this cycle in the backend.
                         </p>
 
                         <div className="mt-6 flex justify-end gap-3">

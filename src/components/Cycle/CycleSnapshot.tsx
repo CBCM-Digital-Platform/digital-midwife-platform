@@ -30,42 +30,42 @@ export default function CycleSnapshot({ cycle, onClose, onDelete }: Props) {
     };
 
     return (
-        <aside className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+        <aside className="rounded-xl border border-gray-200 bg-white p-5 shadow-2xs">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <h2 className="text-lg font-semibold text-gray-900">Cycle Snapshot</h2>
+                <h2 className="text-base font-bold text-[#194611]">Cycle Snapshot</h2>
                 <button
                     type="button"
                     aria-label="Close snapshot"
                     onClick={onClose}
-                    className="rounded p-1 text-gray-500 hover:bg-gray-100"
+                    className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition cursor-pointer"
                 >
                     <X className="h-4 w-4" />
                 </button>
             </div>
 
             <div className="mt-5 text-center">
-                <h3 className="text-xl font-bold text-gray-900">{cycle.name}</h3>
+                <h3 className="text-lg font-bold text-gray-900">{cycle.name}</h3>
                 <div className="mt-2">
                     <CycleStatusBadge status={cycle.status} />
                 </div>
             </div>
 
-            <div className="mt-5 rounded-lg border border-gray-200 p-4">
-                <div className="flex items-center gap-3 border-b border-gray-100 pb-3">
-                    <div className="rounded-lg bg-green-100 p-2 text-[#0B5D3B]">
+            <div className="mt-5 rounded-xl border border-gray-100 bg-gray-50/60 p-4">
+                <div className="flex items-center gap-3 border-b border-gray-200/70 pb-3">
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2 text-[#194611]">
                         <ClipboardList className="h-5 w-5" />
                     </div>
                     <div>
-                        <p className="text-xl font-semibold text-gray-900">{cycle.assignmentsLinked}</p>
+                        <p className="text-xl font-bold text-gray-900">{cycle.assignmentsLinked}</p>
                         <p className="text-xs text-gray-500">Assignments Linked</p>
                     </div>
                 </div>
                 <div className="flex items-center gap-3 pt-3">
-                    <div className="rounded-lg bg-yellow-100 p-2 text-yellow-600">
+                    <div className="rounded-xl bg-[#FDD028]/20 border border-amber-200 p-2 text-amber-800">
                         <TrendingUp className="h-5 w-5" />
                     </div>
                     <div>
-                        <p className="text-xl font-semibold text-gray-900">{cycle.averageScore}%</p>
+                        <p className="text-xl font-bold text-gray-900">{cycle.averageScore}%</p>
                         <p className="text-xs text-gray-500">Average Score</p>
                     </div>
                 </div>
@@ -81,7 +81,7 @@ export default function CycleSnapshot({ cycle, onClose, onDelete }: Props) {
                             <li key={m.id} className="flex gap-3">
                                 <span
                                     className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                                        m.done ? "bg-[#0B5D3B]" : "bg-gray-300"
+                                        m.done ? "bg-[#194611]" : "bg-gray-300"
                                     }`}
                                 />
                                 <div>
@@ -99,7 +99,7 @@ export default function CycleSnapshot({ cycle, onClose, onDelete }: Props) {
             <div className="mt-6 flex flex-col gap-2">
                 <Link
                     href={`/cycles/${cycle.id}`}
-                    className="w-full text-center rounded-lg bg-[#0B5D3B] px-5 py-2 text-sm font-medium text-white hover:bg-[#094d31] transition"
+                    className="w-full text-center rounded-xl bg-[#194611] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#13360d] transition shadow-2xs"
                 >
                     View Details
                 </Link>
@@ -131,7 +131,7 @@ export default function CycleSnapshot({ cycle, onClose, onDelete }: Props) {
                         </div>
 
                         <p className="mt-3 text-sm text-gray-600">
-                            Are you sure you want to delete <span className="font-semibold text-gray-900">"{cycle.name}"</span>? This will decommission and cancel this cycle in the backend.
+                            Are you sure you want to delete <span className="font-semibold text-gray-900">&ldquo;{cycle.name}&rdquo;</span>? This will decommission and cancel this cycle in the backend.
                         </p>
 
                         <div className="mt-6 flex justify-end gap-3">

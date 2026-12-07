@@ -40,6 +40,8 @@ import {
 import {
   importUnifiedCourseExam,
   downloadSampleExamCsv,
+  listExamCycles,
+  type ExamCycleOption,
 } from "@/services/exams.service";
 import { getMyMentees } from "@/services/my-mentees.service";
 import type { MyMentee } from "@/types/my-mentee";
@@ -316,7 +318,7 @@ export function ModuleDetailClient({
 
     try {
       if (!isMentee) {
-        await openResourceInNewTab(item.id);
+        await openResourceInNewTab(item.id, item.fileId);
         return;
       }
 
@@ -324,7 +326,7 @@ export function ModuleDetailClient({
       try {
         blob = await downloadAssignedResource(item.id);
       } catch {
-        await openResourceInNewTab(item.id);
+        await openResourceInNewTab(item.id, item.fileId);
         return;
       }
       const objectUrl = URL.createObjectURL(blob);
@@ -812,7 +814,11 @@ export function ModuleDetailClient({
   >("PARTICIPANT_MANUAL");
   const [newExamSubcategory, setNewExamSubcategory] = useState<"EXAM_QUESTIONS" | "ANSWER_KEY">("EXAM_QUESTIONS");
   const [newExamStage, setNewExamStage] = useState<"PRETEST" | "POST_TEST">("PRETEST");
+  const [availableExamCycles, setAvailableExamCycles] = useState<ExamCycleOption[]>([]);
+  const [selectedExamCycleId, setSelectedExamCycleId] = useState<string>("");
   const [newMaterialTitle, setNewMaterialTitle] = useState("");
+  const [isNewMaterialTitleCustomized, setIsNewMaterialTitleCustomized] = useState(false);
+  const [newTrainingUploadMethod, setNewTrainingUploadMethod] = useState<"file" | "link">("file");
   const [newMaterialDesc, setNewMaterialDesc] = useState("");
   const [newMaterialUrl, setNewMaterialUrl] = useState("");
   const [newMaterialFile, setNewMaterialFile] = useState<File | null>(null);
@@ -866,6 +872,7 @@ export function ModuleDetailClient({
   const [editContentDesc, setEditContentDesc] = useState("");
   const [editContentType, setEditContentType] = useState("document");
   const [editContentUrl, setEditContentUrl] = useState("");
+  const [editContentFile, setEditContentFile] = useState<File | null>(null);
   const [isSavingContent, setIsSavingContent] = useState(false);
 
   // E. Delete Resource Modal
@@ -990,9 +997,78 @@ export function ModuleDetailClient({
   // ----------------------------------------------------
   // Handlers for Super Admin Content Operations
   // ----------------------------------------------------
+  const getDefaultModalMaterialTitle = (
+    cat: typeof newMaterialCategory,
+    modTitleStr: string
+  ): string => {
+    const base = modTitleStr?.trim() || "Clinical Module";
+    switch (cat) {
+      case "POWERPOINT_PRESENTATION":
+        return `${base} - Training Materials`;
+      case "FACILITATOR_GUIDE":
+        return `${base} - Facilitator Guide (Mentor Only)`;
+      case "EXAMINATION":
+        return `${base} - Course Examination`;
+      case "ANSWER_KEY":
+        return `${base} - Official Answer Key`;
+      case "PRACTICAL_ASSESSMENT":
+        return `${base} - OSCE Practical Competency Checklist`;
+      case "PARTICIPANT_MANUAL":
+      default:
+        return `${base} - Participant Manual`;
+    }
+  };
 
-  const handleAddMaterialSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    if (isAddMaterialOpen && !isNewMaterialTitleCustomized && !newMaterialTitle.trim()) {
+      setNewMaterialTitle(getDefaultModalMaterialTitle(newMaterialCategory, currentModule.title));
+    }
+    if (isAddMaterialOpen && isSuperAdmin && availableExamCycles.length === 0) {
+      listExamCycles()
+        .then((cyclesList) => {
+          if (Array.isArray(cyclesList) && cyclesList.length > 0) {
+            setAvailableExamCycles(cyclesList);
+            const preferred =
+              cyclesList.find((c) => String(c.status || "").toLowerCase() === "active") ?? cyclesList[0];
+            setSelectedExamCycleId((prev) => prev || String(preferred.id));
+          }
+        })
+        .catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAddMaterialOpen]);
+
+  const handleModalCategoryChange = (next: typeof newMaterialCategory) => {
+    setNewMaterialCategory(next);
+    setMaterialModalError(null);
+    if (!isNewMaterialTitleCustomized || !newMaterialTitle.trim()) {
+      setNewMaterialTitle(getDefaultModalMaterialTitle(next, currentModule.title));
+    }
+    if (next === "POWERPOINT_PRESENTATION") {
+      setNewMaterialType("presentation");
+    } else {
+      setNewTrainingUploadMethod("file");
+      if (next !== "PRACTICAL_ASSESSMENT" && next !== "EXAMINATION") {
+        setNewMaterialType("pdf");
+      }
+    }
+  };
+
+  const resetAddMaterialFields = () => {
+    setIsNewMaterialTitleCustomized(false);
+    setNewMaterialTitle(getDefaultModalMaterialTitle(newMaterialCategory, currentModule.title));
+    setNewMaterialDesc("");
+    setNewMaterialUrl("");
+    setNewMaterialFile(null);
+    setNewTrainingUploadMethod("file");
+    setPracticalChecklistItems(DEFAULT_OSCE_PRESETS);
+    setSelectedTopicId("");
+    setCustomTopicName("");
+    setProcedureName("");
+    setMaterialModalError(null);
+  };
+
+  const saveModalMaterial = async (closeAfterSave: boolean) => {
     if (!newMaterialTitle.trim()) {
       setMaterialModalError("Material title is required.");
       return;
@@ -1054,15 +1130,8 @@ export function ModuleDetailClient({
 
         if (res.success && res.content) {
           setContents((prev) => [...prev, res.content]);
-          setIsAddMaterialOpen(false);
-          setNewMaterialTitle("");
-          setNewMaterialDesc("");
-          setNewMaterialUrl("");
-          setNewMaterialFile(null);
-          setPracticalChecklistItems(DEFAULT_OSCE_PRESETS);
-          setSelectedTopicId("");
-          setCustomTopicName("");
-          setProcedureName("");
+          if (closeAfterSave) setIsAddMaterialOpen(false);
+          resetAddMaterialFields();
           setFeedbackMessage({
             type: "success",
             text: `Practical Assessment "${newMaterialTitle}" and OSCE checklist created successfully!`,
@@ -1096,15 +1165,24 @@ export function ModuleDetailClient({
           title: newMaterialTitle.trim(),
           description: newMaterialDesc.trim() || undefined,
           thematic_area_id: Number(currentModule.thematicAreaId) || 1,
+          cycle_id: selectedExamCycleId ? Number(selectedExamCycleId) : undefined,
         });
 
         const questionsCount = examResult.preTest?.totalQuestions ?? examResult.postTest?.totalQuestions ?? 0;
+        const summaryPdfFile = createDocumentPdfFile(`${newMaterialTitle.trim()}_Summary`, [
+          `Course Examination: ${newMaterialTitle.trim()}`,
+          `Module: ${currentModule.title}`,
+          `Imported CSV Bank: ${newMaterialFile.name}`,
+          `Questions Imported: ${questionsCount}`,
+        ]);
 
         const res = await addContent(currentModule.id, {
           title: newMaterialTitle.trim(),
           type: "document",
           description: `Course Examination (Unified Pre-Test & Post-Test). Imported ${questionsCount} questions from CSV. ${newMaterialDesc.trim()}`,
+          file: summaryPdfFile,
           category: "EXAMINATION",
+          examinationStage: newExamStage,
           thematicAreaId: currentModule.thematicAreaId,
           isRequired: true,
           isPublished: newMaterialIsPublished,
@@ -1113,26 +1191,13 @@ export function ModuleDetailClient({
 
         if (res.success && res.content) {
           setContents((prev) => [...prev, res.content]);
-          setIsAddMaterialOpen(false);
-          setNewMaterialTitle("");
-          setNewMaterialDesc("");
-          setNewMaterialUrl("");
-          setNewMaterialFile(null);
-          setFeedbackMessage({
-            type: "success",
-            text: `Unified Examination imported, published, and linked successfully (${questionsCount} questions)!`,
-          });
-        } else {
-          setIsAddMaterialOpen(false);
-          setNewMaterialTitle("");
-          setNewMaterialDesc("");
-          setNewMaterialUrl("");
-          setNewMaterialFile(null);
-          setFeedbackMessage({
-            type: "success",
-            text: `Unified Examination imported and published to live exam service successfully!`,
-          });
         }
+        if (closeAfterSave) setIsAddMaterialOpen(false);
+        resetAddMaterialFields();
+        setFeedbackMessage({
+          type: "success",
+          text: `Unified Examination imported, published, and linked successfully (${questionsCount} questions)!`,
+        });
       } catch (err: any) {
         setMaterialModalError(err?.message || "Failed to import examination CSV.");
       } finally {
@@ -1141,11 +1206,17 @@ export function ModuleDetailClient({
       return;
     }
 
-    if (String(newMaterialType) === "link") {
-      setMaterialModalError("External links are not supported by the backend resource model. Upload a file instead.");
-      return;
+    const isExternalLink =
+      String(newMaterialType) === "link" ||
+      (newMaterialCategory === "POWERPOINT_PRESENTATION" && newTrainingUploadMethod === "link");
+
+    if (isExternalLink) {
+      if (!newMaterialUrl.trim() || !/^https?:\/\/\S+\.\S+/i.test(newMaterialUrl.trim())) {
+        setMaterialModalError("Please enter a valid external URL starting with https:// or http://.");
+        return;
+      }
     }
-    if (newMaterialType !== "link" && !newMaterialFile) {
+    if (!isExternalLink && !newMaterialFile) {
       setMaterialModalError(`Please select a ${newMaterialType.toUpperCase()} file to attach.`);
       return;
     }
@@ -1155,15 +1226,16 @@ export function ModuleDetailClient({
 
     try {
       const targetCategory = newMaterialCategory;
-
-      const detectedType = detectBackendResourceType(newMaterialType, newMaterialFile);
+      const detectedType = isExternalLink
+        ? "link"
+        : detectBackendResourceType(newMaterialType, newMaterialFile);
 
       const payload: AddContentPayload = {
         title: newMaterialTitle.trim(),
         type: detectedType,
         description: newMaterialDesc.trim() || undefined,
-        url: undefined,
-        file: newMaterialFile || undefined,
+        url: isExternalLink ? newMaterialUrl.trim() : undefined,
+        file: isExternalLink ? undefined : newMaterialFile || undefined,
         order: contents.length + 1,
         // Facilitator guides and answer keys are mentor-only materials and
         // cannot be required for mentee completion by the backend rules.
@@ -1178,11 +1250,8 @@ export function ModuleDetailClient({
       const res = await addContent(currentModule.id, payload);
       if (res.success && res.content) {
         setContents((prev) => [...prev, res.content]);
-        setIsAddMaterialOpen(false);
-        setNewMaterialTitle("");
-        setNewMaterialDesc("");
-        setNewMaterialUrl("");
-        setNewMaterialFile(null);
+        if (closeAfterSave) setIsAddMaterialOpen(false);
+        resetAddMaterialFields();
         setFeedbackMessage({
           type: "success",
           text: `Resource "${res.content.title}" added to module successfully!`,
@@ -1197,12 +1266,18 @@ export function ModuleDetailClient({
     }
   };
 
+  const handleAddMaterialSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveModalMaterial(true);
+  };
+
   const handleOpenEditContent = (item: ModuleContent) => {
     setEditingContent(item);
     setEditContentTitle(item.title);
     setEditContentDesc(item.description || "");
     setEditContentType(item.type || "document");
     setEditContentUrl(item.url || "");
+    setEditContentFile(null);
     setEditContentIsPublished(item.isPublished !== false);
     setEditContentIsAuthorized(item.isAuthorized !== false);
   };
@@ -1222,6 +1297,7 @@ export function ModuleDetailClient({
         description: editContentDesc.trim(),
         type: editContentType,
         url: editContentUrl.trim() || undefined,
+        file: editContentFile || undefined,
       });
 
       if (res.success) {
@@ -1232,13 +1308,16 @@ export function ModuleDetailClient({
                   ...c,
                   title: editContentTitle.trim(),
                   description: editContentDesc.trim(),
-                  type: editContentType,
-                  url: editContentUrl.trim() || c.url,
+                  type: res.content?.type ?? editContentType,
+                  url: res.content?.url ?? (editContentUrl.trim() || c.url),
+                  fileId: res.content?.fileId ?? c.fileId,
+                  fileSizeMb: res.content?.fileSizeMb ?? c.fileSizeMb,
                 }
               : c
           )
         );
         setEditingContent(null);
+        setEditContentFile(null);
         setFeedbackMessage({ type: "success", text: "Resource updated successfully." });
       } else {
         throw new Error(res.message || "Failed to update resource.");
@@ -1885,7 +1964,9 @@ export function ModuleDetailClient({
                           const gating = isItemGated(item);
                           const stageType = getItemStageType(item);
                           const isCompleted = completedContentIds.has(String(item.id));
-                          const isExternal = item.type === "link" || Boolean(item.url && /^https?:\/\//i.test(item.url) && !item.fileId);
+                          const isExternal =
+                            item.type === "link" ||
+                            Boolean(item.url && /^https?:\/\//i.test(item.url) && !item.url.includes("/api/v1/"));
 
                           return (
                             <div
@@ -2394,7 +2475,10 @@ export function ModuleDetailClient({
                     const isPdf = type.includes("doc") || type.includes("pdf") || type.includes("file");
                     const isVid = type.includes("video") || type.includes("mp4");
                     const isAud = type.includes("audio") || type.includes("podcast");
-                    const isUrl = type.includes("link") || type.includes("url");
+                    const hasExternalUrl = Boolean(
+                      item.url && /^https?:\/\//i.test(item.url) && !item.url.includes("/api/v1/")
+                    );
+                    const isUrl = type.includes("link") || type.includes("url") || hasExternalUrl;
                     const isCompleted = completedContentIds.has(String(item.id));
                     const gating = isItemGated(item);
                     const stageType = getItemStageType(item);
@@ -3197,26 +3281,102 @@ export function ModuleDetailClient({
                 </div>
               )}
 
-              {/* Category Selector Placed Right At Top */}
+              {/* Category Selector Cards Placed Right At Top (Same as Module Wizard & Resource Library) */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-gray-800">
-                  Resource Category <span className="text-red-500">*</span>
-                </label>
-                <select
-                  value={newMaterialCategory}
-                  onChange={(e) => {
-                    const next = e.target.value as typeof newMaterialCategory;
-                    setNewMaterialCategory(next);
-                    if (next === "POWERPOINT_PRESENTATION") setNewMaterialType("presentation");
-                  }}
-                  className="h-9 w-full rounded-md border border-gray-200 bg-white px-3 text-xs focus:outline-none focus:ring-2 focus:ring-[#194611]"
-                >
-                  <option value="PARTICIPANT_MANUAL">Participant Manual</option>
-                  <option value="POWERPOINT_PRESENTATION">Training Materials (Course Training)</option>
-                  <option value="FACILITATOR_GUIDE">Facilitator Guide (Mentor Only)</option>
-                  <option value="EXAMINATION">Examination (CSV)</option>
-                  <option value="PRACTICAL_ASSESSMENT">Practical Assessment (OSCE)</option>
-                </select>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-gray-800 uppercase tracking-wider">
+                    Resource Category <span className="text-red-500">*</span>
+                  </label>
+                  <span className="text-[11px] text-gray-500">
+                    Controls title & upload options
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {/* 1. PARTICIPANT_MANUAL */}
+                  <div
+                    onClick={() => handleModalCategoryChange("PARTICIPANT_MANUAL")}
+                    className={cn(
+                      "p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[88px]",
+                      newMaterialCategory === "PARTICIPANT_MANUAL"
+                        ? "border-[#194611] bg-emerald-50/60 shadow-2xs"
+                        : "border-gray-200 hover:border-gray-300 bg-white"
+                    )}
+                  >
+                    <BookOpen className="w-4 h-4 text-[#194611]" />
+                    <div className="mt-1.5">
+                      <p className="text-[11px] font-bold text-gray-900 leading-tight">Participant Manual</p>
+                      <p className="text-[9px] text-gray-500 mt-0.5 leading-none">Reference</p>
+                    </div>
+                  </div>
+
+                  {/* 2. POWERPOINT_PRESENTATION */}
+                  <div
+                    onClick={() => handleModalCategoryChange("POWERPOINT_PRESENTATION")}
+                    className={cn(
+                      "p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[88px]",
+                      newMaterialCategory === "POWERPOINT_PRESENTATION"
+                        ? "border-purple-600 bg-purple-50/60 shadow-2xs"
+                        : "border-gray-200 hover:border-gray-300 bg-white"
+                    )}
+                  >
+                    <FileText className="w-4 h-4 text-purple-700" />
+                    <div className="mt-1.5">
+                      <p className="text-[11px] font-bold text-gray-900 leading-tight">Training Materials</p>
+                      <p className="text-[9px] text-purple-700 font-semibold mt-0.5 leading-none">Course Training</p>
+                    </div>
+                  </div>
+
+                  {/* 3. FACILITATOR_GUIDE */}
+                  <div
+                    onClick={() => handleModalCategoryChange("FACILITATOR_GUIDE")}
+                    className={cn(
+                      "p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[88px]",
+                      newMaterialCategory === "FACILITATOR_GUIDE"
+                        ? "border-amber-600 bg-amber-50/60 shadow-2xs"
+                        : "border-gray-200 hover:border-gray-300 bg-white"
+                    )}
+                  >
+                    <ShieldAlert className="w-4 h-4 text-amber-700" />
+                    <div className="mt-1.5">
+                      <p className="text-[11px] font-bold text-gray-900 leading-tight">Facilitator Guide</p>
+                      <p className="text-[9px] text-amber-800 font-bold mt-0.5 leading-none">Mentor Only</p>
+                    </div>
+                  </div>
+
+                  {/* 4. EXAMINATION */}
+                  <div
+                    onClick={() => handleModalCategoryChange("EXAMINATION")}
+                    className={cn(
+                      "p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[88px]",
+                      newMaterialCategory === "EXAMINATION"
+                        ? "border-blue-600 bg-blue-50/60 shadow-2xs"
+                        : "border-gray-200 hover:border-gray-300 bg-white"
+                    )}
+                  >
+                    <Award className="w-4 h-4 text-blue-700" />
+                    <div className="mt-1.5">
+                      <p className="text-[11px] font-bold text-gray-900 leading-tight">Examination</p>
+                      <p className="text-[9px] text-blue-700 font-medium mt-0.5 leading-none">CSV (Questions & Keys)</p>
+                    </div>
+                  </div>
+
+                  {/* 5. PRACTICAL_ASSESSMENT */}
+                  <div
+                    onClick={() => handleModalCategoryChange("PRACTICAL_ASSESSMENT")}
+                    className={cn(
+                      "p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[88px]",
+                      newMaterialCategory === "PRACTICAL_ASSESSMENT"
+                        ? "border-rose-600 bg-rose-50/60 shadow-2xs"
+                        : "border-gray-200 hover:border-gray-300 bg-white"
+                    )}
+                  >
+                    <ClipboardCheck className="w-4 h-4 text-rose-700" />
+                    <div className="mt-1.5">
+                      <p className="text-[11px] font-bold text-gray-900 leading-tight">Practical OSCE</p>
+                      <p className="text-[9px] text-rose-700 font-bold mt-0.5 leading-none">Skill Checklist</p>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* EXAMINATION: Unified CSV Architecture */}
@@ -3237,6 +3397,38 @@ export function ModuleDetailClient({
                     <code className="block bg-gray-100 p-1.5 rounded text-[10px] font-mono text-gray-800 break-all select-all">
                       question, option_a, option_b, option_c, option_d, correct_answer, marks
                     </code>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-blue-950 block">Mentorship Cycle</label>
+                      <select
+                        value={selectedExamCycleId}
+                        onChange={(e) => setSelectedExamCycleId(e.target.value)}
+                        className="h-8 w-full rounded-md border border-blue-200 bg-white px-2 text-xs text-gray-900"
+                      >
+                        {availableExamCycles.length === 0 ? (
+                          <option value="">Auto-resolve active cycle</option>
+                        ) : (
+                          availableExamCycles.map((cycle) => (
+                            <option key={cycle.id} value={String(cycle.id)}>
+                              {cycle.name} {cycle.status ? `(${cycle.status})` : ""}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-blue-950 block">Resource Stage Label</label>
+                      <select
+                        value={newExamStage}
+                        onChange={(e) => setNewExamStage(e.target.value as "PRETEST" | "POST_TEST")}
+                        className="h-8 w-full rounded-md border border-blue-200 bg-white px-2 text-xs text-gray-900"
+                      >
+                        <option value="PRETEST">Pre-Test (Baseline Assessment)</option>
+                        <option value="POST_TEST">Post-Test (Final Assessment)</option>
+                      </select>
+                    </div>
                   </div>
 
                   <div className="flex justify-end">
@@ -3319,14 +3511,34 @@ export function ModuleDetailClient({
 
                   {/* Checklist Title */}
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-gray-800">
-                      Checklist / Assessment Title <span className="text-red-500">*</span>
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-gray-800">
+                        Checklist / Assessment Title <span className="text-red-500">*</span>
+                      </label>
+                      {isNewMaterialTitleCustomized && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsNewMaterialTitleCustomized(false);
+                            setNewMaterialTitle(
+                              getDefaultModalMaterialTitle(newMaterialCategory, currentModule.title)
+                            );
+                          }}
+                          className="text-[11px] font-semibold text-[#194611] hover:underline cursor-pointer"
+                        >
+                          Reset to category default
+                        </button>
+                      )}
+                    </div>
                     <Input
                       type="text"
                       placeholder="e.g., Active Management of Third Stage of Labor (AMTSL) OSCE"
                       value={newMaterialTitle}
-                      onChange={(e) => setNewMaterialTitle(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNewMaterialTitle(val);
+                        setIsNewMaterialTitleCustomized(val.trim().length > 0);
+                      }}
                       className="h-9 text-xs bg-white"
                     />
                   </div>
@@ -3483,51 +3695,80 @@ export function ModuleDetailClient({
               ) : (
                 <>
                   {/* Material Type Selection */}
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-gray-800">
-                      Material Type <span className="text-red-500">*</span>
-                    </label>
-                    <div className="grid grid-cols-4 gap-2">
-                      {[
-                        { id: "pdf", label: "PDF", icon: FileText },
-                        { id: "video", label: "Video", icon: Video },
-                        { id: "audio", label: "Audio", icon: Headphones },
-                        { id: "presentation", label: "PowerPoint", icon: FileText },
-                      ].map((t) => {
-                        const IconComp = t.icon;
-                        const isSelected = newMaterialType === t.id;
-                        return (
-                          <div
-                            key={t.id}
-                            onClick={() => {
-                              setNewMaterialType(t.id as any);
-                              setNewMaterialFile(null);
-                            }}
-                            className={cn(
-                              "p-2.5 rounded-lg border text-center transition cursor-pointer flex flex-col items-center justify-center gap-1 select-none",
-                              isSelected
-                                ? "bg-emerald-50 border-[#194611] text-[#194611] font-bold"
-                                : "bg-white border-gray-200 hover:bg-gray-50 text-gray-600"
-                            )}
-                          >
-                            <IconComp className="w-4 h-4" />
-                            <span className="text-[11px]">{t.label}</span>
-                          </div>
-                        );
-                      })}
+                  {newMaterialCategory === "POWERPOINT_PRESENTATION" && (
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-gray-800">
+                        Upload Method <span className="text-red-500">*</span>
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewTrainingUploadMethod("file");
+                            setNewMaterialType("presentation");
+                            setMaterialModalError(null);
+                          }}
+                          className={cn(
+                            "p-2.5 rounded-lg border text-left transition cursor-pointer flex items-center gap-2 text-xs",
+                            newTrainingUploadMethod === "file"
+                              ? "bg-emerald-50 border-[#194611] text-[#194611] font-bold"
+                              : "bg-white border-gray-200 hover:bg-gray-50 text-gray-700"
+                          )}
+                        >
+                          <UploadCloud className="w-4 h-4 shrink-0" />
+                          <span>Upload File (Slides / Video / Audio)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewTrainingUploadMethod("link");
+                            setNewMaterialType("link");
+                            setMaterialModalError(null);
+                          }}
+                          className={cn(
+                            "p-2.5 rounded-lg border text-left transition cursor-pointer flex items-center gap-2 text-xs",
+                            newTrainingUploadMethod === "link"
+                              ? "bg-emerald-50 border-[#194611] text-[#194611] font-bold"
+                              : "bg-white border-gray-200 hover:bg-gray-50 text-gray-700"
+                          )}
+                        >
+                          <ExternalLink className="w-4 h-4 shrink-0" />
+                          <span>Video / External Link (YouTube)</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   {/* Material Title */}
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-gray-800">
-                      Material Title <span className="text-red-500">*</span>
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-gray-800">
+                        Material Title <span className="text-red-500">*</span>
+                      </label>
+                      {isNewMaterialTitleCustomized && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsNewMaterialTitleCustomized(false);
+                            setNewMaterialTitle(
+                              getDefaultModalMaterialTitle(newMaterialCategory, currentModule.title)
+                            );
+                          }}
+                          className="text-[11px] font-semibold text-[#194611] hover:underline cursor-pointer"
+                        >
+                          Reset to category default
+                        </button>
+                      )}
+                    </div>
                     <Input
                       type="text"
                       placeholder="e.g., Pre-operative Checklists & Protocol"
                       value={newMaterialTitle}
-                      onChange={(e) => setNewMaterialTitle(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNewMaterialTitle(val);
+                        setIsNewMaterialTitleCustomized(val.trim().length > 0);
+                      }}
                       className="h-9 text-xs bg-white"
                     />
                   </div>
@@ -3547,14 +3788,15 @@ export function ModuleDetailClient({
                   </div>
 
                   {/* File Upload or URL */}
-                  {newMaterialType === "link" ? (
+                  {newMaterialType === "link" ||
+                  (newMaterialCategory === "POWERPOINT_PRESENTATION" && newTrainingUploadMethod === "link") ? (
                     <div className="space-y-1">
                       <label className="text-xs font-bold text-gray-800">
-                        Resource URL <span className="text-red-500">*</span>
+                        Training Video / External URL <span className="text-red-500">*</span>
                       </label>
                       <Input
                         type="url"
-                        placeholder="https://moh.gov.et/manuals/sample.pdf"
+                        placeholder="https://www.youtube.com/watch?v=..."
                         value={newMaterialUrl}
                         onChange={(e) => setNewMaterialUrl(e.target.value)}
                         className="h-9 text-xs bg-white"
@@ -3565,8 +3807,10 @@ export function ModuleDetailClient({
                       <label className="text-xs font-bold text-gray-800">
                         Upload{" "}
                         {newMaterialCategory === "EXAMINATION"
-                          ? "Examination CSV"
-                          : `${newMaterialType.toUpperCase()} File`}{" "}
+                          ? "Examination CSV (.csv)"
+                          : newMaterialCategory === "POWERPOINT_PRESENTATION"
+                          ? "Training Materials (Slides, Video, or Audio)"
+                          : "Document File"}{" "}
                         <span className="text-red-500">*</span>
                       </label>
                       <input
@@ -3575,11 +3819,9 @@ export function ModuleDetailClient({
                         accept={
                           newMaterialCategory === "EXAMINATION"
                             ? ".csv,text/csv,application/vnd.ms-excel"
-                            : newMaterialType === "pdf"
-                            ? ".pdf,application/pdf"
-                            : newMaterialType === "video"
-                            ? ".mp4,.webm,.mov"
-                            : ".mp3,.wav"
+                            : newMaterialCategory === "POWERPOINT_PRESENTATION"
+                            ? ".ppt,.pptx,.pdf,.mp4,.webm,.mov,.mp3,.wav,.m4a,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/pdf,video/*,audio/*"
+                            : ".pdf,.doc,.docx,.ppt,.pptx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         }
                         onChange={(e) => {
                           if (e.target.files && e.target.files[0]) {
@@ -3600,7 +3842,9 @@ export function ModuleDetailClient({
                           <p className="text-xs font-semibold text-gray-700">
                             {newMaterialCategory === "EXAMINATION"
                               ? "Click to select Examination CSV (.csv only)"
-                              : `Click to select ${newMaterialType.toUpperCase()}`}
+                              : newMaterialCategory === "POWERPOINT_PRESENTATION"
+                              ? "Click to select PPT, PPTX, PDF, Video, or Audio file"
+                              : "Click to select PDF or Word document"}
                           </p>
                         </div>
                       ) : (
@@ -3622,14 +3866,30 @@ export function ModuleDetailClient({
                 </>
               )}
 
-              <DialogFooter className="pt-3 border-t border-gray-100 flex items-center justify-end gap-2">
+              {materialModalError && (
+                <div className="p-3 rounded-lg bg-red-50 text-red-700 text-xs flex items-center gap-2 border border-red-200">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{materialModalError}</span>
+                </div>
+              )}
+
+              <DialogFooter className="pt-3 border-t border-gray-100 flex flex-wrap items-center justify-end gap-2">
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => setIsAddMaterialOpen(false)}
-                  className="h-8 text-xs border-gray-200"
+                  className="h-8 text-xs border-gray-200 cursor-pointer"
                 >
-                  Cancel
+                  Close
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isSubmittingMaterial}
+                  onClick={() => void saveModalMaterial(false)}
+                  className="h-8 px-3 text-xs border-[#194611] text-[#194611] hover:bg-emerald-50 font-semibold cursor-pointer"
+                >
+                  Save & Add Another
                 </Button>
                 <Button
                   type="submit"
@@ -3642,9 +3902,9 @@ export function ModuleDetailClient({
                       Saving...
                     </>
                   ) : newMaterialCategory === "PRACTICAL_ASSESSMENT" ? (
-                    "Save Checklist & Material"
+                    "Save Checklist & Finish"
                   ) : (
-                    "Save Material"
+                    "Save Material & Finish"
                   )}
                 </Button>
               </DialogFooter>
@@ -3687,7 +3947,7 @@ export function ModuleDetailClient({
                 />
               </div>
 
-              {editContentType === "link" && (
+              {editContentType === "link" ? (
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-gray-800">Resource URL</label>
                   <Input
@@ -3696,6 +3956,23 @@ export function ModuleDetailClient({
                     onChange={(e) => setEditContentUrl(e.target.value)}
                     className="h-9 text-xs bg-white"
                   />
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-gray-800">
+                    Replace Uploaded File (Optional)
+                  </label>
+                  <Input
+                    type="file"
+                    accept=".pdf,.doc,.docx,.ppt,.pptx,.mp4,.webm,.mov,.mp3,.wav,.m4a"
+                    onChange={(e) => setEditContentFile(e.target.files?.[0] || null)}
+                    className="h-9 text-xs bg-white cursor-pointer file:mr-3 file:text-xs file:font-semibold file:text-[#194611]"
+                  />
+                  {editContentFile && (
+                    <p className="text-[11px] font-medium text-emerald-700">
+                      Ready to upload: {editContentFile.name}
+                    </p>
+                  )}
                 </div>
               )}
 

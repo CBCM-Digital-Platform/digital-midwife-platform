@@ -2,6 +2,8 @@ import React from "react";
 import { getResources } from "@/services/resources.service";
 import { SuperAdminResourcesTableClient } from "@/components/ResourceLibrary/SuperAdminResourcesTableClient";
 
+export const dynamic = "force-dynamic";
+
 export const metadata = {
   title: "Resource Library | Super Admin | CBCM Platform",
   description:

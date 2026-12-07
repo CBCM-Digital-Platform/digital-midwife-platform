@@ -4,6 +4,8 @@ import CyclesView from "@/components/Cycle/CyclesView";
 import { getCycles } from "@/services/cycle-data.service";
 import type { Cycle } from "@/types/cycle";
 
+export const dynamic = "force-dynamic";
+
 export default async function CyclesPage() {
     const session = await getServerSession(authOptions);
     const user = session?.user;
@@ -11,12 +13,10 @@ export default async function CyclesPage() {
     const role = user?.role?.toLowerCase();
     const isFacilityAdmin = role === "facility_admin";
 
-    // Facility admins see cycles linked to their facility; global admins see all cycles.
-    const scopedFacilityId = isFacilityAdmin ? (facilityId ?? -1) : undefined;
     let cycles: Cycle[] = [];
     let loadError: string | null = null;
     try {
-        cycles = await getCycles({ facilityId: scopedFacilityId });
+        cycles = await getCycles();
     } catch (error) {
         console.error("Could not load mentorship cycles:", error);
         loadError = "Unable to load cycles. Check your connection and try again.";

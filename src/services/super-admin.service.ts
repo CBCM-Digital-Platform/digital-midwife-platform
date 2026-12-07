@@ -7,7 +7,9 @@ import type {
 } from "@/types/resource";
 import {
   createResource,
+  deleteResource,
   detectBackendResourceType,
+  updateResource,
 } from "@/services/resources.service";
 import {
   normalizeLearningModule,
@@ -131,8 +133,9 @@ export async function addContent(
     throw new Error("Material title is required.");
   }
 
-  if (payload.type === "link") {
-    throw new Error("The backend accepts uploaded PDF, audio, video, or presentation resources; external links are not supported.");
+  const trimmedUrl = payload.url?.trim() || "";
+  if (payload.type === "link" && !trimmedUrl) {
+    throw new Error("A valid URL is required for external link resources.");
   }
   if (!payload.category) {
     throw new Error("A learning material category is required.");
@@ -145,19 +148,28 @@ export async function addContent(
       : payload.category;
 
     // Detect actual file type from uploaded file to prevent MIME type mismatch errors on the backend
-    const detectedType = detectBackendResourceType(payload.type, payload.file);
+    const resolvedInputType =
+      payload.type === "link"
+        ? /youtube\.com|youtu\.be|vimeo\.com/i.test(trimmedUrl)
+          ? "video"
+          : "presentation"
+        : payload.type;
+    const detectedType = detectBackendResourceType(resolvedInputType, payload.file);
 
     const rawData = await createResource({
       title: payload.title.trim(),
       type: detectedType,
       description: payload.description,
-      url: payload.url,
+      url: trimmedUrl || undefined,
       file: payload.file,
       fileId: payload.fileId,
       moduleId,
       thematicAreaId: payload.thematicAreaId,
       category: backendCategory,
-      examinationStage: payload.examinationStage,
+      examinationStage:
+        backendCategory === "EXAMINATION"
+          ? payload.examinationStage || "PRETEST"
+          : undefined,
       isRequired: payload.isRequired,
     });
     const contentId = rawData?.id ?? Date.now();
@@ -169,9 +181,9 @@ export async function addContent(
         module_id: moduleId,
         title: payload.title.trim(),
         type: payload.type.toLowerCase(),
-        description: payload.description?.trim(),
-        url: payload.url,
-        fileName: payload.file?.name,
+        description: payload.description?.trim() ?? rawData?.description,
+        url: payload.url ?? rawData?.url,
+        fileName: payload.file?.name ?? rawData?.fileName,
         fileSizeMb: payload.file ? payload.file.size / (1024 * 1024) : undefined,
         category: payload.category,
       },
@@ -185,7 +197,7 @@ export async function addContent(
       message: "Learning material added successfully",
     };
   } catch (error: any) {
-    console.error("Live API resource creation failed:", error?.message || error);
+    console.warn("Live API resource creation failed:", error?.message || error);
     throw error;
   }
 }
@@ -264,49 +276,65 @@ export async function deleteModule(
 
 
 /**
- * PATCH or PUT /api/v1/learning/modules/{moduleId}/contents/{contentId}
- * Updates an individual resource item inside a module.
+ * PATCH /api/v1/resources/{contentId}
+ * Updates an individual resource item inside a module, including optional file replacement.
  */
 export async function updateContent(
   moduleId: string | number,
   contentId: string | number,
   payload: Partial<AddContentPayload>
 ): Promise<{ success: boolean; content?: ModuleContent; message?: string }> {
-  const rawType = payload.type ? payload.type.toLowerCase() : undefined;
-  const openApiType = rawType
-    ? rawType.includes("vid") || rawType.includes("mp4")
-      ? "video"
-      : rawType.includes("link")
-      ? "article"
-      : "pdf"
-    : undefined;
+  const trimmedUrl = payload.url?.trim();
+  const isExternalLink =
+    trimmedUrl &&
+    /^https?:\/\//i.test(trimmedUrl) &&
+    !trimmedUrl.includes("/api/v1/");
 
-  const body: Record<string, any> = {};
-  if (payload.title !== undefined) body.title = payload.title.trim();
-  if (payload.description !== undefined) {
-    body.description = payload.description.trim();
-    body.contentText = payload.description.trim();
-  }
-  if (openApiType !== undefined) body.type = openApiType;
-  if (payload.url !== undefined) {
-    body.url = payload.url.trim();
-    body.contentUrl = payload.url.trim();
-  }
-  body.isPublished = true;
-  body.is_published = true;
-  body.isAuthorized = true;
-  body.is_authorized = true;
+  const detectedType = payload.type
+    ? detectBackendResourceType(
+        payload.type === "link" && isExternalLink
+          ? /youtube\.com|youtu\.be|vimeo\.com/i.test(trimmedUrl)
+            ? "video"
+            : "presentation"
+          : payload.type,
+        payload.file
+      )
+    : payload.file
+      ? detectBackendResourceType(undefined, payload.file)
+      : undefined;
 
   try {
-    const res = await apiClient
-      .patch<any>(ENDPOINTS.LEARNING.CONTENT_DETAIL(moduleId, contentId), body)
-      .catch(() =>
-        apiClient.put<any>(ENDPOINTS.LEARNING.CONTENT_DETAIL(moduleId, contentId), body)
-      );
-    const raw = res?.data ?? res;
+    const updated = await updateResource(contentId, {
+      title: payload.title?.trim(),
+      description: payload.description?.trim(),
+      type:
+        detectedType === "pdf"
+          ? "document"
+          : detectedType === "presentation"
+            ? "presentation"
+            : detectedType,
+      url: isExternalLink ? trimmedUrl : undefined,
+      file: payload.file,
+      moduleId: Number(moduleId) || undefined,
+      category:
+        payload.category === "PRACTICAL_ASSESSMENT"
+          ? "FACILITATOR_GUIDE"
+          : payload.category,
+      examinationStage:
+        payload.category === "EXAMINATION" ? payload.examinationStage : undefined,
+      isRequired: payload.isRequired,
+    });
+
     return {
       success: true,
-      content: normalizeModuleContent(raw, moduleId),
+      content: normalizeModuleContent(
+        {
+          ...updated,
+          module_id: moduleId,
+          file_id: updated.fileId,
+        },
+        moduleId
+      ),
       message: "Resource updated successfully.",
     };
   } catch (error: any) {
@@ -316,20 +344,18 @@ export async function updateContent(
 }
 
 /**
- * DELETE /api/v1/learning/modules/{moduleId}/contents/{contentId}
+ * DELETE /api/v1/resources/{contentId}
  * Deletes an individual resource item from a module.
  */
 export async function deleteContent(
-  moduleId: string | number,
+  _moduleId: string | number,
   contentId: string | number
 ): Promise<{ success: boolean; message?: string }> {
   try {
-    const res = await apiClient.delete<any>(
-      ENDPOINTS.LEARNING.CONTENT_DETAIL(moduleId, contentId)
-    );
+    await deleteResource(contentId);
     return {
       success: true,
-      message: res?.message || "Resource deleted successfully.",
+      message: "Resource deleted successfully.",
     };
   } catch (error: any) {
     console.error(`Delete content #${contentId} failed:`, error?.message);

@@ -10,6 +10,8 @@ import {
 import { ModuleDetailClient } from "@/components/LearningModules/ModuleDetailClient";
 import { ShieldAlert, ArrowLeft } from "lucide-react";
 
+export const dynamic = "force-dynamic";
+
 interface ModuleDetailPageProps {
   params: Promise<{ id: string }>;
 }

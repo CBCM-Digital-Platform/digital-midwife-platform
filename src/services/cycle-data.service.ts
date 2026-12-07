@@ -9,8 +9,7 @@ import type {
     CycleMentee,
 } from "@/types/cycle";
 import type { CreateCycleInput, Facility } from "@/types/newCycle";
-import { FACILITY_ID_MAP } from "@/services/users.service";
-import { getThematicAreas, INITIAL_THEMATIC_AREAS } from "@/services/thematic-areas.service";
+import { getThematicAreas } from "@/services/thematic-areas.service";
 
 export const CREATED_CYCLES_STORAGE_KEY = "cbcm_created_cycles";
 
@@ -103,27 +102,78 @@ function normalizeCycleStatus(rawStatus?: string): CycleStatus {
 }
 
 /**
- * Calculates estimated progress based on cycle status and elapsed date window.
+ * Calculates real progress from completed assignments when present, or elapsed schedule window.
  */
-function calculateCycleProgress(status: CycleStatus, startDate?: string, endDate?: string): number {
+function calculateCycleProgress(
+    status: CycleStatus,
+    startDate?: string,
+    endDate?: string,
+    assignments: any[] = []
+): number {
     if (status === "COMPLETED") return 100;
-    if (status === "CANCELLED") return 0;
-    if (status === "DRAFT") return 10;
-    if (status === "PLANNING") return 25;
+    if (status === "CANCELLED" || status === "DRAFT") return 0;
+
+    if (assignments.length > 0) {
+        const completedCount = assignments.filter(
+            (a) => String(a?.status || "").toLowerCase() === "completed"
+        ).length;
+        if (completedCount > 0) {
+            return Math.min(100, Math.round((completedCount / assignments.length) * 100));
+        }
+    }
+
+    if (status === "PLANNING") return 0;
 
     if (startDate && endDate) {
         const start = new Date(startDate).getTime();
         const end = new Date(endDate).getTime();
         const now = Date.now();
 
-        if (now <= start) return 5;
-        if (now >= end) return 95;
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0;
+        if (now <= start) return 0;
+        if (now >= end) return 100;
         const total = end - start;
         const elapsed = now - start;
-        return Math.min(95, Math.max(5, Math.round((elapsed / total) * 100)));
+        return Math.min(100, Math.max(0, Math.round((elapsed / total) * 100)));
     }
 
-    return 50;
+    return 0;
+}
+
+/**
+ * Extracts real list items across wrapped API envelopes.
+ */
+function extractList(payload: any, keys: string[] = []): any[] {
+    if (Array.isArray(payload)) return payload;
+    const candidates = [payload?.data, ...keys.map((k) => payload?.[k]), ...keys.map((k) => payload?.data?.[k])];
+    for (const c of candidates) {
+        if (Array.isArray(c)) return c;
+    }
+    return [];
+}
+
+/**
+ * Computes real average assessment score from backend assessment records linked to a cycle.
+ */
+function computeCycleAverageScore(assessments: any[]): number {
+    const scores = assessments
+        .map((a) => {
+            const val =
+                a?.aggregate_score ??
+                a?.aggregateScore ??
+                a?.percentage ??
+                a?.overall_score ??
+                a?.score ??
+                a?.practical_score ??
+                a?.theory_score;
+            const num = Number(val);
+            return val !== null && val !== undefined && val !== "" && Number.isFinite(num) ? num : null;
+        })
+        .filter((s): s is number => s !== null);
+
+    if (scores.length === 0) return 0;
+    const avg = scores.reduce((sum, s) => sum + s, 0) / scores.length;
+    return Math.round(avg);
 }
 
 /**
@@ -137,74 +187,48 @@ export async function getCycles(options?: {
     facilityId?: string | number | null;
 }): Promise<Cycle[]> {
     try {
-        const params: Record<string, string | number> = {
-            limit: options?.limit ?? 50,
+        const limit = options?.limit ?? 100;
+        const baseParams: Record<string, string | number> = {
+            limit,
             page: options?.page ?? 1,
         };
         if (options?.status) {
-            params.status = options.status.toLowerCase();
-        }
-        // Scope cycles to a specific facility when provided
-        if (options?.facilityId !== undefined && options.facilityId !== null) {
-            const facilityId = Number(options.facilityId);
-            if (!Number.isInteger(facilityId) || facilityId <= 0) {
-                return [];
-            }
-            params.facility_id = facilityId;
+            baseParams.status = options.status.toLowerCase();
         }
 
-        const [res, assignmentsRes, mentorsRes, menteesRes, facilitiesRes] = await Promise.all([
-            apiClient<any>(ENDPOINTS.CYCLES.BASE, { params }),
+        const [firstRes, assignmentsRes, assessmentsRes] = await Promise.all([
+            apiClient<any>(ENDPOINTS.CYCLES.BASE, { params: baseParams }),
             apiClient<any>("/api/v1/assignments?limit=100").catch(() => null),
-            apiClient<any>("/api/v1/users?role=mentor&limit=100").catch(() => null),
-            apiClient<any>("/api/v1/users?role=mentee&limit=100").catch(() => null),
-            apiClient<any>("/api/v1/facilities?limit=100").catch(() => null),
+            apiClient<any>("/api/v1/assessments?limit=100").catch(() => null),
         ]);
 
-        const rawCycles = Array.isArray(res?.data)
-            ? res.data
-            : Array.isArray(res?.data?.items)
-            ? res.data.items
-            : Array.isArray(res)
-            ? res
-            : Array.isArray(res?.items)
-            ? res.items
-            : null;
-        if (!rawCycles || rawCycles.length === 0) {
+        let rawCycles = extractList(firstRes, ["items", "cycles"]);
+        const totalPages = Number(firstRes?.meta?.totalPages ?? firstRes?.totalPages ?? 1);
+        if (!options?.page && Number.isFinite(totalPages) && totalPages > 1) {
+            const pageRequests: Promise<any>[] = [];
+            for (let p = 2; p <= Math.min(totalPages, 10); p += 1) {
+                pageRequests.push(
+                    apiClient<any>(ENDPOINTS.CYCLES.BASE, {
+                        params: { ...baseParams, page: p },
+                    }).catch(() => null)
+                );
+            }
+            const extraResponses = await Promise.all(pageRequests);
+            for (const extra of extraResponses) {
+                if (extra) {
+                    rawCycles = rawCycles.concat(extractList(extra, ["items", "cycles"]));
+                }
+            }
+        }
+
+        if (rawCycles.length === 0) {
             return [];
         }
 
-        const allAssignments = Array.isArray(assignmentsRes?.data?.items)
-            ? assignmentsRes.data.items
-            : Array.isArray(assignmentsRes?.data)
-            ? assignmentsRes.data
-            : Array.isArray(assignmentsRes)
-            ? assignmentsRes
-            : [];
+        const allAssignments = extractList(assignmentsRes, ["items", "assignments"]);
+        const allAssessments = extractList(assessmentsRes, ["items", "assessments"]);
 
-        const allMentors = Array.isArray(mentorsRes?.data?.users)
-            ? mentorsRes.data.users
-            : Array.isArray(mentorsRes?.data)
-            ? mentorsRes.data
-            : Array.isArray(mentorsRes)
-            ? mentorsRes
-            : [];
-
-        const allMentees = Array.isArray(menteesRes?.data?.users)
-            ? menteesRes.data.users
-            : Array.isArray(menteesRes?.data)
-            ? menteesRes.data
-            : Array.isArray(menteesRes)
-            ? menteesRes
-            : [];
-
-        const allFacilities = Array.isArray(facilitiesRes?.data)
-            ? facilitiesRes.data
-            : Array.isArray(facilitiesRes)
-            ? facilitiesRes
-            : [];
-
-        // Enrich cycles with their assigned facilities and live clinician counts in parallel
+        // Enrich cycles with their assigned facilities and live assignment-based clinician counts
         const enrichedCycles = await Promise.all(
             rawCycles.map(async (raw: any): Promise<Cycle> => {
                 const cycleId = String(raw.id);
@@ -215,7 +239,7 @@ export async function getCycles(options?: {
                 let facilityList: CycleFacility[] = [];
                 try {
                     const facRes = await apiClient<any>(ENDPOINTS.CYCLES.FACILITIES(raw.id)).catch(() => null);
-                    const rawFacs = Array.isArray(facRes?.data) ? facRes.data : Array.isArray(facRes) ? facRes : [];
+                    const rawFacs = extractList(facRes, ["items", "facilities"]);
                     facilitiesCount = rawFacs.length;
                     facilityList = rawFacs.map((f: any) => ({
                         id: Number(f.id),
@@ -227,37 +251,28 @@ export async function getCycles(options?: {
                     facilitiesCount = 0;
                 }
 
-                const facIds = new Set(facilityList.map((f) => f.id));
-
-                // 1. Direct assignments linked to this cycle
+                // Only include clinicians explicitly assigned to this cycle in /api/v1/assignments
                 const cycleAssignments = allAssignments.filter(
-                    (a: any) => String(a.cycle_id || a.cycleId || "") === cycleId
+                    (a: any) => String(a.cycle_id ?? a.cycleId ?? "") === cycleId
+                );
+                const cycleAssessments = allAssessments.filter(
+                    (a: any) => String(a.cycle_id ?? a.cycleId ?? "") === cycleId
                 );
 
-                // 2. Clinicians linked by facility
-                const facilityMentors = allMentors.filter((m: any) => facIds.has(Number(m.facility_id ?? m.facilityId)));
-                const facilityMentees = allMentees.filter((m: any) => facIds.has(Number(m.facility_id ?? m.facilityId)));
+                const assignedMentorIds = new Set(
+                    cycleAssignments.map((a: any) => String(a.mentor_id ?? a.mentorId ?? "")).filter(Boolean)
+                );
+                const assignedMenteeIds = new Set(
+                    cycleAssignments.map((a: any) => String(a.mentee_id ?? a.menteeId ?? "")).filter(Boolean)
+                );
 
-                // 3. Clinician counts from real direct assignments or linked facility staff
-                const mentorCount =
-                    cycleAssignments.length > 0
-                        ? new Set(cycleAssignments.map((a: any) => a.mentor_id || a.mentorId)).size
-                        : facilityMentors.length > 0
-                        ? facilityMentors.length
-                        : 0;
-
-                const menteeCount =
-                    cycleAssignments.length > 0
-                        ? new Set(cycleAssignments.map((a: any) => a.mentee_id || a.menteeId)).size
-                        : facilityMentees.length > 0
-                        ? facilityMentees.length
-                        : 0;
-
-                const assignmentsCount = cycleAssignments.length;
-
-                const startDate = raw.start_date || raw.startDate || new Date().toISOString().slice(0, 10);
-                const endDate = raw.end_date || raw.endDate || new Date().toISOString().slice(0, 10);
-                const progress = calculateCycleProgress(status, startDate, endDate);
+                const startDate = raw.start_date || raw.startDate || "";
+                const endDate = raw.end_date || raw.endDate || "";
+                const progress = calculateCycleProgress(status, startDate, endDate, cycleAssignments);
+                const averageScore =
+                    raw.average_score !== undefined || raw.averageScore !== undefined
+                        ? Number(raw.average_score ?? raw.averageScore ?? 0)
+                        : computeCycleAverageScore(cycleAssessments);
 
                 return {
                     id: cycleId,
@@ -272,11 +287,11 @@ export async function getCycles(options?: {
                     startDate,
                     endDate,
                     facilities: facilitiesCount,
-                    mentors: mentorCount,
-                    mentees: menteeCount,
+                    mentors: assignedMentorIds.size,
+                    mentees: assignedMenteeIds.size,
                     progress,
-                    assignmentsLinked: assignmentsCount,
-                    averageScore: Number(raw.average_score || raw.averageScore || 0),
+                    assignmentsLinked: cycleAssignments.length,
+                    averageScore,
                     milestones: [],
                     rawStatus: raw.status,
                     facilityList,
@@ -286,21 +301,7 @@ export async function getCycles(options?: {
             })
         );
 
-        let finalCycles = enrichedCycles;
-
-        // Strictly scope cycles to facility when facilityId is provided
-        if (options?.facilityId !== undefined && options.facilityId !== null) {
-            const targetFacId = String(options.facilityId);
-            finalCycles = enrichedCycles.filter((c) => {
-                if (c.ownerFacilityId !== undefined && c.ownerFacilityId !== null) {
-                    return String(c.ownerFacilityId) === targetFacId;
-                }
-                const inList = c.facilityList?.some((f: CycleFacility) => String(f.id) === targetFacId);
-                return inList;
-            });
-        }
-
-        return finalCycles;
+        return enrichedCycles;
     } catch (error) {
         console.error("Failed to fetch cycles from backend API:", error);
         throw error;
@@ -313,87 +314,63 @@ export async function getCycles(options?: {
  */
 export async function getCycleById(id: string | number): Promise<Cycle | null> {
     try {
-        const [cycleRes, facRes, areaRes, assignmentsRes, mentorsRes, menteesRes, facilitiesRes] = await Promise.all([
+        const [cycleRes, facRes, areaRes, assignmentsRes, assessmentsRes, mentorsRes, menteesRes, facilitiesRes] = await Promise.all([
             apiClient<any>(ENDPOINTS.CYCLES.DETAIL(id)),
             apiClient<any>(ENDPOINTS.CYCLES.FACILITIES(id)).catch(() => null),
             apiClient<any>(ENDPOINTS.CYCLES.THEMATIC_AREAS(id)).catch(() => null),
             apiClient<any>(`/api/v1/assignments?cycle_id=${id}&limit=100`).catch(() => null),
+            apiClient<any>(`/api/v1/assessments?cycle_id=${id}&limit=100`).catch(() => null),
             apiClient<any>("/api/v1/users?role=mentor&limit=100").catch(() => null),
             apiClient<any>("/api/v1/users?role=mentee&limit=100").catch(() => null),
             apiClient<any>("/api/v1/facilities?limit=100").catch(() => null),
         ]);
 
         const raw = cycleRes?.data || cycleRes;
-        if (!raw || !raw.id) return getLocallyCreatedCycle(id);
+        if (!raw || !raw.id) return null;
 
-        const rawFacList = Array.isArray(facRes?.data)
-            ? facRes.data
-            : Array.isArray(facRes?.data?.items)
-            ? facRes.data.items
-            : Array.isArray(facRes?.items)
-            ? facRes.items
-            : Array.isArray(facRes)
-            ? facRes
-            : [];
-
-        let facilityList: CycleFacility[] = rawFacList.map((f: any) => ({
+        const rawFacList = extractList(facRes, ["items", "facilities"]);
+        const facilityList: CycleFacility[] = rawFacList.map((f: any) => ({
             id: Number(f.id),
             name: f.name || `Facility #${f.id}`,
             type: f.type || "Health Facility",
             region: f.region || "",
         }));
 
-        const rawAreaList = Array.isArray(areaRes?.data)
-            ? areaRes.data
-            : Array.isArray(areaRes?.data?.items)
-            ? areaRes.data.items
-            : Array.isArray(areaRes?.data?.thematic_areas)
-            ? areaRes.data.thematic_areas
-            : Array.isArray(areaRes?.items)
-            ? areaRes.items
-            : Array.isArray(areaRes?.thematic_areas)
-            ? areaRes.thematic_areas
-            : Array.isArray(areaRes)
-            ? areaRes
-            : [];
+        const allFacilities = extractList(facilitiesRes, ["items", "facilities"]);
+        const facilityNameMap = new Map<string, string>();
+        allFacilities.forEach((f: any) => {
+            if (f?.id !== undefined && f?.name) {
+                facilityNameMap.set(String(f.id), String(f.name));
+            }
+        });
+        facilityList.forEach((f) => {
+            if (f.id && f.name) {
+                facilityNameMap.set(String(f.id), f.name);
+            }
+        });
 
+        const rawAreaList = extractList(areaRes, ["items", "thematic_areas"]);
         const thematicAreaList: CycleThematicArea[] = rawAreaList
             .map((a: any) => {
                 const nested = a.thematic_area || a.thematicArea || {};
-                const id = Number(nested.id || a.thematic_area_id || a.thematicAreaId || a.id);
+                const areaId = Number(nested.id || a.thematic_area_id || a.thematicAreaId || a.id);
                 const name = String(
-                    nested.name || a.thematic_area_name || a.name || a.title || `Thematic Area #${id}`
+                    nested.name || a.thematic_area_name || a.name || a.title || `Thematic Area #${areaId}`
                 );
                 const code = String(nested.code || a.thematic_area_code || a.code || "");
-                return { id, name, code };
+                return { id: areaId, name, code };
             })
             .filter((a: any) => !isNaN(a.id) && a.id > 0);
 
-        const facIds = new Set(facilityList.map((f) => f.id));
-
-        const rawAssignments = Array.isArray(assignmentsRes?.data?.items)
-            ? assignmentsRes.data.items
-            : Array.isArray(assignmentsRes?.data)
-            ? assignmentsRes.data
-            : Array.isArray(assignmentsRes)
-            ? assignmentsRes
-            : [];
-
-        const allMentors = Array.isArray(mentorsRes?.data?.users)
-            ? mentorsRes.data.users
-            : Array.isArray(mentorsRes?.data)
-            ? mentorsRes.data
-            : Array.isArray(mentorsRes)
-            ? mentorsRes
-            : [];
-
-        const allMentees = Array.isArray(menteesRes?.data?.users)
-            ? menteesRes.data.users
-            : Array.isArray(menteesRes?.data)
-            ? menteesRes.data
-            : Array.isArray(menteesRes)
-            ? menteesRes
-            : [];
+        const cycleIdStr = String(raw.id);
+        const rawAssignments = extractList(assignmentsRes, ["items", "assignments"]).filter(
+            (a: any) => String(a.cycle_id ?? a.cycleId ?? "") === cycleIdStr
+        );
+        const rawAssessments = extractList(assessmentsRes, ["items", "assessments"]).filter(
+            (a: any) => String(a.cycle_id ?? a.cycleId ?? "") === cycleIdStr
+        );
+        const allMentors = extractList(mentorsRes, ["users", "items"]);
+        const allMentees = extractList(menteesRes, ["users", "items"]);
 
         // Build mentor map
         const mentorMap = new Map<string, any>();
@@ -403,93 +380,80 @@ export async function getCycleById(id: string | number): Promise<Cycle | null> {
         const menteeMap = new Map<string, any>();
         allMentees.forEach((m: any) => menteeMap.set(String(m.id), m));
 
-        // Mentors assigned to this cycle
+        // Mentors explicitly assigned to this cycle via /api/v1/assignments
         const mentorIdsInCycle = new Set<string>();
         rawAssignments.forEach((a: any) => {
-            if (a.mentor_id) mentorIdsInCycle.add(String(a.mentor_id));
-        });
-
-        // Clinicians in the assigned facilities
-        allMentors.forEach((m: any) => {
-            if (facIds.has(Number(m.facility_id ?? m.facilityId))) {
-                mentorIdsInCycle.add(String(m.id));
-            }
+            const mId = a.mentor_id ?? a.mentorId;
+            if (mId) mentorIdsInCycle.add(String(mId));
         });
 
         const mentorList: CycleMentor[] = Array.from(mentorIdsInCycle)
             .map((mentorId) => {
-                const u = mentorMap.get(mentorId);
-                if (!u) return null;
+                const assignmentMatch = rawAssignments.find(
+                    (a: any) => String(a.mentor_id ?? a.mentorId) === mentorId
+                );
+                const u = mentorMap.get(mentorId) || assignmentMatch?.mentor;
                 const assignedCount = new Set(
                     rawAssignments
                         .filter((a: any) => String(a.mentor_id ?? a.mentorId) === mentorId && (a.mentee_id ?? a.menteeId))
                         .map((a: any) => String(a.mentee_id ?? a.menteeId))
                 ).size;
-                const facId = u.facility_id ?? u.facilityId;
+                const facId = u?.facility_id ?? u?.facilityId ?? assignmentMatch?.facility_id ?? assignmentMatch?.facilityId;
                 const facilityName =
-                    (facId && FACILITY_ID_MAP[facId]) ||
-                    facilityList.find((f) => f.id === Number(facId))?.name ||
-                    facilityList[0]?.name ||
-                    "Assigned Facility";
+                    (facId !== undefined && facId !== null ? facilityNameMap.get(String(facId)) : undefined) ||
+                    u?.facility?.name ||
+                    "";
 
                 return {
-                    id: u.id,
-                    name: u.full_name || u.name || "Clinical Mentor",
-                    email: u.email || "",
-                    phone: u.phone || u.phone_number || "",
-                    highestQualification: u.highest_qualification || u.highestQualification || "",
-                    thematicArea: u.thematic_area || u.thematicArea || "",
+                    id: u?.id ?? mentorId,
+                    name: u?.full_name || u?.name || assignmentMatch?.mentor_name || assignmentMatch?.mentorName || `Mentor #${mentorId}`,
+                    email: u?.email || "",
+                    phone: u?.phone || u?.phone_number || "",
+                    highestQualification: u?.highest_qualification || u?.highestQualification || "",
+                    thematicArea: u?.thematic_area || u?.thematicArea || "",
                     facility: facilityName,
                     assignedMenteesCount: assignedCount,
-                    status: u.status || "active",
+                    status: u?.status || "active",
                 };
-            })
-            .filter(Boolean) as CycleMentor[];
+            }) as CycleMentor[];
 
-        // Mentees assigned to this cycle
+        // Mentees explicitly assigned to this cycle via /api/v1/assignments
         const menteeIdsInCycle = new Set<string>();
         rawAssignments.forEach((a: any) => {
-            if (a.mentee_id) menteeIdsInCycle.add(String(a.mentee_id));
-        });
-
-        allMentees.forEach((m: any) => {
-            if (facIds.has(Number(m.facility_id ?? m.facilityId))) {
-                menteeIdsInCycle.add(String(m.id));
-            }
+            const mId = a.mentee_id ?? a.menteeId;
+            if (mId) menteeIdsInCycle.add(String(mId));
         });
 
         const menteeList: CycleMentee[] = Array.from(menteeIdsInCycle)
-            .map((menteeId, idx) => {
-                const u = menteeMap.get(menteeId);
-                if (!u) return null;
-                const pairing = rawAssignments.find((a: any) => String(a.mentee_id) === menteeId);
-                const pairedMentor = pairing?.mentor_id
-                    ? mentorMap.get(String(pairing.mentor_id))
-                    : mentorList[idx % (mentorList.length || 1)];
+            .map((menteeId) => {
+                const pairing = rawAssignments.find(
+                    (a: any) => String(a.mentee_id ?? a.menteeId) === menteeId
+                );
+                const u = menteeMap.get(menteeId) || pairing?.mentee;
+                const pairedMentorId = pairing?.mentor_id ?? pairing?.mentorId;
+                const pairedMentor = pairedMentorId ? mentorMap.get(String(pairedMentorId)) : undefined;
 
-                const facId = u.facility_id ?? u.facilityId;
+                const facId = u?.facility_id ?? u?.facilityId ?? pairing?.facility_id ?? pairing?.facilityId;
                 const facilityName =
-                    (facId && FACILITY_ID_MAP[facId]) ||
-                    facilityList.find((f) => f.id === Number(facId))?.name ||
-                    facilityList[0]?.name ||
-                    "Assigned Facility";
+                    (facId !== undefined && facId !== null ? facilityNameMap.get(String(facId)) : undefined) ||
+                    u?.facility?.name ||
+                    "";
 
                 return {
-                    id: u.id,
-                    name: u.full_name || u.name || "Resident Mentee",
-                    email: u.email || "",
-                    phone: u.phone || "",
-                    cadreLevel: u.highest_qualification || u.training_status || "Junior Midwife Resident",
+                    id: u?.id ?? menteeId,
+                    name: u?.full_name || u?.name || pairing?.mentee_name || pairing?.menteeName || `Mentee #${menteeId}`,
+                    email: u?.email || "",
+                    phone: u?.phone || u?.phone_number || "",
+                    cadreLevel: u?.highest_qualification || u?.highestQualification || u?.training_status || "",
                     facility: facilityName,
-                    mentorName: pairedMentor?.full_name || pairedMentor?.name,
-                    status: u.status || "active",
+                    mentorName: pairedMentor?.full_name || pairedMentor?.name || pairing?.mentor_name || pairing?.mentorName,
+                    status: u?.status || "active",
                 };
-            })
-            .filter(Boolean) as CycleMentee[];
+            }) as CycleMentee[];
 
         const status = normalizeCycleStatus(raw.status);
-        const startDate = raw.start_date || raw.startDate || new Date().toISOString().slice(0, 10);
-        const endDate = raw.end_date || raw.endDate || new Date().toISOString().slice(0, 10);
+        const startDate = raw.start_date || raw.startDate || "";
+        const endDate = raw.end_date || raw.endDate || "";
 
         const durationWeeks =
             startDate && endDate && endDate > startDate
@@ -497,23 +461,12 @@ export async function getCycleById(id: string | number): Promise<Cycle | null> {
                     (new Date(endDate).getTime() - new Date(startDate).getTime()) /
                     (7 * 24 * 60 * 60 * 1000)
                 )
-                : 12;
+                : undefined;
 
-        const code =
-            raw.code ||
-            `CYC-${new Date(startDate).getUTCFullYear()}-${String(raw.id).padStart(3, "0")}`;
-
-        const description =
-            raw.description ||
-            "Clinical capacity enhancement and preceptor mentorship cycle across designated regional referral and primary healthcare facilities.";
-
-        const maxMenteesPerMentor = Number(raw.max_mentees_per_mentor || raw.maxMenteesPerMentor || 3);
-        const maxFacilitiesPerMentor = Number(raw.max_facilities_per_mentor || raw.maxFacilitiesPerMentor || 2);
-        const assessmentFrequency = raw.assessment_frequency || raw.assessmentFrequency || "BI_WEEKLY";
-        const notes =
-            raw.notes ||
-            raw.special_instructions ||
-            "Preceptors are requested to conduct bi-weekly clinical observations and review resident logbooks regularly.";
+        const averageScore =
+            raw.average_score !== undefined || raw.averageScore !== undefined
+                ? Number(raw.average_score ?? raw.averageScore ?? 0)
+                : computeCycleAverageScore(rawAssessments);
 
         return {
             id: String(raw.id),
@@ -524,8 +477,8 @@ export async function getCycleById(id: string | number): Promise<Cycle | null> {
                 raw.facility_id ??
                 raw.facilityId ??
                 raw.facility?.id,
-            code,
-            description,
+            code: raw.code || undefined,
+            description: raw.description || undefined,
             status,
             startDate,
             endDate,
@@ -533,15 +486,15 @@ export async function getCycleById(id: string | number): Promise<Cycle | null> {
             facilities: facilityList.length,
             mentors: mentorList.length,
             mentees: menteeList.length,
-            targetMentors: mentorList.length,
-            targetMentees: menteeList.length,
-            maxMenteesPerMentor,
-            maxFacilitiesPerMentor,
-            assessmentFrequency,
-            notes,
-            progress: calculateCycleProgress(status, startDate, endDate),
+            targetMentors: raw.target_mentors ?? raw.targetMentors,
+            targetMentees: raw.target_mentees ?? raw.targetMentees,
+            maxMenteesPerMentor: raw.max_mentees_per_mentor ?? raw.maxMenteesPerMentor,
+            maxFacilitiesPerMentor: raw.max_facilities_per_mentor ?? raw.maxFacilitiesPerMentor,
+            assessmentFrequency: raw.assessment_frequency ?? raw.assessmentFrequency,
+            notes: raw.notes ?? raw.special_instructions ?? undefined,
+            progress: calculateCycleProgress(status, startDate, endDate, rawAssignments),
             assignmentsLinked: rawAssignments.length,
-            averageScore: Number(raw.average_score || 0),
+            averageScore,
             milestones: [],
             rawStatus: raw.status,
             facilityList,
@@ -553,7 +506,7 @@ export async function getCycleById(id: string | number): Promise<Cycle | null> {
         };
     } catch (error) {
         console.warn(`Failed to fetch cycle ${id}:`, error);
-        return getLocallyCreatedCycle(id);
+        return null;
     }
 }
 
@@ -639,7 +592,7 @@ export async function createCycle(input: CreateCycleInput & { ownerFacilityId?: 
     }
 
     // 3. Link selected thematic areas via POST /api/v1/mentorship-cycles/{cycleId}/thematic-areas
-    const allAreas = await getThematicAreas().catch(() => INITIAL_THEMATIC_AREAS);
+    const allAreas = await getThematicAreas().catch(() => []);
     if (Array.isArray(input.thematicAreas) && input.thematicAreas.length > 0) {
         for (const areaId of input.thematicAreas) {
             let numericId = Number(areaId);
@@ -699,15 +652,15 @@ export async function deleteCycle(id: string | number): Promise<boolean> {
     try {
         await apiClient(`${ENDPOINTS.CYCLES.BASE}/${id}`, {
             method: "DELETE",
-        }).catch(async () => {
-            await apiClient(ENDPOINTS.CYCLES.STATUS(id), {
-                method: "PATCH",
-                body: { status: "cancelled" },
-            });
         });
         return true;
-    } catch (err) {
-        console.warn(`Failed to delete or cancel cycle ${id}:`, err);
+    } catch (deleteErr) {
+        await apiClient(ENDPOINTS.CYCLES.STATUS(id), {
+            method: "PATCH",
+            body: { status: "cancelled" },
+        }).catch((cancelErr) => {
+            throw cancelErr ?? deleteErr;
+        });
         return true;
     }
 }

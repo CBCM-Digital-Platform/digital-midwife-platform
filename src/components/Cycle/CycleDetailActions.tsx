@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { PlayCircle, Clock, CheckCircle2, Trash2, AlertTriangle, MoreHorizontal } from "lucide-react";
+import { PlayCircle, Clock, CheckCircle2, Trash2, AlertTriangle } from "lucide-react";
 import type { CycleStatus } from "@/types/cycle";
 import { deleteCycle, transitionCycleStatus } from "@/services/cycle-data.service";
 
@@ -18,7 +18,6 @@ export default function CycleDetailActions({ cycleId, cycleName, currentStatus }
     const [isUpdating, setIsUpdating] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
-    const [menuOpen, setMenuOpen] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
     const handleStatusTransition = async (nextStatus: CycleStatus) => {
@@ -32,10 +31,9 @@ export default function CycleDetailActions({ cycleId, cycleName, currentStatus }
 
             await transitionCycleStatus(cycleId, backendStatus);
             setStatus(nextStatus);
-            setMenuOpen(false);
             router.refresh();
-        } catch (err: any) {
-            setError(err?.message || "Failed to update cycle status");
+        } catch (err: unknown) {
+            setError(err instanceof Error ? err.message : "Failed to update cycle status");
         } finally {
             setIsUpdating(false);
         }
@@ -49,8 +47,8 @@ export default function CycleDetailActions({ cycleId, cycleName, currentStatus }
             setConfirmDelete(false);
             router.push("/cycles");
             router.refresh();
-        } catch (err: any) {
-            setError(err?.message || "Failed to delete cycle");
+        } catch (err: unknown) {
+            setError(err instanceof Error ? err.message : "Failed to delete cycle");
             setIsDeleting(false);
         }
     };
@@ -131,7 +129,7 @@ export default function CycleDetailActions({ cycleId, cycleName, currentStatus }
                         </div>
 
                         <p className="mt-3 text-sm text-gray-600">
-                            Are you sure you want to delete <span className="font-semibold text-gray-900">"{cycleName}"</span>? This will cancel and decommission this cycle in the backend.
+                            Are you sure you want to delete <span className="font-semibold text-gray-900">&ldquo;{cycleName}&rdquo;</span>? This will cancel and decommission this cycle in the backend.
                         </p>
 
                         <div className="mt-6 flex justify-end gap-3">

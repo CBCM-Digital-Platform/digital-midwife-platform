@@ -10,6 +10,12 @@ export interface ExamOption {
   text: string;
 }
 
+export interface ExamCycleOption {
+  id: number;
+  name: string;
+  status?: string;
+}
+
 export interface ExamQuestion {
   id: number;
   text: string;
@@ -317,6 +323,60 @@ export async function importExamFromCsv(input: ImportExamCsvInput): Promise<Impo
 }
 
 /**
+ * GET /api/v1/cycles
+ * Fetches available mentorship cycles for selecting exam import targets.
+ */
+export async function listExamCycles(): Promise<ExamCycleOption[]> {
+  const res = await apiClient.get<unknown>(ENDPOINTS.CYCLES.BASE);
+  const unwrapped = unwrapData(res);
+  const unwrappedRec = asRecord(unwrapped);
+  const rawList = Array.isArray(unwrapped)
+    ? unwrapped
+    : Array.isArray(unwrappedRec.items)
+      ? unwrappedRec.items
+      : Array.isArray(unwrappedRec.cycles)
+        ? unwrappedRec.cycles
+        : Array.isArray(unwrappedRec.data)
+          ? unwrappedRec.data
+          : [];
+
+  return rawList.reduce<ExamCycleOption[]>((acc, entry) => {
+    const rec = asRecord(entry);
+    const id = parsePositiveInt(rec.id ?? rec._id);
+    if (!id) return acc;
+    const status = asString(rec.status);
+    acc.push({
+      id,
+      name: asString(rec.name) ?? asString(rec.title) ?? `Cycle #${id}`,
+      ...(status ? { status } : {}),
+    });
+    return acc;
+  }, []);
+}
+
+/**
+ * Resolves the explicit cycle ID or selects the first active mentorship cycle from the backend.
+ */
+export async function resolveActiveCycleId(preferredCycleId?: number | string | null): Promise<number> {
+  const explicitId = parsePositiveInt(preferredCycleId);
+  if (explicitId) {
+    return explicitId;
+  }
+
+  const cycles = await listExamCycles();
+  if (cycles.length === 0) {
+    throw new Error(
+      "No mentorship cycles exist yet. Please create an active Mentorship Cycle before uploading an examination CSV."
+    );
+  }
+
+  const active = cycles.find(
+    (c) => String(c.status || "").toLowerCase() === "active"
+  );
+  return (active ?? cycles[0]).id;
+}
+
+/**
  * High-level helper: Imports a single CSV containing both questions and answer keys,
  * creating, publishing, and authorizing both PRE_TEST and POST_TEST stages for the thematic area & cycle.
  */
@@ -328,9 +388,20 @@ export async function importUnifiedCourseExam(
     thematic_area_id: number;
     cycle_id?: number;
   }
-): Promise<{ preTest?: ImportExamCsvResult; postTest?: ImportExamCsvResult; message: string }> {
-  const cycleId = meta.cycle_id || 1;
-  const results: { preTest?: ImportExamCsvResult; postTest?: ImportExamCsvResult; message: string } = {
+): Promise<{ preTest?: ImportExamCsvResult; postTest?: ImportExamCsvResult; cycleId: number; message: string }> {
+  const resolvedAreaId = parsePositiveInt(meta.thematic_area_id);
+  if (!resolvedAreaId) {
+    throw new Error("Please select a valid Thematic Area / Module before uploading an examination.");
+  }
+
+  const cycleId = await resolveActiveCycleId(meta.cycle_id);
+  const results: {
+    preTest?: ImportExamCsvResult;
+    postTest?: ImportExamCsvResult;
+    cycleId: number;
+    message: string;
+  } = {
+    cycleId,
     message: "Exam imported successfully",
   };
 
@@ -338,7 +409,7 @@ export async function importUnifiedCourseExam(
     title: `${meta.title} - Pre-Test`,
     description: meta.description,
     stage: "PRE_TEST",
-    thematicAreaId: meta.thematic_area_id,
+    thematicAreaId: resolvedAreaId,
     cycleId,
     file,
   });
@@ -353,7 +424,7 @@ export async function importUnifiedCourseExam(
     title: `${meta.title} - Post-Test`,
     description: meta.description,
     stage: "POST_TEST",
-    thematicAreaId: meta.thematic_area_id,
+    thematicAreaId: resolvedAreaId,
     cycleId,
     file,
   });

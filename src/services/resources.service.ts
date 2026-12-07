@@ -82,7 +82,7 @@ export function normalizeAdminResource(raw: any): AdminResource {
   let url = raw?.url || "";
   if (!url && fileId) {
     const baseUrl = (
-      process.env.NEXT_PUBLIC_API_URL || "https://cbcm-backend-1.onrender.com/api/v1"
+      process.env.NEXT_PUBLIC_API_URL || "https://cbcm-backend-tntq.onrender.com/api/v1"
     ).replace(/\/+$/, "");
     url = `${baseUrl}/uploads/${fileId}/content`;
   }
@@ -129,7 +129,7 @@ export function normalizeHierarchicalResource(raw: any): AdminResource {
   }
 
   const baseUrl = (
-    process.env.NEXT_PUBLIC_API_URL || "https://cbcm-backend-1.onrender.com/api/v1"
+    process.env.NEXT_PUBLIC_API_URL || "https://cbcm-backend-tntq.onrender.com/api/v1"
   ).replace(/\/+$/, "");
   const url = `${baseUrl}/hierarchical-resources/${id}/content`;
 
@@ -214,10 +214,14 @@ export async function getResources(): Promise<AdminResource[]> {
       ? res.data
       : Array.isArray(res?.data?.resources)
       ? res.data.resources
+      : Array.isArray(res?.data?.items)
+      ? res.data.items
       : Array.isArray(res?.data?.data)
       ? res.data.data
       : Array.isArray(res?.resources)
       ? res.resources
+      : Array.isArray(res?.items)
+      ? res.items
       : Array.isArray(res)
       ? res
       : [];
@@ -361,6 +365,8 @@ export async function createResource(
   let fileName: string | undefined = undefined;
   let fileSizeMb: number | undefined = undefined;
 
+  const isMock = await isMockUserSession();
+
   // Handle file upload if a File instance is provided, or auto-generate a clinical PDF
   // so the backend requirement for file_id is always satisfied.
   let fileToUpload = input.file;
@@ -375,18 +381,19 @@ export async function createResource(
     fileName = fileToUpload.name;
     fileSizeMb = Number((fileToUpload.size / (1024 * 1024)).toFixed(2)) || 0.01;
 
-    try {
+    if (!isMock) {
       const formData = new FormData();
       formData.append("file", fileToUpload);
       formData.append("context", "resource");
 
       const uploadRes = await apiClient.post<any>(ENDPOINTS.UPLOADS.BASE, formData);
       const uploaded = uploadRes?.data ?? uploadRes;
-      if (uploaded?.id) {
-        fileId = uploaded.id;
+      const uploadedId = uploaded?.id ?? uploaded?.file?.id ?? uploaded?.upload?.id;
+      if (uploadedId) {
+        fileId = uploadedId;
+      } else {
+        throw new Error("File upload succeeded without returning a file ID.");
       }
-    } catch (uploadErr) {
-      console.warn("Failed to upload file to backend API:", uploadErr);
     }
   }
 
@@ -394,32 +401,52 @@ export async function createResource(
   const backendType = detectBackendResourceType(input.type, fileToUpload, fileName);
   const category = input.category || "PARTICIPANT_MANUAL";
   const backendCategory = category === "PRACTICAL_ASSESSMENT" ? "FACILITATOR_GUIDE" : category;
+  const isNonRequiredCategory = backendCategory === "FACILITATOR_GUIDE" || backendCategory === "ANSWER_KEY";
+
   const payload: Record<string, any> = {
     title: input.title.trim(),
-    description: input.description?.trim() || null,
     type: backendType,
     file_id: fileId ? Number(fileId) : null,
-    url: input.url?.trim() || null,
     thematic_area_id: input.thematicAreaId ? Number(input.thematicAreaId) : null,
     category: backendCategory,
-    examination_stage: input.examinationStage || null,
-    is_required: input.isRequired ?? !["FACILITATOR_GUIDE", "ANSWER_KEY"].includes(category),
+    is_required: isNonRequiredCategory ? false : (input.isRequired ?? true),
   };
-  if (parsedModuleId) {
-    payload.module_id = parsedModuleId;
-    payload.moduleId = parsedModuleId;
+
+  // Backend CreateResourceRequest oneOf requires examination_stage strictly for EXAMINATION
+  // and forbids sending it for all other categories.
+  if (backendCategory === "EXAMINATION") {
+    const rawStage = String(input.examinationStage || "PRETEST").toUpperCase();
+    payload.examination_stage = rawStage === "POST_TEST" ? "POST_TEST" : "PRETEST";
   }
 
-  const isMock = await isMockUserSession();
+  if (input.url && input.url.trim().length > 0) {
+    payload.url = input.url.trim();
+  }
+
+  if (parsedModuleId) {
+    payload.module_id = parsedModuleId;
+  }
 
   if (!isMock) {
     try {
       const res = await apiClient.post<any>(ENDPOINTS.RESOURCES.BASE, payload);
-      const created = res?.data ?? res;
+      const created = res?.data?.resource ?? res?.data ?? res;
       if (created?.id) {
         return normalizeAdminResource(created);
       }
+      throw new Error("Server created the resource without returning a valid record ID.");
     } catch (err: any) {
+      const msg = String(err?.message || "");
+      // Retry only when a non-EXAMINATION category accidentally included examination_stage
+      if (backendCategory !== "EXAMINATION" && msg.toLowerCase().includes("examination_stage")) {
+        const cleanedPayload = { ...payload };
+        delete cleanedPayload.examination_stage;
+        const retryRes = await apiClient.post<any>(ENDPOINTS.RESOURCES.BASE, cleanedPayload);
+        const created = retryRes?.data?.resource ?? retryRes?.data ?? retryRes;
+        if (created?.id) {
+          return normalizeAdminResource(created);
+        }
+      }
       throw err;
     }
   }
@@ -462,54 +489,62 @@ export async function updateResource(
   let fileName: string | undefined = undefined;
   let fileSizeMb: number | undefined = undefined;
 
+  const isMock = await isMockUserSession();
+
   if (input.file) {
     fileName = input.file.name;
     fileSizeMb = Number((input.file.size / (1024 * 1024)).toFixed(1));
 
-    try {
+    if (!isMock && !idStr.startsWith("res-custom-")) {
       const formData = new FormData();
       formData.append("file", input.file);
       formData.append("context", "resource");
 
       const uploadRes = await apiClient.post<any>(ENDPOINTS.UPLOADS.BASE, formData);
       const uploaded = uploadRes?.data ?? uploadRes;
-      if (uploaded?.id) {
-        fileId = uploaded.id;
+      const uploadedId = uploaded?.id ?? uploaded?.file?.id ?? uploaded?.upload?.id;
+      if (uploadedId) {
+        fileId = uploadedId;
+      } else {
+        throw new Error("Updated file upload failed: no file ID returned by the server.");
       }
-    } catch (uploadErr) {
-      console.warn("Failed to upload updated file to backend API:", uploadErr);
     }
   }
 
   const payload: Record<string, any> = {};
   if (input.title !== undefined) payload.title = input.title.trim();
-  if (input.description !== undefined) payload.description = input.description?.trim() || null;
   if (input.type !== undefined || input.file !== undefined) {
     payload.type = detectBackendResourceType(input.type, input.file, fileName);
   }
-  if (fileId !== undefined) payload.file_id = fileId;
-  if (input.url !== undefined) payload.url = input.url?.trim() || null;
-  if (input.thematicAreaId !== undefined) payload.thematic_area_id = input.thematicAreaId;
+  if (fileId !== undefined) payload.file_id = Number(fileId);
+  if (input.url !== undefined) {
+    const trimmedUrl = input.url?.trim() || "";
+    if (!trimmedUrl || !trimmedUrl.includes("/api/v1/")) {
+      payload.url = trimmedUrl || null;
+    }
+  }
+  if (input.thematicAreaId !== undefined) payload.thematic_area_id = Number(input.thematicAreaId);
   if (input.category !== undefined) {
     payload.category = input.category === "PRACTICAL_ASSESSMENT" ? "FACILITATOR_GUIDE" : input.category;
   }
-  if (input.examinationStage !== undefined) payload.examination_stage = input.examinationStage;
+  if (payload.category === "EXAMINATION" && input.examinationStage !== undefined) {
+    const rawStage = String(input.examinationStage || "PRETEST").toUpperCase();
+    payload.examination_stage = rawStage === "POST_TEST" ? "POST_TEST" : "PRETEST";
+  }
   if (input.isRequired !== undefined) payload.is_required = input.isRequired;
   if (input.moduleId !== undefined) {
     const parsedMod = parsePositiveInt(input.moduleId);
     payload.module_id = parsedMod;
-    payload.moduleId = parsedMod;
   }
-
-  const isMock = await isMockUserSession();
 
   if (!isMock && !idStr.startsWith("res-custom-")) {
     try {
       const res = await apiClient.patch<any>(ENDPOINTS.RESOURCES.DETAIL(id), payload);
-      const updated = res?.data ?? res;
+      const updated = res?.data?.resource ?? res?.data ?? res;
       if (updated?.id) {
         return normalizeAdminResource(updated);
       }
+      throw new Error("Server updated the resource without returning an updated record.");
     } catch (err: any) {
       console.warn("Live backend resource update error:", err?.message || err);
       throw err;
@@ -580,8 +615,38 @@ export async function downloadAssignedResource(resourceId: string | number): Pro
 }
 
 /** Opens a protected resource file in a new tab using the current user's token. */
-export async function openResourceInNewTab(resourceId: string | number): Promise<void> {
-  const blob = await apiClient.getBlob(ENDPOINTS.RESOURCES.CONTENT(resourceId));
+export async function openResourceInNewTab(
+  resourceId: string | number,
+  fileId?: string | number
+): Promise<void> {
+  let blob: Blob;
+  try {
+    blob = await apiClient.getBlob(ENDPOINTS.RESOURCES.CONTENT(resourceId));
+  } catch (err: unknown) {
+    const status = (err as { status?: number })?.status;
+    if (status === 404 && fileId) {
+      try {
+        blob = await apiClient.getBlob(ENDPOINTS.UPLOADS.CONTENT(fileId));
+      } catch (uploadErr: unknown) {
+        const msg =
+          uploadErr instanceof Error
+            ? uploadErr.message
+            : "The requested file was not found.";
+        throw new Error(
+          `${msg} The underlying file is missing from server storage (older uploads on ephemeral hosting may require re-uploading).`
+        );
+      }
+    } else if (status === 404) {
+      const msg =
+        err instanceof Error ? err.message : "The requested file was not found.";
+      throw new Error(
+        `${msg} The underlying file is missing from server storage (older uploads on ephemeral hosting may require re-uploading).`
+      );
+    } else {
+      throw err;
+    }
+  }
+
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = objectUrl;

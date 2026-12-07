@@ -1,21 +1,64 @@
 "use client";
+
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import { Calendar, Filter, Plus, AlertCircle, CheckCircle2 } from "lucide-react";
+import { ColumnDef } from "@tanstack/react-table";
+import {
+    Calendar,
+    Plus,
+    AlertCircle,
+    CheckCircle2,
+    RefreshCw,
+    PlayCircle,
+    UserCheck,
+    Users,
+    Eye,
+    Clock,
+    Trash2,
+    X,
+} from "lucide-react";
 import type { Cycle, CycleStatus } from "@/types/cycle";
 import {
     deleteCycle,
     transitionCycleStatus,
-    getLocallyCreatedCycles,
-    removeLocallyCreatedCycle,
 } from "@/services/cycle-data.service";
-import CycleCard from "./CycleCard";
-import CycleSnapshot from "./CycleSnapshot";
+import { DataTable } from "@/components/common/DataTable";
+import { ActionMenu, ActionMenuItem } from "@/components/common/ActionMenu";
+import { StatCard } from "@/components/common/StatCard";
+import { buttonVariants } from "@/components/ui/button";
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { cn } from "@/lib/utils";
+import CycleStatusBadge from "./CycleStatusBadge";
+
+function formatRange(start?: string, end?: string): string {
+    if (!start && !end) return "Dates not scheduled";
+    const opts: Intl.DateTimeFormatOptions = {
+        month: "short",
+        day: "2-digit",
+        timeZone: "UTC",
+    };
+    const startTime = start ? new Date(start).getTime() : NaN;
+    const endTime = end ? new Date(end).getTime() : NaN;
+    if (!Number.isFinite(startTime) && !Number.isFinite(endTime)) return "Dates not scheduled";
+    const s = Number.isFinite(startTime) ? new Date(startTime).toLocaleDateString("en-US", opts) : "TBD";
+    const e = Number.isFinite(endTime)
+        ? new Date(endTime).toLocaleDateString("en-US", { ...opts, year: "numeric" })
+        : "TBD";
+    return `${s} – ${e}`;
+}
 
 export default function CyclesView({
     cycles,
-    facilityId,
     isFacilityAdmin = false,
     loadError = null,
 }: {
@@ -25,50 +68,42 @@ export default function CyclesView({
     loadError?: string | null;
 }) {
     const router = useRouter();
-    const [cycleList, setCycleList] = useState<Cycle[]>(cycles);
-    const [status, setStatus] = useState<"ALL" | CycleStatus>("ALL");
-    const [year, setYear] = useState("ALL");
-    const [selectedId, setSelectedId] = useState<string | null>(
-        cycles.find((c) => c.status === "ACTIVE")?.id ?? cycles[0]?.id ?? null
-    );
+    const [removedIds, setRemovedIds] = useState<Set<string>>(new Set());
+    const [statusOverrides, setStatusOverrides] = useState<Record<string, CycleStatus>>({});
+    const [statusFilter, setStatusFilter] = useState<"ALL" | CycleStatus>("ALL");
+    const [yearFilter, setYearFilter] = useState("ALL");
+    const [cycleToDelete, setCycleToDelete] = useState<Cycle | null>(null);
+    const [isDeleting, setIsDeleting] = useState(false);
     const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
-    useEffect(() => {
-        const localCycles =
-            isFacilityAdmin && (facilityId === undefined || facilityId === null)
-                ? []
-                : getLocallyCreatedCycles(facilityId);
-        const combined = [...cycles];
-        for (const lc of localCycles) {
-            if (!combined.some((c) => String(c.id) === String(lc.id))) {
-                combined.unshift(lc);
-            }
-        }
-        setCycleList(combined);
-
-        setSelectedId((current) => {
-            if (current && combined.some((c) => c.id === current)) return current;
-            return combined.find((c) => c.status === "ACTIVE")?.id ?? combined[0]?.id ?? null;
-        });
-    }, [cycles, facilityId, isFacilityAdmin]);
+    const cycleList = useMemo(
+        () =>
+            cycles
+                .filter((c) => !removedIds.has(c.id))
+                .map((c) => (statusOverrides[c.id] ? { ...c, status: statusOverrides[c.id] } : c)),
+        [cycles, removedIds, statusOverrides]
+    );
 
     const showFeedback = (type: "success" | "error", message: string) => {
         setFeedback({ type, message });
-        setTimeout(() => setFeedback(null), 4000);
+        window.setTimeout(() => setFeedback(null), 4000);
     };
 
-    const handleDeleteCycle = async (id: string) => {
+    const handleConfirmDelete = async () => {
+        if (!cycleToDelete) return;
+        setIsDeleting(true);
         try {
-            await deleteCycle(id);
-            removeLocallyCreatedCycle(id);
-            setCycleList((prev) => prev.filter((c) => c.id !== id));
-            if (selectedId === id) {
-                setSelectedId(null);
-            }
-            showFeedback("success", "Cycle successfully deleted/cancelled.");
-        } catch (err: any) {
+            await deleteCycle(cycleToDelete.id);
+            setRemovedIds((prev) => new Set(prev).add(cycleToDelete.id));
+            showFeedback("success", `Cycle "${cycleToDelete.name}" was deleted/cancelled.`);
+            setCycleToDelete(null);
+            router.refresh();
+        } catch (err: unknown) {
             console.error("Delete cycle error:", err);
-            showFeedback("error", err?.message || "Failed to delete cycle.");
+            const message = err instanceof Error ? err.message : "Failed to delete cycle.";
+            showFeedback("error", message);
+        } finally {
+            setIsDeleting(false);
         }
     };
 
@@ -80,103 +115,281 @@ export default function CyclesView({
                     : (newStatus.toLowerCase() as "draft" | "planned" | "active" | "completed" | "cancelled");
 
             await transitionCycleStatus(id, backendStatus);
-            setCycleList((prev) =>
-                prev.map((c) => (c.id === id ? { ...c, status: newStatus } : c))
-            );
+            setStatusOverrides((prev) => ({ ...prev, [id]: newStatus }));
             showFeedback("success", `Cycle status updated to ${newStatus}.`);
-        } catch (err: any) {
+            router.refresh();
+        } catch (err: unknown) {
             console.error("Status transition error:", err);
-            showFeedback("error", err?.message || "Failed to update cycle status.");
+            const message = err instanceof Error ? err.message : "Failed to update cycle status.";
+            showFeedback("error", message);
         }
     };
 
     const years = useMemo(
         () =>
-            Array.from(new Set(cycleList.map((c) => new Date(c.startDate).getUTCFullYear()))).sort(
-                (a, b) => b - a
-            ),
+            Array.from(
+                new Set(
+                    cycleList
+                        .map((c) => (c.startDate ? new Date(c.startDate).getUTCFullYear() : NaN))
+                        .filter((yr) => Number.isFinite(yr))
+                )
+            ).sort((a, b) => b - a),
         [cycleList]
     );
 
-    const filtered = useMemo(
+    const filteredCycles = useMemo(
         () =>
             cycleList.filter(
                 (c) =>
-                    (status === "ALL" || c.status === status) &&
-                    (year === "ALL" || new Date(c.startDate).getUTCFullYear() === Number(year))
+                    (statusFilter === "ALL" || c.status === statusFilter) &&
+                    (yearFilter === "ALL" ||
+                        (Boolean(c.startDate) && new Date(c.startDate).getUTCFullYear() === Number(yearFilter)))
             ),
-        [cycleList, status, year]
+        [cycleList, statusFilter, yearFilter]
     );
 
-    const selected = filtered.find((c) => c.id === selectedId) ?? null;
+    const activeCount = useMemo(
+        () => cycleList.filter((c) => c.status === "ACTIVE").length,
+        [cycleList]
+    );
+    const totalMentors = useMemo(
+        () => cycleList.reduce((acc, c) => acc + (c.mentors || 0), 0),
+        [cycleList]
+    );
+    const totalMentees = useMemo(
+        () => cycleList.reduce((acc, c) => acc + (c.mentees || 0), 0),
+        [cycleList]
+    );
 
-    const selectClass =
-        "appearance-none bg-transparent pr-1 text-sm font-medium text-gray-800 outline-none";
+    const columns = useMemo<ColumnDef<Cycle>[]>(
+        () => [
+            {
+                accessorKey: "name",
+                header: "Mentorship Cycle",
+                cell: ({ row }) => {
+                    const cycle = row.original;
+                    return (
+                        <div className="flex items-center gap-3 py-0.5">
+                            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 text-[#194611] flex items-center justify-center shrink-0">
+                                <Calendar className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                                <p className="text-sm font-semibold text-gray-900 truncate max-w-xs">
+                                    {cycle.name}
+                                </p>
+                                <p className="text-xs text-gray-500">
+                                    {formatRange(cycle.startDate, cycle.endDate)}
+                                </p>
+                            </div>
+                        </div>
+                    );
+                },
+            },
+            {
+                accessorKey: "status",
+                header: "Status",
+                cell: ({ row }) => <CycleStatusBadge status={row.original.status} />,
+            },
+            {
+                accessorKey: "mentors",
+                header: "Mentors",
+                cell: ({ row }) => (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-gray-50 border border-gray-200 px-2.5 py-0.5 text-xs font-semibold text-gray-800">
+                        <UserCheck className="w-3 h-3 text-[#194611]" />
+                        {row.original.mentors}
+                    </span>
+                ),
+            },
+            {
+                accessorKey: "mentees",
+                header: "Mentees",
+                cell: ({ row }) => (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-gray-50 border border-gray-200 px-2.5 py-0.5 text-xs font-semibold text-gray-800">
+                        <Users className="w-3 h-3 text-teal-700" />
+                        {row.original.mentees}
+                    </span>
+                ),
+            },
+            {
+                accessorKey: "assignmentsLinked",
+                header: "Assignments",
+                cell: ({ row }) => (
+                    <span className="text-xs font-medium text-gray-700">
+                        {row.original.assignmentsLinked} linked
+                    </span>
+                ),
+            },
+            {
+                accessorKey: "progress",
+                header: "Progress",
+                cell: ({ row }) => {
+                    const cycle = row.original;
+                    const barColor =
+                        cycle.status === "PLANNING" || cycle.status === "DRAFT"
+                            ? "bg-[#FDD028]"
+                            : "bg-[#194611]";
+                    return (
+                        <div className="flex items-center gap-2.5 min-w-[110px]">
+                            <div className="h-1.5 w-16 overflow-hidden rounded-full bg-gray-200">
+                                <div
+                                    className={`h-full rounded-full ${barColor}`}
+                                    style={{ width: `${cycle.progress}%` }}
+                                />
+                            </div>
+                            <span className="text-xs font-semibold text-gray-800">
+                                {cycle.progress}%
+                            </span>
+                        </div>
+                    );
+                },
+            },
+            {
+                id: "actions",
+                header: () => <div className="text-right">Actions</div>,
+                cell: ({ row }) => {
+                    const cycle = row.original;
+                    const items: ActionMenuItem[] = [
+                        {
+                            label: "View Details",
+                            icon: <Eye className="w-4 h-4 text-[#194611]" />,
+                            onClick: () => router.push(`/cycles/${cycle.id}`),
+                        },
+                    ];
+
+                    if (cycle.status !== "ACTIVE") {
+                        items.push({
+                            label: "Set as Active",
+                            icon: <PlayCircle className="w-4 h-4 text-emerald-600" />,
+                            onClick: () => void handleStatusChange(cycle.id, "ACTIVE"),
+                        });
+                    }
+                    if (cycle.status !== "PLANNING") {
+                        items.push({
+                            label: "Set as Planning",
+                            icon: <Clock className="w-4 h-4 text-amber-600" />,
+                            onClick: () => void handleStatusChange(cycle.id, "PLANNING"),
+                        });
+                    }
+                    if (cycle.status !== "COMPLETED") {
+                        items.push({
+                            label: "Mark Completed",
+                            icon: <CheckCircle2 className="w-4 h-4 text-purple-600" />,
+                            onClick: () => void handleStatusChange(cycle.id, "COMPLETED"),
+                        });
+                    }
+
+                    items.push({
+                        label: "Delete Cycle",
+                        icon: <Trash2 className="w-4 h-4 text-red-500" />,
+                        variant: "destructive",
+                        onClick: () => setCycleToDelete(cycle),
+                    });
+
+                    return (
+                        <div className="flex items-center justify-end">
+                            <ActionMenu items={items} triggerAriaLabel="Cycle actions" />
+                        </div>
+                    );
+                },
+            },
+        ],
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [router]
+    );
 
     return (
-        <div className="p-6">
-            <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-                <h1 className="text-3xl font-bold text-gray-900">Mentorship Cycles</h1>
-
-                <div className="flex flex-wrap items-center gap-3">
-                    <label className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2">
-                        <Filter className="h-4 w-4 text-gray-500" />
-                        <select
-                            value={status}
-                            onChange={(e) => setStatus(e.target.value as "ALL" | CycleStatus)}
-                            className={selectClass}
-                        >
-                            <option value="ALL">All Statuses</option>
-                            <option value="ACTIVE">Active</option>
-                            <option value="PLANNING">Planning</option>
-                            <option value="DRAFT">Draft</option>
-                            <option value="COMPLETED">Completed</option>
-                            <option value="CANCELLED">Cancelled</option>
-                        </select>
-                    </label>
-
-                    <label className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2">
-                        <Calendar className="h-4 w-4 text-gray-500" />
-                        <select
-                            value={year}
-                            onChange={(e) => setYear(e.target.value)}
-                            className={selectClass}
-                        >
-                            <option value="ALL">All Years</option>
-                            {years.map((y) => (
-                                <option key={y} value={y}>
-                                    {y}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
-
-                    <Link
-                        href="/cycles/new"
-                        className="flex items-center gap-2 rounded-lg bg-[#0B5D3B] px-4 py-2 text-sm font-medium text-white hover:bg-[#094d31]"
-                    >
-                        <Plus className="h-4 w-4" />
-                        Create New Cycle
-                    </Link>
+        <div className="space-y-6">
+            {/* Page Header matching Super Admin / Facility Admin tables */}
+            <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-gray-100">
+                <div>
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#194611]">
+                            Mentorship Cycles
+                        </h1>
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#194611]/10 text-[#194611] border border-[#194611]/20">
+                            <Calendar className="w-3 h-3 text-[#FDD028]" />
+                            {isFacilityAdmin ? "Facility Admin" : "Super Admin"}
+                        </span>
+                    </div>
+                    <p className="mt-1 text-sm text-gray-600 max-w-2xl">
+                        Plan, launch, and monitor mentorship cohorts, thematic focus areas, and assigned clinical teams.
+                    </p>
                 </div>
-            </div>
+
+                <Link
+                    href="/cycles/new"
+                    className={cn(
+                        buttonVariants({ size: "default" }),
+                        "bg-[#194611] hover:bg-[#14380e] text-white font-semibold rounded-xl h-10 px-4 text-sm shadow-xs inline-flex items-center gap-2 shrink-0"
+                    )}
+                >
+                    <Plus className="h-4 w-4 text-[#FDD028]" />
+                    <span>Create New Cycle</span>
+                </Link>
+            </header>
 
             {feedback && (
                 <div
-                    className={`mb-4 flex items-center gap-2 rounded-lg p-3 text-sm font-medium ${
+                    className={cn(
+                        "flex items-center justify-between gap-3 rounded-xl border p-4 text-sm font-medium shadow-2xs",
                         feedback.type === "success"
-                            ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                            : "bg-red-50 text-red-800 border border-red-200"
-                    }`}
-                >
-                    {feedback.type === "success" ? (
-                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                    ) : (
-                        <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+                            ? "bg-emerald-50 text-emerald-900 border-emerald-200"
+                            : "bg-red-50 text-red-900 border-red-200"
                     )}
-                    <span>{feedback.message}</span>
+                >
+                    <div className="flex items-center gap-2.5">
+                        {feedback.type === "success" ? (
+                            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
+                        ) : (
+                            <AlertCircle className="h-5 w-5 shrink-0 text-red-600" />
+                        )}
+                        <span>{feedback.message}</span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setFeedback(null)}
+                        className="text-gray-400 hover:text-gray-700 cursor-pointer"
+                    >
+                        <X className="h-4 w-4" />
+                    </button>
                 </div>
             )}
+
+            {/* Summary KPI Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <StatCard
+                    title="Total Cycles"
+                    value={cycleList.length}
+                    icon={RefreshCw}
+                    iconColor="text-[#194611]"
+                    iconBgColor="bg-[#194611]/10"
+                    subtext="Configured mentorship cohorts"
+                />
+                <StatCard
+                    title="Active Cycles"
+                    value={activeCount}
+                    icon={PlayCircle}
+                    iconColor="text-emerald-700"
+                    iconBgColor="bg-emerald-50"
+                    subtext="Currently in clinical session"
+                />
+                <StatCard
+                    title="Assigned Mentors"
+                    value={totalMentors}
+                    icon={UserCheck}
+                    iconColor="text-teal-700"
+                    iconBgColor="bg-teal-50"
+                    subtext="Linked via cycle assignments"
+                />
+                <StatCard
+                    title="Assigned Mentees"
+                    value={totalMentees}
+                    icon={Users}
+                    iconColor="text-amber-700"
+                    iconBgColor="bg-amber-50"
+                    subtext="Enrolled clinical trainees"
+                />
+            </div>
 
             {loadError ? (
                 <div
@@ -187,71 +400,94 @@ export default function CyclesView({
                     <button
                         type="button"
                         onClick={() => router.refresh()}
-                        className="rounded-lg border border-red-300 bg-white px-3 py-1.5 font-medium hover:bg-red-100"
+                        className="rounded-lg border border-red-300 bg-white px-3 py-1.5 font-medium hover:bg-red-100 cursor-pointer"
                     >
                         Retry
                     </button>
                 </div>
-            ) : cycleList.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-12 text-center shadow-xs">
-                    <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-[#0B5D3B] mb-4">
-                        <Calendar className="h-7 w-7" />
-                    </div>
-                    <h3 className="text-lg font-bold text-gray-900 mb-1">No Mentorship Cycles Yet</h3>
-                    <p className="text-sm text-gray-500 max-w-md mx-auto mb-6">
-                        {isFacilityAdmin
-                            ? "No mentorship cycles have been created for your facility yet. Create your first cycle to begin scheduling cohorts and preceptor assignments."
-                            : "No mentorship cycles found in the system. Click below to create a new cycle."}
-                    </p>
-                    <Link
-                        href="/cycles/new"
-                        className="inline-flex items-center gap-2 rounded-lg bg-[#0B5D3B] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#094d31] transition shadow-xs"
-                    >
-                        <Plus className="h-4 w-4" />
-                        Create New Cycle
-                    </Link>
-                </div>
             ) : (
-                <div
-                    className={`grid gap-6 ${selected ? "lg:grid-cols-[1fr_340px]" : "grid-cols-1"} items-start`}
-                >
-                    <div className="space-y-4">
-                        {filtered.length === 0 ? (
-                            <div className="rounded-xl border border-dashed border-gray-300 bg-white p-8 text-center text-sm text-gray-500">
-                                <p>No cycles match the selected filters.</p>
-                                <button
-                                    onClick={() => {
-                                        setStatus("ALL");
-                                        setYear("ALL");
-                                    }}
-                                    className="mt-3 text-xs font-semibold text-[#0B5D3B] hover:underline cursor-pointer"
-                                >
-                                    Reset Filters
-                                </button>
-                            </div>
-                        ) : (
-                            filtered.map((cycle) => (
-                                <CycleCard
-                                    key={cycle.id}
-                                    cycle={cycle}
-                                    selected={cycle.id === selectedId}
-                                    onSelect={() => setSelectedId(cycle.id)}
-                                    onDelete={handleDeleteCycle}
-                                    onStatusChange={handleStatusChange}
-                                />
-                            ))
-                        )}
-                    </div>
+                <DataTable
+                    columns={columns}
+                    data={filteredCycles}
+                    onRowClick={(cycle) => router.push(`/cycles/${cycle.id}`)}
+                    searchPlaceholder="Search mentorship cycles by name..."
+                    emptyMessage="No mentorship cycles found. Create a new cycle to begin scheduling cohorts."
+                    pageSize={10}
+                    filters={
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <select
+                                value={statusFilter}
+                                onChange={(e) => setStatusFilter(e.target.value as "ALL" | CycleStatus)}
+                                className="h-9 px-3 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#194611] cursor-pointer"
+                            >
+                                <option value="ALL">All Statuses ({cycleList.length})</option>
+                                <option value="ACTIVE">Active ({activeCount})</option>
+                                <option value="PLANNING">Planning</option>
+                                <option value="DRAFT">Draft</option>
+                                <option value="COMPLETED">Completed</option>
+                                <option value="CANCELLED">Cancelled</option>
+                            </select>
 
-                    {selected && (
-                        <CycleSnapshot
-                            cycle={selected}
-                            onClose={() => setSelectedId(null)}
-                            onDelete={handleDeleteCycle}
-                        />
-                    )}
-                </div>
+                            <select
+                                value={yearFilter}
+                                onChange={(e) => setYearFilter(e.target.value)}
+                                className="h-9 px-3 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#194611] cursor-pointer"
+                            >
+                                <option value="ALL">All Years</option>
+                                {years.map((y) => (
+                                    <option key={y} value={y}>
+                                        {y}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    }
+                />
             )}
+
+            {/* Delete Confirmation AlertDialog */}
+            <AlertDialog
+                open={Boolean(cycleToDelete)}
+                onOpenChange={(open) => {
+                    if (!open) setCycleToDelete(null);
+                }}
+            >
+                <AlertDialogContent className="bg-white rounded-2xl border border-gray-100 shadow-2xl p-6 sm:max-w-md">
+                    <AlertDialogHeader>
+                        <div className="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center mb-2">
+                            <Trash2 className="w-5 h-5" />
+                        </div>
+                        <AlertDialogTitle className="text-lg font-bold text-gray-900">
+                            Delete Mentorship Cycle?
+                        </AlertDialogTitle>
+                        <AlertDialogDescription className="text-xs text-gray-500 leading-relaxed">
+                            Are you sure you want to delete{" "}
+                            <span className="font-semibold text-gray-800">
+                                &ldquo;{cycleToDelete?.name}&rdquo;
+                            </span>
+                            ? This will cancel and remove the cycle record from the platform.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter className="mt-5 flex items-center gap-3">
+                        <AlertDialogCancel
+                            disabled={isDeleting}
+                            className="h-10 px-4 text-xs font-medium rounded-xl border-gray-200 text-gray-700 hover:bg-gray-50 cursor-pointer"
+                        >
+                            Cancel
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                            disabled={isDeleting}
+                            onClick={(e) => {
+                                e.preventDefault();
+                                void handleConfirmDelete();
+                            }}
+                            className="h-10 px-4 text-xs font-semibold rounded-xl bg-red-600 hover:bg-red-700 text-white shadow-xs cursor-pointer"
+                        >
+                            {isDeleting ? "Deleting..." : "Delete Cycle"}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     );
 }

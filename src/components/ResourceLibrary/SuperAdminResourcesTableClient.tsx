@@ -37,6 +37,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
   deleteResource,
+  getResources,
   getStoredResources,
   openResourceInNewTab,
 } from "@/services/resources.service";
@@ -75,22 +76,46 @@ export function SuperAdminResourcesTableClient({
     }
   };
 
-  // Synchronize with local storage on mount for mock sessions or offline edits
+  // Synchronize with backend and local storage on mount
   useEffect(() => {
-    const stored = getStoredResources();
-    if (stored && stored.length > 0) {
-      setResources((prev) => {
-        const prevIds = new Set(prev.map((r) => r.id));
-        const localCustom = stored.filter(
-          (s) => s.id.startsWith("res-custom-") && !prevIds.has(s.id)
-        );
-        if (localCustom.length > 0) {
-          return [...localCustom, ...prev];
-        }
-        return prev;
-      });
+    let active = true;
+    const mergeStored = (baseList: AdminResource[]) => {
+      const stored = getStoredResources();
+      if (!stored || stored.length === 0) return baseList;
+      const baseIds = new Set(baseList.map((r) => r.id));
+      const localCustom = stored.filter(
+        (s) => s.id.startsWith("res-custom-") && !baseIds.has(s.id)
+      );
+      return localCustom.length > 0 ? [...localCustom, ...baseList] : baseList;
+    };
+
+    if (initialResources.length === 0) {
+      getResources()
+        .then((live) => {
+          if (!active) return;
+          if (Array.isArray(live) && live.length > 0) {
+            setResources(mergeStored(live));
+          } else {
+            setResources((prev) => mergeStored(prev));
+          }
+        })
+        .catch(() => {
+          if (active) setResources((prev) => mergeStored(prev));
+        });
+    } else {
+      const timer = window.setTimeout(() => {
+        if (active) setResources((prev) => mergeStored(prev));
+      }, 0);
+      return () => {
+        active = false;
+        window.clearTimeout(timer);
+      };
     }
-  }, []);
+
+    return () => {
+      active = false;
+    };
+  }, [initialResources.length]);
 
   // Auto-dismiss toast notification after 4 seconds
   useEffect(() => {
