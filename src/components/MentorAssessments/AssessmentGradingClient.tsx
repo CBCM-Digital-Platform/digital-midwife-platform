@@ -25,6 +25,8 @@ import {
   MessageSquare,
   Plus,
   RefreshCw,
+  ClipboardCheck,
+  Save,
 } from "lucide-react";
 import type { MentorAssessment } from "@/types/mentor-assessment";
 import {
@@ -35,10 +37,20 @@ import {
   reviewAndFinalize,
 } from "@/services/assessment.service";
 import {
+  getAssessmentTheoreticalResults,
   setAssessmentPracticalResult,
   syncAssessmentCriteria,
   syncAssessmentTheory,
+  type AssessmentTheoreticalResults,
 } from "@/services/mentor-assessments.service";
+import {
+  getAssessmentPracticalChecklists,
+  submitAssessmentPracticalEvaluation,
+  type PracticalChecklist,
+  type PracticalEvaluationItemStatus,
+  type PracticalEvaluationResponseRecord,
+} from "@/services/practical-checklists.service";
+import { openUploadedFileInNewTab } from "@/services/resources.service";
 import {
   Card,
   CardHeader,
@@ -111,6 +123,126 @@ export function AssessmentGradingClient({
   const [newCriterion, setNewCriterion] = useState("");
 
   const [feedback, setFeedback] = useState<string>(initialAssessment?.feedback ?? "");
+  const [theoreticalResults, setTheoreticalResults] =
+    useState<AssessmentTheoreticalResults | null>(null);
+  const [isLoadingTheoretical, setIsLoadingTheoretical] = useState<boolean>(true);
+
+  useEffect(() => {
+    let isMounted = true;
+    (async () => {
+      try {
+        const res = await getAssessmentTheoreticalResults(assessmentId);
+        if (!isMounted) return;
+        setTheoreticalResults(res);
+        if (res?.postTest?.score !== null && res?.postTest?.score !== undefined) {
+          setTheoryScoreInput((prev) =>
+            prev > 0 ? prev : Number(res.postTest.score)
+          );
+        }
+      } catch {
+        // Eligibility endpoint optional for drafts
+      } finally {
+        if (isMounted) setIsLoadingTheoretical(false);
+      }
+    })();
+    return () => {
+      isMounted = false;
+    };
+  }, [assessmentId]);
+
+  // Super Admin Published Practical OSCE Checklists
+  const [practicalChecklists, setPracticalChecklists] = useState<PracticalChecklist[]>([]);
+  const [selectedChecklistId, setSelectedChecklistId] = useState<number | null>(null);
+  const [isLoadingChecklists, setIsLoadingChecklists] = useState<boolean>(true);
+  const [checklistsError, setChecklistsError] = useState<string | null>(null);
+  const [itemResponses, setItemResponses] = useState<
+    Record<number, PracticalEvaluationResponseRecord>
+  >({});
+  const [expandedComments, setExpandedComments] = useState<Record<number, boolean>>({});
+  const [isSavingPracticalEval, setIsSavingPracticalEval] = useState(false);
+  const [practicalEvalMessage, setPracticalEvalMessage] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  const activeChecklist =
+    practicalChecklists.find((chk) => chk.id === selectedChecklistId) ??
+    practicalChecklists[0] ??
+    null;
+
+  // Fetch Super Admin practical checklists applicable to this assessment
+  useEffect(() => {
+    let isMounted = true;
+    const areaId = assessment?.thematicAreaId;
+
+    (async () => {
+      if (!isMounted) return;
+      try {
+        const list = await getAssessmentPracticalChecklists(assessmentId, {
+          thematicAreaId: areaId,
+        });
+        if (!isMounted) return;
+        setPracticalChecklists(list);
+        setChecklistsError(null);
+        if (list.length > 0) {
+          const feedbackLower = String(assessment?.feedback ?? "").toLowerCase();
+          const preferred =
+            list.find(
+              (c) =>
+                (c.title && feedbackLower.includes(c.title.toLowerCase())) ||
+                (c.procedure && feedbackLower.includes(c.procedure.toLowerCase()))
+            ) ?? list[0];
+          setSelectedChecklistId((prev) =>
+            prev && list.some((c) => c.id === prev) ? prev : preferred.id
+          );
+
+          const initialMap: Record<number, PracticalEvaluationResponseRecord> = {};
+          for (const chk of list) {
+            if (chk.evaluation?.responses) {
+              for (const r of chk.evaluation.responses) {
+                initialMap[r.checklist_item_id] = r;
+              }
+            }
+            if (
+              chk.evaluation?.practical_score &&
+              Number.isInteger(chk.evaluation.practical_score)
+            ) {
+              setPracticalScore((prev) =>
+                prev && prev >= 1 ? prev : Number(chk.evaluation?.practical_score)
+              );
+            }
+          }
+          setItemResponses((prev) => ({ ...initialMap, ...prev }));
+
+          if (preferred.items.length > 0) {
+            setChecklist((prev) =>
+              prev.length > 0
+                ? prev
+                : preferred.items.map((item) => ({
+                    item: item.item_text,
+                    checked:
+                      item.id !== undefined &&
+                      initialMap[item.id]?.status === "performed_correctly",
+                  }))
+            );
+          }
+        }
+      } catch (err: unknown) {
+        if (!isMounted) return;
+        setChecklistsError(
+          err instanceof Error
+            ? err.message
+            : "Unable to load published practical checklists for this assessment."
+        );
+      } finally {
+        if (isMounted) setIsLoadingChecklists(false);
+      }
+    })();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [assessmentId, assessment?.thematicAreaId, assessment?.feedback]);
 
   // Fetch assessment details on mount if not provided or if id changes
   useEffect(() => {
@@ -201,6 +333,132 @@ export function AssessmentGradingClient({
     setNewCriterion("");
   };
 
+  const handleSetChecklistItemStatus = (
+    checklistItemId: number | undefined,
+    itemText: string,
+    status: PracticalEvaluationItemStatus
+  ) => {
+    if (!checklistItemId) return;
+    setItemResponses((prev) => ({
+      ...prev,
+      [checklistItemId]: {
+        ...(prev[checklistItemId] ?? { checklist_item_id: checklistItemId }),
+        checklist_item_id: checklistItemId,
+        status,
+      },
+    }));
+    setChecklist((prev) =>
+      prev.map((row) =>
+        row.item === itemText
+          ? { ...row, checked: status === "performed_correctly" }
+          : row
+      )
+    );
+  };
+
+  const handleSetChecklistItemComment = (
+    checklistItemId: number | undefined,
+    comment: string
+  ) => {
+    if (!checklistItemId) return;
+    setItemResponses((prev) => ({
+      ...prev,
+      [checklistItemId]: {
+        ...(prev[checklistItemId] ?? {
+          checklist_item_id: checklistItemId,
+          status: "not_observed",
+        }),
+        checklist_item_id: checklistItemId,
+        comment,
+      },
+    }));
+  };
+
+  const handleMarkAllPerformed = () => {
+    if (!activeChecklist) return;
+    const nextMap: Record<number, PracticalEvaluationResponseRecord> = { ...itemResponses };
+    for (const item of activeChecklist.items) {
+      if (item.id) {
+        nextMap[item.id] = {
+          ...(nextMap[item.id] ?? { checklist_item_id: item.id }),
+          checklist_item_id: item.id,
+          status: "performed_correctly",
+        };
+      }
+    }
+    setItemResponses(nextMap);
+    setChecklist((prev) =>
+      prev.map((row) =>
+        activeChecklist.items.some((item) => item.item_text === row.item)
+          ? { ...row, checked: true }
+          : row
+      )
+    );
+  };
+
+  const buildChecklistResponsesPayload = (checklistObj: PracticalChecklist) => {
+    return checklistObj.items
+      .filter((item): item is typeof item & { id: number } => Number.isInteger(item.id) && Number(item.id) > 0)
+      .map((item) => itemResponses[item.id])
+      .filter((resp): resp is PracticalEvaluationResponseRecord => Boolean(resp));
+  };
+
+  const handleSavePracticalEvaluation = async (submitEvaluation: boolean) => {
+    if (!activeChecklist) return;
+    const responses = buildChecklistResponsesPayload(activeChecklist);
+
+    if (responses.length === 0) {
+      setPracticalEvalMessage({
+        type: "error",
+        text: "Evaluate at least one checklist step before saving.",
+      });
+      return;
+    }
+
+    if (submitEvaluation) {
+      const missingRequired = activeChecklist.items.filter(
+        (item) => item.is_required && item.id && !itemResponses[item.id]
+      );
+      if (missingRequired.length > 0) {
+        setPracticalEvalMessage({
+          type: "error",
+          text: `Evaluate all ${missingRequired.length} remaining required step(s) before submitting.`,
+        });
+        return;
+      }
+    }
+
+    setIsSavingPracticalEval(true);
+    setPracticalEvalMessage(null);
+    try {
+      await submitAssessmentPracticalEvaluation(assessmentId, {
+        checklist_id: activeChecklist.id,
+        responses,
+        ...(practicalScore >= 1 && practicalScore <= 5
+          ? { practical_score: practicalScore }
+          : {}),
+        submit: submitEvaluation,
+      });
+      setPracticalEvalMessage({
+        type: "success",
+        text: submitEvaluation
+          ? `Practical OSCE checklist "${activeChecklist.title}" submitted successfully!`
+          : `Draft practical evaluation saved for "${activeChecklist.title}".`,
+      });
+      router.refresh();
+    } catch (err: unknown) {
+      setPracticalEvalMessage({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to save practical checklist evaluation.",
+      });
+    } finally {
+      setIsSavingPracticalEval(false);
+    }
+  };
+
   const handleSyncScores = async (
     sync: () => Promise<unknown>,
     label: string
@@ -222,14 +480,19 @@ export function AssessmentGradingClient({
   };
 
   const handleSubmitAndFinalize = async () => {
-    if (criteria.length === 0 || checklist.length === 0) {
+    const activeResponses = activeChecklist
+      ? buildChecklistResponsesPayload(activeChecklist)
+      : [];
+    const hasPracticalChecklist = Boolean(activeChecklist && activeChecklist.items.length > 0);
+
+    if (!hasPracticalChecklist && (criteria.length === 0 || checklist.length === 0)) {
       setStatusMessage({
         type: "error",
         text: "Add at least one clinical criterion and one checklist item before submitting the evaluation.",
       });
       return;
     }
-    if (criteria.some((criterion) => criterion.rating < 1)) {
+    if (criteria.length > 0 && criteria.some((criterion) => criterion.rating < 1)) {
       setStatusMessage({
         type: "error",
         text: "Score every clinical criterion before submitting the evaluation.",
@@ -244,6 +507,19 @@ export function AssessmentGradingClient({
       return;
     }
 
+    if (activeChecklist && activeResponses.length > 0) {
+      const missingRequired = activeChecklist.items.filter(
+        (item) => item.is_required && item.id && !itemResponses[item.id]
+      );
+      if (missingRequired.length > 0) {
+        setStatusMessage({
+          type: "error",
+          text: `Evaluate all ${missingRequired.length} remaining required OSCE checklist step(s) before finalizing.`,
+        });
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     setStatusMessage(null);
 
@@ -253,18 +529,32 @@ export function AssessmentGradingClient({
         theory_score: Math.max(0, Math.min(100, Number(theoryScoreInput))),
       });
 
-      // 2. Submit Checklist Items
-      await submitChecklist(assessmentId, {
-        checklist_items: checklist,
-      });
+      // 2. Submit Super Admin Practical OSCE Checklist Evaluation if evaluated
+      if (activeChecklist && activeResponses.length > 0) {
+        await submitAssessmentPracticalEvaluation(assessmentId, {
+          checklist_id: activeChecklist.id,
+          responses: activeResponses,
+          practical_score: practicalScore,
+          submit: true,
+        });
+      }
 
-      // 3. Submit Criteria Scores (convert 1-5 scale back to percentage score)
-      await submitCriteriaScores(assessmentId, {
-        criteria_scores: criteria.map((c) => ({
-          criterion: c.criterion,
-          score: c.rating * 20,
-        })),
-      });
+      // 3. Submit Checklist Items (if present)
+      if (checklist.length > 0) {
+        await submitChecklist(assessmentId, {
+          checklist_items: checklist,
+        });
+      }
+
+      // 4. Submit Criteria Scores (if present)
+      if (criteria.length > 0) {
+        await submitCriteriaScores(assessmentId, {
+          criteria_scores: criteria.map((c) => ({
+            criterion: c.criterion,
+            score: c.rating * 20,
+          })),
+        });
+      }
 
       await setAssessmentPracticalResult(assessmentId, practicalScore);
 
@@ -387,6 +677,132 @@ export function AssessmentGradingClient({
         </div>
       )}
 
+      {/* TOP CARD: THEORETICAL EXAM RESULTS (PRE-TEST & POST-TEST) */}
+      <Card className="border-emerald-200 bg-white shadow-xs">
+        <CardHeader className="border-b border-gray-100 bg-emerald-50/40 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base font-bold text-[#194611] flex items-center gap-2">
+                <BookOpen className="h-4 w-4" />
+                Theoretical Exam Results
+              </CardTitle>
+              <CardDescription className="text-xs text-gray-600 mt-0.5">
+                Mentee Pre-Test &amp; Post-Test performance recorded prior to practical checklist evaluation
+              </CardDescription>
+            </div>
+            {theoreticalResults && (
+              <Badge
+                className={cn(
+                  "text-xs font-semibold",
+                  theoreticalResults.eligibleForCertificate
+                    ? "bg-emerald-100 text-emerald-900 border border-emerald-300"
+                    : "bg-amber-100 text-amber-900 border border-amber-300"
+                )}
+              >
+                Eligibility: {theoreticalResults.eligibilityStatus.replace(/_/g, " ").toUpperCase()}
+              </Badge>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent className="pt-4">
+          {isLoadingTheoretical ? (
+            <div className="flex items-center gap-2 text-xs text-gray-500 py-2">
+              <Loader2 className="h-4 w-4 animate-spin text-[#194611]" />
+              <span>Loading theoretical exam scores...</span>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {/* Pre-Test */}
+              <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                    Pre-Test (Baseline)
+                  </span>
+                  <Badge variant="outline" className="bg-white text-[10px] capitalize">
+                    {theoreticalResults?.preTest.status ?? "diagnostic"}
+                  </Badge>
+                </div>
+                <div className="mt-1.5 text-2xl font-bold text-gray-900">
+                  {theoreticalResults?.preTest.score !== null &&
+                  theoreticalResults?.preTest.score !== undefined
+                    ? `${Math.round(theoreticalResults.preTest.score)}%`
+                    : assessment.preTestScore !== null && assessment.preTestScore !== undefined
+                      ? `${Math.round(assessment.preTestScore)}%`
+                      : "Pending"}
+                </div>
+                <p className="mt-0.5 text-[11px] text-gray-500">
+                  {theoreticalResults?.preTest.totalMarks
+                    ? `${theoreticalResults.preTest.earnedMarks ?? 0} / ${theoreticalResults.preTest.totalMarks} marks`
+                    : "Diagnostic baseline"}
+                </p>
+              </div>
+
+              {/* Post-Test */}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/30 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#194611]">
+                    Post-Test (Theoretical)
+                  </span>
+                  <Badge
+                    className={cn(
+                      "text-[10px] capitalize",
+                      theoreticalResults?.postTest.status === "passed"
+                        ? "bg-emerald-100 text-emerald-900 border border-emerald-300"
+                        : theoreticalResults?.postTest.status === "failed"
+                          ? "bg-red-100 text-red-900 border border-red-300"
+                          : "bg-white text-gray-700 border border-gray-200"
+                    )}
+                  >
+                    {theoreticalResults?.postTest.status ?? "pending"}
+                  </Badge>
+                </div>
+                <div className="mt-1.5 text-2xl font-bold text-[#194611]">
+                  {theoreticalResults?.postTest.score !== null &&
+                  theoreticalResults?.postTest.score !== undefined
+                    ? `${Math.round(theoreticalResults.postTest.score)}%`
+                    : assessment.postTestScore !== null && assessment.postTestScore !== undefined
+                      ? `${Math.round(assessment.postTestScore)}%`
+                      : assessment.theoryScore !== null && assessment.theoryScore !== undefined
+                        ? `${Math.round(assessment.theoryScore)}%`
+                        : "Pending"}
+                </div>
+                <p className="mt-0.5 text-[11px] text-gray-600">
+                  {theoreticalResults?.postTest.minimumScore !== null &&
+                  theoreticalResults?.postTest.minimumScore !== undefined
+                    ? `Pass threshold: ${theoreticalResults.postTest.minimumScore}%`
+                    : "Required theoretical score"}
+                </p>
+              </div>
+
+              {/* Practical Score Status */}
+              <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                    Practical OSCE Target
+                  </span>
+                  <Badge variant="outline" className="bg-white text-[10px] capitalize">
+                    {theoreticalResults?.practicalStatus ?? "pending"}
+                  </Badge>
+                </div>
+                <div className="mt-1.5 text-2xl font-bold text-gray-900">
+                  {practicalScore > 0
+                    ? `${practicalScore} / 5`
+                    : theoreticalResults?.practicalScore
+                      ? `${theoreticalResults.practicalScore} / 5`
+                      : "Pending"}
+                </div>
+                <p className="mt-0.5 text-[11px] text-gray-500">
+                  {theoreticalResults?.practicalMinimum !== null &&
+                  theoreticalResults?.practicalMinimum !== undefined
+                    ? `Minimum required: ${theoreticalResults.practicalMinimum} / 5`
+                    : "Evaluate OSCE checklist below"}
+                </p>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {/* 2-COLUMN RESPONSIVE LAYOUT (lg:grid-cols-3) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* ======================================================== */}
@@ -469,6 +885,286 @@ export function AssessmentGradingClient({
             </CardContent>
           </Card>
 
+          {/* Practical Exam & OSCE Checklist (Published by Super Admin) */}
+          <Card className="border-emerald-200/80 shadow-xs">
+            <CardHeader className="pb-3 border-b border-gray-100 bg-emerald-50/40">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <CardTitle className="text-base font-bold text-[#194611] flex items-center gap-2">
+                    <ClipboardCheck className="h-4 w-4" />
+                    Practical Exam &amp; OSCE Checklist
+                  </CardTitle>
+                  <CardDescription className="text-xs text-gray-600 mt-0.5">
+                    Published clinical observation checklist from Super Admin for{" "}
+                    <span className="font-semibold text-gray-800">{assessment.type}</span>
+                  </CardDescription>
+                </div>
+                {activeChecklist && (
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline" className="bg-white text-[11px] font-semibold text-[#194611] border-emerald-200">
+                      v{activeChecklist.version || 1} · {activeChecklist.items.length} Steps
+                    </Badge>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleMarkAllPerformed}
+                      className="h-7 text-[11px] font-semibold border-emerald-300 text-[#194611] hover:bg-emerald-50 cursor-pointer"
+                    >
+                      Mark All Performed
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {practicalChecklists.length > 1 && (
+                <div className="flex flex-wrap gap-1.5 pt-2">
+                  {practicalChecklists.map((chk) => (
+                    <button
+                      key={chk.id}
+                      type="button"
+                      onClick={() => setSelectedChecklistId(chk.id)}
+                      className={cn(
+                        "rounded-lg px-2.5 py-1 text-xs font-semibold border transition cursor-pointer",
+                        activeChecklist?.id === chk.id
+                          ? "bg-[#194611] text-white border-[#194611]"
+                          : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
+                      )}
+                    >
+                      {chk.title} {chk.procedure ? `(${chk.procedure})` : ""}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </CardHeader>
+
+            <CardContent className="pt-4 space-y-3">
+              {practicalEvalMessage && (
+                <div
+                  className={cn(
+                    "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium",
+                    practicalEvalMessage.type === "success"
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                      : "border-red-300 bg-red-50 text-red-900"
+                  )}
+                >
+                  {practicalEvalMessage.type === "success" ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                  ) : (
+                    <AlertCircle className="h-4 w-4 shrink-0 text-red-700" />
+                  )}
+                  <span>{practicalEvalMessage.text}</span>
+                </div>
+              )}
+
+              {isLoadingChecklists ? (
+                <div className="flex items-center gap-2 py-6 text-xs text-gray-500 justify-center">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#194611]" />
+                  <span>Loading Super Admin practical checklist...</span>
+                </div>
+              ) : checklistsError ? (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                  {checklistsError}
+                </div>
+              ) : !activeChecklist ? (
+                <div className="rounded-lg border border-dashed border-gray-200 bg-gray-50/50 p-5 text-center text-xs text-gray-500">
+                  No published practical OSCE checklist has been linked to{" "}
+                  <span className="font-semibold text-gray-700">{assessment.type}</span> yet.
+                  Once a Super Admin publishes a Practical Assessment checklist for this thematic area, it will appear here automatically.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="rounded-lg border border-gray-200 bg-gray-50/70 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-gray-900">{activeChecklist.title}</p>
+                        {activeChecklist.procedure && (
+                          <p className="text-xs text-gray-600">
+                            Procedure: <span className="font-semibold">{activeChecklist.procedure}</span>
+                          </p>
+                        )}
+                      </div>
+                      <div className="text-xs font-semibold text-[#194611]">
+                        Evaluated:{" "}
+                        {
+                          activeChecklist.items.filter(
+                            (i) => i.id && Boolean(itemResponses[i.id])
+                          ).length
+                        }{" "}
+                        / {activeChecklist.items.length}
+                      </div>
+                    </div>
+                    {activeChecklist.description && (
+                      <p className="mt-1.5 text-xs text-gray-600">{activeChecklist.description}</p>
+                    )}
+                  </div>
+
+                  {activeChecklist.items.length === 0 ? (
+                    <p className="text-xs text-gray-500 italic py-2">
+                      This practical checklist does not have any observation steps yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {activeChecklist.items.map((item, idx) => {
+                        const resp = item.id ? itemResponses[item.id] : undefined;
+                        const currentStatus = resp?.status;
+                        const statusButtons: Array<{
+                          value: PracticalEvaluationItemStatus;
+                          label: string;
+                          activeClass: string;
+                        }> = [
+                          {
+                            value: "performed_correctly",
+                            label: "Performed",
+                            activeClass: "bg-[#194611] text-white border-[#194611]",
+                          },
+                          {
+                            value: "needs_improvement",
+                            label: "Needs Improvement",
+                            activeClass: "bg-amber-600 text-white border-amber-600",
+                          },
+                          {
+                            value: "not_observed",
+                            label: "Not Observed",
+                            activeClass: "bg-gray-700 text-white border-gray-700",
+                          },
+                          {
+                            value: "not_applicable",
+                            label: "N/A",
+                            activeClass: "bg-slate-600 text-white border-slate-600",
+                          },
+                        ];
+
+                        return (
+                          <div
+                            key={item.id ?? `${idx}-${item.item_text}`}
+                            className="rounded-xl border border-gray-200 bg-white p-3 space-y-2.5"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="flex items-start gap-2 min-w-0 flex-1">
+                                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-gray-100 text-[11px] font-bold text-gray-700">
+                                  {idx + 1}
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-gray-900 leading-snug">
+                                    {item.item_text}
+                                  </p>
+                                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                    {item.is_critical && (
+                                      <Badge className="bg-red-50 text-red-700 border border-red-200 text-[10px] px-1.5 py-0">
+                                        CRITICAL
+                                      </Badge>
+                                    )}
+                                    {item.is_required && (
+                                      <Badge className="bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] px-1.5 py-0">
+                                        Required
+                                      </Badge>
+                                    )}
+                                    {item.weight !== undefined && (
+                                      <span className="text-[10px] font-medium text-gray-500">
+                                        {item.weight} pts
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {item.id ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedComments((prev) => ({
+                                      ...prev,
+                                      [item.id as number]: !prev[item.id as number],
+                                    }))
+                                  }
+                                  className="text-[11px] font-medium text-gray-500 hover:text-[#194611] cursor-pointer"
+                                >
+                                  {expandedComments[item.id] ? "Hide note" : "+ Note"}
+                                </button>
+                              ) : null}
+                            </div>
+
+                            {item.id ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {statusButtons.map((btn) => (
+                                  <button
+                                    key={btn.value}
+                                    type="button"
+                                    onClick={() =>
+                                      handleSetChecklistItemStatus(
+                                        item.id,
+                                        item.item_text,
+                                        btn.value
+                                      )
+                                    }
+                                    className={cn(
+                                      "rounded-md border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer",
+                                      currentStatus === btn.value
+                                        ? btn.activeClass
+                                        : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100"
+                                    )}
+                                  >
+                                    {btn.label}
+                                  </button>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-[11px] text-amber-700">
+                                Item ID missing from backend template; display-only step.
+                              </p>
+                            )}
+
+                            {item.id && expandedComments[item.id] && (
+                              <Input
+                                value={resp?.comment ?? ""}
+                                onChange={(e) =>
+                                  handleSetChecklistItemComment(item.id, e.target.value)
+                                }
+                                placeholder="Observation note or feedback for this step..."
+                                className="h-8 text-xs"
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {activeChecklist.items.some((item) => Boolean(item.id)) && (
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-gray-100">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isSavingPracticalEval || isSubmitting}
+                        onClick={() => handleSavePracticalEvaluation(false)}
+                        className="text-xs font-semibold cursor-pointer"
+                      >
+                        <Save className="mr-1.5 h-3.5 w-3.5" />
+                        Save Checklist Draft
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={isSavingPracticalEval || isSubmitting}
+                        onClick={() => handleSavePracticalEvaluation(true)}
+                        className="bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        {isSavingPracticalEval ? (
+                          <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
+                        )}
+                        Submit Practical Checklist
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           {/* Submitted Case Files & Digital Evidence */}
           <Card className="border-gray-200 shadow-xs">
             <CardHeader className="pb-2">
@@ -496,15 +1192,24 @@ export function AssessmentGradingClient({
                         </span>
                       </div>
                       {ev.file_id && (
-                        <a
-                          href={`https://cbcm-backend-tntq.onrender.com/api/v1/uploads/${ev.file_id}/content`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="shrink-0 rounded p-1.5 text-gray-600 hover:bg-white hover:text-gray-900 transition"
+                        <button
+                          type="button"
+                          onClick={() => {
+                            openUploadedFileInNewTab(ev.file_id as number).catch((err: unknown) => {
+                              setStatusMessage({
+                                type: "error",
+                                text:
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Unable to download evidence file.",
+                              });
+                            });
+                          }}
+                          className="shrink-0 rounded p-1.5 text-gray-600 hover:bg-white hover:text-gray-900 transition cursor-pointer"
                           title="Download Evidence"
                         >
                           <Download className="h-4 w-4" />
-                        </a>
+                        </button>
                       )}
                     </div>
                   ))}
@@ -710,29 +1415,6 @@ export function AssessmentGradingClient({
                                 {val}
                               </button>
                             ))}
-                            <div className="flex gap-2 pt-2">
-                              <Input
-                                value={newCriterion}
-                                onChange={(event) => setNewCriterion(event.target.value)}
-                                placeholder="Add a clinical criterion"
-                                aria-label="New clinical criterion"
-                              />
-                              <Button type="button" variant="outline" onClick={handleAddCriterion}>
-                                <Plus className="mr-1 h-4 w-4" />
-                                Add
-                              </Button>
-                            </div>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              disabled={isSubmitting}
-                              onClick={() =>
-                                handleSyncScores(() => syncAssessmentCriteria(assessmentId), "Criteria scores")
-                              }
-                            >
-                              <RefreshCw className="mr-2 h-4 w-4" />
-                              Sync from quiz
-                            </Button>
                           </div>
 
                           <div className="flex justify-between text-[10px] text-gray-400">
@@ -742,6 +1424,32 @@ export function AssessmentGradingClient({
                           </div>
                         </div>
                       ))}
+
+                      <div className="space-y-2 pt-2">
+                        <div className="flex gap-2">
+                          <Input
+                            value={newCriterion}
+                            onChange={(event) => setNewCriterion(event.target.value)}
+                            placeholder="Add a clinical criterion"
+                            aria-label="New clinical criterion"
+                          />
+                          <Button type="button" variant="outline" onClick={handleAddCriterion}>
+                            <Plus className="mr-1 h-4 w-4" />
+                            Add
+                          </Button>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={isSubmitting}
+                          onClick={() =>
+                            handleSyncScores(() => syncAssessmentCriteria(assessmentId), "Criteria scores")
+                          }
+                        >
+                          <RefreshCw className="mr-2 h-4 w-4" />
+                          Sync from quiz
+                        </Button>
+                      </div>
                     </AccordionContent>
                   </AccordionItem>
 

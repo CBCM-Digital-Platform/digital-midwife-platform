@@ -454,3 +454,206 @@ export async function revokeResourceAssignment(
 
   return { success: true, message: res?.message || "Resource assignment revoked." };
 }
+
+export interface MenteeResourceAssignmentStatus {
+  assignmentId: number | null;
+  resourceId: number;
+  moduleId: number | null;
+  title: string;
+  category: string;
+  status: string;
+  isCompleted: boolean;
+}
+
+/**
+ * Classifies whether a module content/resource belongs under Assessments
+ * (Theoretical Exam or Practical OSCE Assessment) rather than general learning materials.
+ */
+export function isAssessmentMaterial(item: {
+  category?: string | null;
+  title?: string | null;
+  description?: string | null;
+  examinationStage?: string | null;
+}): boolean {
+  const cat = String(item.category ?? "").toUpperCase();
+  const title = String(item.title ?? "").toLowerCase();
+  const desc = String(item.description ?? "").toLowerCase();
+  const stage = String(item.examinationStage ?? "").toUpperCase();
+
+  if (
+    cat === "EXAMINATION" ||
+    cat === "PRETEST" ||
+    cat === "POST_TEST" ||
+    stage === "PRETEST" ||
+    stage === "PRE_TEST" ||
+    stage === "POST_TEST" ||
+    title.includes("course examination") ||
+    title.includes("pre-test") ||
+    title.includes("post-test")
+  ) {
+    return true;
+  }
+
+  if (
+    cat === "PRACTICAL_ASSESSMENT" ||
+    title.startsWith("[osce]") ||
+    title.includes("practical assessment") ||
+    title.includes("osce") ||
+    desc.startsWith("osce practical checklist:") ||
+    desc.includes("clinical observation steps")
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * POST /api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access
+ * Grants a mentee module access (cycle is resolved automatically by the backend).
+ */
+export async function grantModuleAccessToMentee(
+  moduleId: string | number,
+  menteeId: string | number
+): Promise<void> {
+  const numericModuleId = parsePositiveInt(moduleId);
+  const numericMenteeId = parsePositiveInt(menteeId);
+  if (!numericModuleId || !numericMenteeId) {
+    throw new Error("moduleId and menteeId must be valid positive integers.");
+  }
+  await apiClient.post<unknown>(
+    ENDPOINTS.LEARNING.MODULE_MENTEE_ACCESS(numericModuleId, numericMenteeId)
+  );
+}
+
+/**
+ * DELETE /api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access
+ * Revokes a mentee's module access.
+ */
+export async function revokeModuleAccessToMentee(
+  moduleId: string | number,
+  menteeId: string | number
+): Promise<void> {
+  const numericModuleId = parsePositiveInt(moduleId);
+  const numericMenteeId = parsePositiveInt(menteeId);
+  if (!numericModuleId || !numericMenteeId) {
+    throw new Error("moduleId and menteeId must be valid positive integers.");
+  }
+  await apiClient.delete<unknown>(
+    ENDPOINTS.LEARNING.MODULE_MENTEE_ACCESS(numericModuleId, numericMenteeId)
+  );
+}
+
+export interface ModuleAssignedMenteeStatus {
+  menteeId: number;
+  name?: string;
+  cycleId: number | null;
+  status: string;
+  completionPercentage: number;
+}
+
+/**
+ * GET /api/v1/learning/modules/{moduleId}/mentees
+ * Lists mentees granted access to this learning module by the authenticated mentor.
+ */
+export async function getModuleAssignedMentees(
+  moduleId: string | number
+): Promise<ModuleAssignedMenteeStatus[]> {
+  const numericModuleId = parsePositiveInt(moduleId);
+  if (!numericModuleId) return [];
+
+  const res = await apiClient.get<unknown>(
+    `${ENDPOINTS.LEARNING.DETAIL(numericModuleId)}/mentees`
+  );
+  const rec = (res && typeof res === "object" ? res : {}) as Record<string, unknown>;
+  const dataVal = rec.data !== undefined ? rec.data : res;
+  const rawList = Array.isArray(dataVal)
+    ? dataVal
+    : Array.isArray((dataVal as Record<string, unknown>)?.items)
+      ? ((dataVal as Record<string, unknown>).items as unknown[])
+      : [];
+
+  return rawList
+    .map((entry): ModuleAssignedMenteeStatus | null => {
+      const row = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+      const menteeObj =
+        row.mentee && typeof row.mentee === "object"
+          ? (row.mentee as Record<string, unknown>)
+          : {};
+      const menteeId = parsePositiveInt(
+        row.menteeId ?? row.mentee_id ?? menteeObj.id
+      );
+      if (!menteeId) return null;
+      const pct = Number(
+        row.completionPercentage ?? row.completion_percentage ?? 0
+      );
+      return {
+        menteeId,
+        name: typeof menteeObj.name === "string" ? menteeObj.name : undefined,
+        cycleId: parsePositiveInt(row.cycleId ?? row.cycle_id) ?? null,
+        status: String(row.status ?? "active"),
+        completionPercentage: Number.isFinite(pct) ? pct : 0,
+      };
+    })
+    .filter((item): item is ModuleAssignedMenteeStatus => item !== null);
+}
+
+/**
+ * GET /api/v1/learning/mentees/{menteeId}/resources
+ * Returns a mentee's assigned resources and completion statuses.
+ */
+export async function getMenteeResourceAssignments(
+  menteeId: string | number
+): Promise<MenteeResourceAssignmentStatus[]> {
+  const numericMenteeId = parsePositiveInt(menteeId);
+  if (!numericMenteeId) return [];
+
+  const res = await apiClient.get<unknown>(
+    ENDPOINTS.LEARNING.MENTEE_RESOURCES(numericMenteeId)
+  );
+  const rec = (res && typeof res === "object" ? res : {}) as Record<string, unknown>;
+  const dataObj =
+    rec.data && typeof rec.data === "object" && !Array.isArray(rec.data)
+      ? (rec.data as Record<string, unknown>)
+      : rec;
+  const rawList = Array.isArray(rec.data)
+    ? rec.data
+    : Array.isArray(dataObj.items)
+      ? dataObj.items
+      : Array.isArray(dataObj.assignments)
+        ? dataObj.assignments
+        : Array.isArray(dataObj.resources)
+          ? dataObj.resources
+          : Array.isArray(res)
+            ? res
+            : [];
+
+  return rawList
+    .map((entry): MenteeResourceAssignmentStatus | null => {
+      const row = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+      const nestedRes =
+        row.resource && typeof row.resource === "object"
+          ? (row.resource as Record<string, unknown>)
+          : {};
+      const resourceId = parsePositiveInt(
+        row.resourceId ?? row.resource_id ?? nestedRes.id ?? row.id
+      );
+      if (!resourceId) return null;
+      const status = String(row.status ?? row.assignment_status ?? "active").toLowerCase();
+      const isCompleted =
+        status === "completed" ||
+        Boolean(row.completedAt ?? row.completed_at ?? row.isCompleted ?? row.is_completed);
+      return {
+        assignmentId: parsePositiveInt(row.assignmentId ?? row.assignment_id ?? row.id),
+        resourceId,
+        moduleId: parsePositiveInt(
+          row.moduleId ?? row.module_id ?? nestedRes.moduleId ?? nestedRes.module_id
+        ),
+        title: String(nestedRes.title ?? row.title ?? ""),
+        category: String(nestedRes.category ?? row.category ?? ""),
+        status,
+        isCompleted,
+      };
+    })
+    .filter((item): item is MenteeResourceAssignmentStatus => item !== null);
+}

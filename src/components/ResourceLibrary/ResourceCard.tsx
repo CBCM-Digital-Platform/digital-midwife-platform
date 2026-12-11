@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import {
     BookOpen,
     Calendar,
@@ -10,6 +13,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Resource, ResourceKind } from "@/types/resource";
+import { openResourceInNewTab } from "@/services/resources.service";
 
 const KIND: Record<
     ResourceKind,
@@ -60,6 +64,22 @@ export function ResourceCard({
     const Icon = kind.icon;
     const isVideo = r.kind === "VIDEO";
     const external = r.url !== "#";
+    const isProtectedApiContent = r.url.includes("/api/v1/");
+    const [openError, setOpenError] = useState<string | null>(null);
+
+    const handleOpenProtected = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+        if (!isProtectedApiContent && external) return;
+        e.preventDefault();
+        if (!external) return;
+        setOpenError(null);
+        try {
+            await openResourceInNewTab(r.id);
+        } catch (err: unknown) {
+            setOpenError(
+                err instanceof Error ? err.message : "Unable to open this resource."
+            );
+        }
+    };
 
     return (
         <article className="relative flex flex-col rounded-xl border border-gray-200 bg-white p-5 shadow-xs transition hover:border-[#194611]/40 hover:shadow-sm">
@@ -91,13 +111,17 @@ export function ResourceCard({
             <h3 className="mt-4 text-lg font-semibold leading-snug text-gray-900">
                 <a
                     href={r.url}
-                    target={external ? "_blank" : undefined}
-                    rel={external ? "noopener noreferrer" : undefined}
+                    onClick={handleOpenProtected}
+                    target={external && !isProtectedApiContent ? "_blank" : undefined}
+                    rel={external && !isProtectedApiContent ? "noopener noreferrer" : undefined}
                     className="after:absolute after:inset-0 hover:underline focus-visible:outline-2 focus-visible:outline-[#194611]"
                 >
                     {r.title}
                 </a>
             </h3>
+            {openError && (
+                <p className="relative z-10 mt-1 text-xs font-medium text-red-700">{openError}</p>
+            )}
             <p className="mb-4 mt-1 line-clamp-2 text-sm text-gray-600">{r.description}</p>
 
             <div className="mt-auto flex items-center justify-between border-t border-gray-100 pt-3 text-xs text-gray-500">

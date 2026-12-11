@@ -187,16 +187,31 @@ export function normalizeAssessment(value: unknown): MentorAssessment {
         };
     });
 
+    const nestedFullName = [
+        typeof mentee.first_name === "string" ? mentee.first_name.trim() : "",
+        typeof mentee.last_name === "string" ? mentee.last_name.trim() : "",
+    ]
+        .filter(Boolean)
+        .join(" ");
+    const nestedCamelName = [
+        typeof mentee.firstName === "string" ? mentee.firstName.trim() : "",
+        typeof mentee.lastName === "string" ? mentee.lastName.trim() : "",
+    ]
+        .filter(Boolean)
+        .join(" ");
+    const resolvedMenteeName = String(
+        raw.mentee_name ??
+        raw.menteeName ??
+        mentee.full_name ??
+        mentee.fullName ??
+        mentee.name ??
+        (nestedFullName || nestedCamelName || (menteeId ? `Mentee #${menteeId}` : "Mentee"))
+    ).trim();
+
     return {
         id,
         menteeId,
-        menteeName: String(
-            raw.mentee_name ??
-            raw.menteeName ??
-            mentee.full_name ??
-            mentee.name ??
-            (menteeId ? `Mentee #${menteeId}` : "Mentee")
-        ),
+        menteeName: resolvedMenteeName || (menteeId ? `Mentee #${menteeId}` : "Mentee"),
         menteeTitle: String(
             mentee.highest_qualification ??
             mentee.training_status ??
@@ -210,6 +225,8 @@ export function normalizeAssessment(value: unknown): MentorAssessment {
         status: mapBackendStatus(String(raw.status ?? "")),
         scorePct: optionalNumber(raw.aggregate_score ?? raw.scorePct) ?? null,
         theoryScore: optionalNumber(raw.theory_score ?? raw.theoryScore) ?? null,
+        preTestScore: optionalNumber(raw.pre_test_score ?? raw.preTestScore) ?? null,
+        postTestScore: optionalNumber(raw.post_test_score ?? raw.postTestScore) ?? null,
         practicalScore: optionalNumber(raw.practical_score ?? raw.practicalScore) ?? null,
         instructions: typeof raw.instructions === "string" ? raw.instructions : "",
         referenceLink: typeof raw.reference_link === "string" ? raw.reference_link : "",
@@ -235,14 +252,95 @@ export function normalizeAssessment(value: unknown): MentorAssessment {
     };
 }
 
+function isFallbackMenteeName(name: string): boolean {
+    const trimmed = name.trim();
+    return !trimmed || trimmed === "Mentee" || /^Mentee #\d+$/i.test(trimmed);
+}
+
+async function enrichAssessmentsWithMenteeNames(
+    items: MentorAssessment[]
+): Promise<MentorAssessment[]> {
+    const needsEnrichment = items.some(
+        (a) => a.menteeId && isFallbackMenteeName(a.menteeName)
+    );
+    if (!needsEnrichment) return items;
+
+    const mentees = await getMyMentees().catch(() => []);
+    const menteeMap = new Map(
+        mentees.map((m) => [String(m.id), { name: m.name, title: m.title }])
+    );
+
+    const unresolvedIds = Array.from(
+        new Set(
+            items
+                .filter(
+                    (a) =>
+                        a.menteeId &&
+                        isFallbackMenteeName(a.menteeName) &&
+                        !menteeMap.has(String(a.menteeId))
+                )
+                .map((a) => String(a.menteeId))
+        )
+    );
+
+    if (unresolvedIds.length > 0) {
+        const userOutcomes = await Promise.allSettled(
+            unresolvedIds.map(async (uid) => {
+                const userRes = await apiClient.get<unknown>(`/api/v1/users/${uid}`);
+                const u = asRecord(unwrap(userRes));
+                const fullName =
+                    typeof u.full_name === "string" && u.full_name.trim()
+                        ? u.full_name.trim()
+                        : typeof u.name === "string" && u.name.trim()
+                        ? u.name.trim()
+                        : [
+                              typeof u.first_name === "string" ? u.first_name.trim() : "",
+                              typeof u.last_name === "string" ? u.last_name.trim() : "",
+                          ]
+                              .filter(Boolean)
+                              .join(" ");
+                const title =
+                    typeof u.highest_qualification === "string"
+                        ? u.highest_qualification
+                        : typeof u.title === "string"
+                        ? u.title
+                        : "Resident Midwife";
+                return fullName ? ([uid, { name: fullName, title }] as const) : null;
+            })
+        );
+        for (const outcome of userOutcomes) {
+            if (outcome.status === "fulfilled" && outcome.value) {
+                menteeMap.set(outcome.value[0], outcome.value[1]);
+            }
+        }
+    }
+
+    return items.map((a) => {
+        if (!isFallbackMenteeName(a.menteeName)) return a;
+        const matched = menteeMap.get(String(a.menteeId));
+        if (!matched?.name) return a;
+        return {
+            ...a,
+            menteeName: matched.name,
+            menteeTitle: matched.title || a.menteeTitle,
+        };
+    });
+}
+
 /**
- * Returns all assessments, fetching from the backend API with fallback to seed data.
+ * Returns all assessments, fetching from the backend API sorted newest-first with mentee names resolved.
  */
 export async function getAssessments(): Promise<MentorAssessment[]> {
     const res = await apiClient.get<unknown>(ENDPOINTS.ASSESSMENTS.BASE, {
         params: { limit: 100 },
     });
-    return getApiList(res).map(normalizeAssessment);
+    const normalized = getApiList(res).map(normalizeAssessment);
+    const enriched = await enrichAssessmentsWithMenteeNames(normalized);
+    return [...enriched].sort((a, b) => {
+        const ta = new Date(a.createdAt || a.date || 0).getTime();
+        const tb = new Date(b.createdAt || b.date || 0).getTime();
+        return tb - ta;
+    });
 }
 
 export async function getAssessmentById(id: string | number): Promise<MentorAssessment | null> {
@@ -253,7 +351,10 @@ export async function getAssessmentById(id: string | number): Promise<MentorAsse
     const res = await apiClient.get<unknown>(ENDPOINTS.ASSESSMENTS.DETAIL(numericId));
     const raw = asRecord(unwrap(res));
     const assessment = asRecord(raw.assessment ?? raw);
-    return assessment.id !== undefined ? normalizeAssessment(assessment) : null;
+    if (assessment.id === undefined) return null;
+    const normalized = normalizeAssessment(assessment);
+    const [enriched] = await enrichAssessmentsWithMenteeNames([normalized]);
+    return enriched ?? normalized;
 }
 
 /**
@@ -538,6 +639,66 @@ export async function syncAssessmentCriteria(assessmentId: string | number): Pro
 export async function syncAssessmentTheory(assessmentId: string | number): Promise<unknown> {
     const id = requireAssessmentId(assessmentId);
     return apiClient.post<unknown>(ENDPOINTS.ASSESSMENTS.SYNC_THEORY(id));
+}
+
+export interface TheoreticalComponentResult {
+    score: number | null;
+    minimumScore: number | null;
+    status: string;
+    examTitle?: string;
+    earnedMarks?: number | null;
+    totalMarks?: number | null;
+    percentage?: number | null;
+    evaluatedAt?: string | null;
+}
+
+export interface AssessmentTheoreticalResults {
+    eligibilityStatus: string;
+    eligibleForCertificate: boolean;
+    preTest: TheoreticalComponentResult;
+    postTest: TheoreticalComponentResult;
+    practicalScore: number | null;
+    practicalMinimum: number | null;
+    practicalStatus: string;
+}
+
+export async function getAssessmentTheoreticalResults(
+    assessmentId: string | number
+): Promise<AssessmentTheoreticalResults | null> {
+    const id = requireAssessmentId(assessmentId);
+    try {
+        const res = await apiClient.get<unknown>(
+            ENDPOINTS.ASSESSMENTS.CERTIFICATE_ELIGIBILITY(id)
+        );
+        const data = asRecord(unwrap(res));
+        const components = asRecord(data.components);
+        const parseComp = (rawComp: unknown): TheoreticalComponentResult => {
+            const c = asRecord(rawComp);
+            const exam = asRecord(c.exam_result);
+            return {
+                score: optionalNumber(c.score ?? exam.percentage) ?? null,
+                minimumScore: optionalNumber(c.minimum_score) ?? null,
+                status: String(c.status ?? "pending"),
+                examTitle: typeof exam.exam_title === "string" ? exam.exam_title : undefined,
+                earnedMarks: optionalNumber(exam.earned_marks) ?? null,
+                totalMarks: optionalNumber(exam.total_marks) ?? null,
+                percentage: optionalNumber(exam.percentage) ?? null,
+                evaluatedAt: typeof exam.evaluated_at === "string" ? exam.evaluated_at : null,
+            };
+        };
+        const prac = asRecord(components.practical);
+        return {
+            eligibilityStatus: String(data.eligibility_status ?? "pending"),
+            eligibleForCertificate: Boolean(data.eligible_for_certificate),
+            preTest: parseComp(components.pre_test),
+            postTest: parseComp(components.post_test),
+            practicalScore: optionalNumber(prac.score) ?? null,
+            practicalMinimum: optionalNumber(prac.minimum_score) ?? null,
+            practicalStatus: String(prac.status ?? "pending"),
+        };
+    } catch {
+        return null;
+    }
 }
 
 export {

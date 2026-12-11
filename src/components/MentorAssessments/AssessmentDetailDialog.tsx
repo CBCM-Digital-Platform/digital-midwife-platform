@@ -1,13 +1,15 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
     Calendar,
     CheckCircle2,
+    ClipboardCheck,
     Clock,
     ExternalLink,
     FileText,
+    Loader2,
     Paperclip,
     X,
     XCircle,
@@ -18,6 +20,10 @@ import type { MentorAssessment } from "@/types/mentor-assessment";
 import type { MyMentee } from "@/types/my-mentee";
 import { CompetencyBadge, MenteeAvatar, formatSessionDate } from "@/components/MyMentees/MenteeParts";
 import { updateAssessmentStatus } from "@/services/mentor-assessments.service";
+import {
+    getAssessmentPracticalChecklists,
+    type PracticalChecklist,
+} from "@/services/practical-checklists.service";
 
 interface AssessmentDetailDialogProps {
     assessment: MentorAssessment | null;
@@ -38,6 +44,29 @@ export function AssessmentDetailDialog({
     const [scoreInput, setScoreInput] = useState<string>("");
     const [showScorePrompt, setShowScorePrompt] = useState(false);
     const [actionError, setActionError] = useState<string | null>(null);
+    const [practicalChecklists, setPracticalChecklists] = useState<PracticalChecklist[]>([]);
+    const [isLoadingChecklists, setIsLoadingChecklists] = useState(false);
+
+    useEffect(() => {
+        if (!isOpen || !assessment?.id) return;
+        let isMounted = true;
+        (async () => {
+            try {
+                setIsLoadingChecklists(true);
+                const list = await getAssessmentPracticalChecklists(assessment.id, {
+                    thematicAreaId: assessment.thematicAreaId,
+                });
+                if (isMounted) setPracticalChecklists(list);
+            } catch {
+                if (isMounted) setPracticalChecklists([]);
+            } finally {
+                if (isMounted) setIsLoadingChecklists(false);
+            }
+        })();
+        return () => {
+            isMounted = false;
+        };
+    }, [isOpen, assessment?.id, assessment?.thematicAreaId]);
 
     if (!isOpen || !assessment) return null;
 
@@ -230,6 +259,86 @@ export function AssessmentDetailDialog({
                         </div>
                     </div>
 
+                    {/* Super Admin Practical Exam & OSCE Checklists */}
+                    <div className="space-y-2.5">
+                        <div className="flex items-center justify-between">
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-[#194611] flex items-center gap-1.5">
+                                <ClipboardCheck className="h-3.5 w-3.5" />
+                                Practical Exam &amp; OSCE Checklist
+                            </h4>
+                            <Link
+                                href={`/my-assessments/${assessment.id}`}
+                                onClick={onClose}
+                                className="text-xs font-semibold text-[#194611] hover:underline"
+                            >
+                                Evaluate Checklist →
+                            </Link>
+                        </div>
+
+                        {isLoadingChecklists ? (
+                            <div className="flex items-center gap-2 rounded-xl border border-gray-200 bg-gray-50/60 p-4 text-xs text-gray-500">
+                                <Loader2 className="h-4 w-4 animate-spin text-[#194611]" />
+                                Loading published practical checklists...
+                            </div>
+                        ) : practicalChecklists.length === 0 ? (
+                            <div className="rounded-xl border border-dashed border-gray-200 bg-gray-50/50 p-3.5 text-xs text-gray-500">
+                                No published Super Admin practical OSCE checklist found for {assessment.type}.
+                            </div>
+                        ) : (
+                            <div className="space-y-3">
+                                {practicalChecklists.map((chk) => (
+                                    <div
+                                        key={chk.id}
+                                        className="rounded-xl border border-emerald-200 bg-emerald-50/30 p-3.5 space-y-2"
+                                    >
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div>
+                                                <p className="text-sm font-bold text-gray-900">
+                                                    {chk.title}
+                                                </p>
+                                                {chk.procedure && (
+                                                    <p className="text-xs text-gray-600">
+                                                        Procedure: {chk.procedure}
+                                                    </p>
+                                                )}
+                                            </div>
+                                            <span className="rounded-full bg-white border border-emerald-200 px-2 py-0.5 text-[11px] font-semibold text-[#194611]">
+                                                v{chk.version || 1} · {chk.items.length} steps
+                                            </span>
+                                        </div>
+
+                                        {chk.items.length > 0 && (
+                                            <ul className="space-y-1 pt-1">
+                                                {chk.items.map((item, idx) => (
+                                                    <li
+                                                        key={item.id ?? idx}
+                                                        className="flex items-start justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 text-xs border border-gray-100"
+                                                    >
+                                                        <span className="text-gray-800">
+                                                            {idx + 1}. {item.item_text}
+                                                        </span>
+                                                        <span className="shrink-0 flex items-center gap-1">
+                                                            {item.is_critical && (
+                                                                <span className="rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700 border border-red-200">
+                                                                    Critical
+                                                                </span>
+                                                            )}
+                                                            {item.is_required && (
+                                                                <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 border border-emerald-200">
+                                                                    Required
+                                                                </span>
+                                                            )}
+                                                        </span>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+
                     {/* Attached Reading Materials */}
                     {assessment.attachmentNames && assessment.attachmentNames.length > 0 && (
                         <div className="space-y-2">
@@ -356,13 +465,6 @@ export function AssessmentDetailDialog({
                 {/* Footer Actions */}
                 <div className="flex items-center justify-between border-t border-gray-200 bg-gray-50 px-6 py-3.5">
                     <div className="flex items-center gap-4">
-                        <Link
-                            href={`/my-assessments/new?menteeId=${mentee?.id || assessment.menteeId}`}
-                            onClick={onClose}
-                            className="text-xs font-semibold text-[#194611] hover:underline flex items-center gap-1"
-                        >
-                            + Assign Another Assessment
-                        </Link>
                         <Link
                             href={`/assessments/${assessment.id}`}
                             onClick={onClose}

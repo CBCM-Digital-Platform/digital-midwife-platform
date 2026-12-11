@@ -10,7 +10,7 @@ export default async function Page({
 }) {
   const { assessmentId } = await params;
   if (assessmentId === "new") {
-    redirect("/my-assessments/new");
+    redirect("/my-assessments");
   }
 
   let assessment: MentorAssessment | null = null;

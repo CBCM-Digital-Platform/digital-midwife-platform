@@ -475,35 +475,5 @@ export async function getMenteeAssignedResources(): Promise<MenteeResourceItem[]
     console.warn("Could not fetch assigned resources:", err?.message || err);
   }
 
-  return [
-    {
-      id: "res-1",
-      title: "Standard Treatment Guidelines",
-      description: "National clinical guidelines and standard operating procedures for reproductive, maternal, and neonatal health.",
-      type: "document",
-      url: "#",
-      fileName: "Standard_Treatment_Guidelines_2024.pdf",
-      fileSizeMb: 3.2,
-      assignedBy: "Sr. Preceptor Almaz Tadesse",
-      assignedAt: new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString(),
-    },
-    {
-      id: "res-2",
-      title: "Active Management of the Third Stage of Labor",
-      description: "Clinical instructional video demonstrating oxytocin administration, cord traction, and uterine massage.",
-      type: "video",
-      url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-      assignedBy: "Dr. Yonas Bekele",
-      assignedAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-    },
-    {
-      id: "res-3",
-      title: "WHO Maternal & Perinatal Health Portal",
-      description: "Global evidence-based clinical recommendations and guidelines from the World Health Organization.",
-      type: "link",
-      url: "https://www.who.int/teams/maternal-newborn-child-adolescent-health-and-ageing",
-      assignedBy: "Sr. Bethlehem Haile",
-      assignedAt: new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString(),
-    },
-  ];
+  return [];
 }

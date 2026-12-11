@@ -2,6 +2,7 @@ import { apiClient, ApiError } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
 import {
   getExamQuestions,
+  getMyExamResults,
   type ExamQuestion,
   type ExamStage,
 } from "@/services/exams.service";
@@ -138,35 +139,74 @@ function mapExamQuestions(questions: ExamQuestion[]): StageExamQuestion[] {
 }
 
 async function resolveMenteeContextScope(
+  moduleId: number,
   initialThematicAreaId: number | null
 ): Promise<{
   menteeId: number | null;
   cycleId: number | null;
+  candidateCycleIds: number[];
   thematicAreaId: number | null;
 }> {
   try {
-    const meRes = await apiClient.get<unknown>("/api/v1/users/me");
+    const [meRes, myModulesRes] = await Promise.all([
+      apiClient.get<unknown>("/api/v1/users/me"),
+      apiClient
+        .get<unknown>(ENDPOINTS.LEARNING.MY_MODULES)
+        .catch(() => null),
+    ]);
     const meRec = asRecord(unwrapData(meRes));
     const menteeId = parsePositiveInt(meRec.id ?? meRec.userId ?? meRec.user_id);
+
+    // Check module grant / progress record for exact granted cycleId & thematicAreaId
+    let moduleGrantedCycleId: number | null = null;
+    let moduleAreaId: number | null = initialThematicAreaId;
+    if (myModulesRes) {
+      const myModulesList = extractList(myModulesRes);
+      const matchedMod = myModulesList.find((row) => {
+        const modObj = asRecord(row.module);
+        const rModId = parsePositiveInt(row.moduleId ?? row.module_id ?? modObj.id ?? row.id);
+        return rModId === moduleId;
+      });
+      if (matchedMod) {
+        const modObj = asRecord(matchedMod.module);
+        moduleGrantedCycleId = parsePositiveInt(
+          matchedMod.cycleId ?? matchedMod.cycle_id ?? modObj.cycleId ?? modObj.cycle_id
+        );
+        moduleAreaId =
+          moduleAreaId ??
+          parsePositiveInt(
+            matchedMod.thematicAreaId ??
+              matchedMod.thematic_area_id ??
+              modObj.thematicAreaId ??
+              modObj.thematic_area_id
+          );
+      }
+    }
+
     if (!menteeId) {
+      const candidates = moduleGrantedCycleId ? [moduleGrantedCycleId] : [];
       return {
         menteeId: null,
-        cycleId: null,
-        thematicAreaId: initialThematicAreaId,
+        cycleId: moduleGrantedCycleId,
+        candidateCycleIds: candidates,
+        thematicAreaId: moduleAreaId,
       };
     }
 
-    const assignRes = await apiClient.get<unknown>(
-      ENDPOINTS.ASSIGNMENTS.MENTEE_ASSIGNMENTS(menteeId)
-    );
-    const assignments = extractList(assignRes);
+    const assignRes = await apiClient
+      .get<unknown>(ENDPOINTS.ASSIGNMENTS.MENTEE_ASSIGNMENTS(menteeId))
+      .catch(() => null);
+    const assignments = assignRes ? extractList(assignRes) : [];
 
-    let fallbackCycleId: number | null = null;
-    let fallbackAreaId: number | null = initialThematicAreaId;
+    const exactAreaCycles: number[] = [];
+    const activeFallbackCycles: number[] = [];
+    const otherCycles: number[] = [];
+    let resolvedAreaId: number | null = moduleAreaId;
 
     for (const assignment of assignments) {
       const status = String(assignment.status ?? "").toLowerCase();
       const isActive =
+        status === "assigned" ||
         status === "active" ||
         status === "in_progress" ||
         status === "approved" ||
@@ -176,40 +216,89 @@ async function resolveMenteeContextScope(
       const cId = parsePositiveInt(
         assignment.cycleId ?? assignment.cycle_id ?? cycle.id
       );
-      const aId = parsePositiveInt(
+
+      // Extract scalar or array thematic area IDs
+      const scalarAreaId = parsePositiveInt(
         assignment.thematicAreaId ?? assignment.thematic_area_id ?? areaObj.id
       );
+      const arrayAreaIds = asArray(
+        assignment.thematicAreas ?? assignment.thematic_areas
+      )
+        .map((a) => parsePositiveInt(a.id ?? a.thematicAreaId ?? a.thematic_area_id))
+        .filter((n): n is number => n !== null);
+      const areaIdsOnAssignment = [
+        ...(scalarAreaId ? [scalarAreaId] : []),
+        ...arrayAreaIds,
+      ];
+
+      resolvedAreaId = resolvedAreaId ?? areaIdsOnAssignment[0] ?? null;
 
       if (!cId) continue;
 
-      if (initialThematicAreaId && aId === initialThematicAreaId && isActive) {
-        return {
-          menteeId,
-          cycleId: cId,
-          thematicAreaId: initialThematicAreaId,
-        };
-      }
-      if (isActive && !fallbackCycleId) {
-        fallbackCycleId = cId;
-        fallbackAreaId = fallbackAreaId ?? aId;
-      } else if (!fallbackCycleId) {
-        fallbackCycleId = cId;
-        fallbackAreaId = fallbackAreaId ?? aId;
+      const matchesTargetArea =
+        Boolean(resolvedAreaId) && areaIdsOnAssignment.includes(resolvedAreaId as number);
+
+      if (matchesTargetArea && isActive) {
+        exactAreaCycles.push(cId);
+      } else if (isActive) {
+        activeFallbackCycles.push(cId);
+      } else {
+        otherCycles.push(cId);
       }
     }
 
+    const orderedCandidates = Array.from(
+      new Set([
+        ...(moduleGrantedCycleId ? [moduleGrantedCycleId] : []),
+        ...exactAreaCycles,
+        ...activeFallbackCycles,
+        ...otherCycles,
+      ])
+    );
+
     return {
       menteeId,
-      cycleId: fallbackCycleId,
-      thematicAreaId: fallbackAreaId,
+      cycleId: orderedCandidates[0] ?? null,
+      candidateCycleIds: orderedCandidates,
+      thematicAreaId: resolvedAreaId,
     };
   } catch {
     return {
       menteeId: null,
       cycleId: null,
+      candidateCycleIds: [],
       thematicAreaId: initialThematicAreaId,
     };
   }
+}
+
+async function fetchStageExamAcrossCycles(
+  stage: ExamStage,
+  candidateCycleIds: number[],
+  thematicAreaId: number | null
+): Promise<{
+  bank: Awaited<ReturnType<typeof getExamQuestions>> | null;
+  matchedCycleId: number | null;
+  lastError: unknown;
+}> {
+  if (!thematicAreaId || candidateCycleIds.length === 0) {
+    return { bank: null, matchedCycleId: null, lastError: null };
+  }
+
+  let lastError: unknown = null;
+  for (const cId of candidateCycleIds) {
+    try {
+      const bank = await getExamQuestions({
+        stage,
+        cycleId: cId,
+        thematicAreaId,
+      });
+      return { bank, matchedCycleId: cId, lastError: null };
+    } catch (err: unknown) {
+      lastError = err;
+    }
+  }
+  return { bank: null, matchedCycleId: null, lastError };
 }
 
 function classifyContentStage(
@@ -273,11 +362,16 @@ export async function getMenteeModuleFlowContext(
   const moduleId = parsePositiveInt(moduleIdInput) ?? 0;
   const initialThematicAreaId = parsePositiveInt(options?.thematicAreaId);
 
-  const { menteeId, cycleId, thematicAreaId } =
-    await resolveMenteeContextScope(initialThematicAreaId);
+  const {
+    menteeId,
+    cycleId: initialCycleId,
+    candidateCycleIds,
+    thematicAreaId,
+  } = await resolveMenteeContextScope(moduleId, initialThematicAreaId);
+  let cycleId = initialCycleId;
   const cycleParams = cycleId ? { cycleId } : undefined;
 
-  const canQueryExams = Boolean(cycleId && thematicAreaId);
+  const canQueryExams = Boolean(candidateCycleIds.length > 0 && thematicAreaId);
 
   const [
     progressOutcome,
@@ -292,18 +386,10 @@ export async function getMenteeModuleFlowContext(
     apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_RESOURCES),
     apiClient.get<unknown>(ENDPOINTS.ASSESSMENTS.BASE),
     canQueryExams
-      ? getExamQuestions({
-          stage: "PRE_TEST",
-          cycleId: cycleId as number,
-          thematicAreaId: thematicAreaId as number,
-        })
+      ? fetchStageExamAcrossCycles("PRE_TEST", candidateCycleIds, thematicAreaId)
       : Promise.resolve(null),
     canQueryExams
-      ? getExamQuestions({
-          stage: "POST_TEST",
-          cycleId: cycleId as number,
-          thematicAreaId: thematicAreaId as number,
-        })
+      ? fetchStageExamAcrossCycles("POST_TEST", candidateCycleIds, thematicAreaId)
       : Promise.resolve(null),
   ]);
 
@@ -321,6 +407,14 @@ export async function getMenteeModuleFlowContext(
     } catch {
       // No prior progress recorded
     }
+  }
+
+  // If MY_MODULE_PROGRESS returned a cycleId not yet checked, try PRE_TEST/POST_TEST with it too
+  const progressCycleId = parsePositiveInt(
+    progressData.cycleId ?? progressData.cycle_id
+  );
+  if (progressCycleId && !candidateCycleIds.includes(progressCycleId)) {
+    cycleId = cycleId ?? progressCycleId;
   }
 
   const completedIdsSet = new Set<string>();
@@ -355,8 +449,9 @@ export async function getMenteeModuleFlowContext(
   let postTestExam: StageExamBank | null = null;
   let examsNotice: string | null = null;
 
-  if (preExamOutcome.status === "fulfilled" && preExamOutcome.value) {
-    const bank = preExamOutcome.value;
+  if (preExamOutcome.status === "fulfilled" && preExamOutcome.value?.bank) {
+    const bank = preExamOutcome.value.bank;
+    cycleId = preExamOutcome.value.matchedCycleId ?? cycleId;
     pretestExam = {
       id: bank.id,
       stage: "PRE_TEST",
@@ -369,15 +464,20 @@ export async function getMenteeModuleFlowContext(
       canSubmit: false,
       questions: mapExamQuestions(bank.questions),
     };
-  } else if (preExamOutcome.status === "rejected") {
-    const reason = preExamOutcome.reason;
+  } else {
+    const reason =
+      preExamOutcome.status === "fulfilled"
+        ? preExamOutcome.value?.lastError
+        : preExamOutcome.reason;
     if (reason instanceof ApiError && reason.status !== 404) {
       examsNotice = reason.message;
+    } else if (canQueryExams) {
+      examsNotice = `No published & authorized PRE_TEST exam matched Cycle ${candidateCycleIds.join(", ")} and Thematic Area #${thematicAreaId}. Ask your Super Admin to confirm the exam is both Published and Authorized for this cycle.`;
     }
   }
 
-  if (postExamOutcome.status === "fulfilled" && postExamOutcome.value) {
-    const bank = postExamOutcome.value;
+  if (postExamOutcome.status === "fulfilled" && postExamOutcome.value?.bank) {
+    const bank = postExamOutcome.value.bank;
     postTestExam = {
       id: bank.id,
       stage: "POST_TEST",
@@ -390,8 +490,11 @@ export async function getMenteeModuleFlowContext(
       canSubmit: false,
       questions: mapExamQuestions(bank.questions),
     };
-  } else if (postExamOutcome.status === "rejected" && !examsNotice) {
-    const reason = postExamOutcome.reason;
+  } else if (!examsNotice) {
+    const reason =
+      postExamOutcome.status === "fulfilled"
+        ? postExamOutcome.value?.lastError
+        : postExamOutcome.reason;
     if (reason instanceof ApiError && reason.status !== 404) {
       examsNotice = reason.message;
     }
@@ -410,6 +513,33 @@ export async function getMenteeModuleFlowContext(
   let assessmentLifecycle: string | null = null;
   let pretestCompletedAt: string | null = null;
   let postTestCompletedAt: string | null = null;
+
+  // Check official /api/v1/exams/{examId}/my-results first so Pre-Exam / Post-Exam
+  // submissions immediately unlock module materials even before OSCE scheduling.
+  const examIdsToCheck = Array.from(
+    new Set(
+      [pretestExam?.id, postTestExam?.id].filter(
+        (id): id is number => typeof id === "number" && id > 0
+      )
+    )
+  );
+  if (examIdsToCheck.length > 0) {
+    const myResultsOutcomes = await Promise.allSettled(
+      examIdsToCheck.map((id) => getMyExamResults(id))
+    );
+    for (const outcome of myResultsOutcomes) {
+      if (outcome.status !== "fulfilled") continue;
+      for (const r of outcome.value) {
+        if (r.stage === "PRE_TEST") {
+          pretestScore = pretestScore ?? Math.round(r.percentage);
+          pretestCompletedAt = pretestCompletedAt ?? (r.submittedAt || "submitted");
+        } else if (r.stage === "POST_TEST") {
+          postTestScore = postTestScore ?? Math.round(r.percentage);
+          postTestCompletedAt = postTestCompletedAt ?? (r.submittedAt || "submitted");
+        }
+      }
+    }
+  }
 
   if (assessmentsOutcome.status === "fulfilled") {
     const assessmentsList = extractList(assessmentsOutcome.value);

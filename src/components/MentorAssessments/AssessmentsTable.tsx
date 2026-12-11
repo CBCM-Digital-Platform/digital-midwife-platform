@@ -144,13 +144,29 @@ export function AssessmentsTable({
                                     <StatusBadge a={a} />
                                 </td>
                                 <td className="px-6 py-4 text-right">
-                                    <Link
-                                        href={`/my-assessments/${a.id}`}
-                                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#194611] hover:underline"
-                                    >
-                                        <span>Evaluate</span>
-                                        <span>→</span>
-                                    </Link>
+                                    <div className="inline-flex items-center justify-end gap-3">
+                                        {["PENDING", "DRAFT", "IN_REVIEW"].includes(a.status) && (
+                                            <Link
+                                                href={`/sessions?${new URLSearchParams({
+                                                    schedule: "1",
+                                                    fromAssessment: "1",
+                                                    assessmentId: String(a.id),
+                                                    menteeId: String(a.menteeId),
+                                                    goals: `Practical OSCE Assessment: ${a.type}`,
+                                                }).toString()}`}
+                                                className="inline-flex items-center gap-1 text-xs font-medium text-gray-600 hover:text-[#194611] hover:underline"
+                                            >
+                                                <span>Schedule Session</span>
+                                            </Link>
+                                        )}
+                                        <Link
+                                            href={`/my-assessments/${a.id}`}
+                                            className="inline-flex items-center gap-1 text-xs font-semibold text-[#194611] hover:underline"
+                                        >
+                                            <span>Evaluate</span>
+                                            <span>→</span>
+                                        </Link>
+                                    </div>
                                 </td>
                             </tr>
                         ))

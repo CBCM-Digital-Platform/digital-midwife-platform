@@ -2,69 +2,92 @@ import Link from "next/link";
 import type { ResumeTarget } from "@/types/mentee-dashboard";
 
 export function HeroBanner({
-    displayName,
-    resume,
+  displayName,
+  resume,
 }: {
-    displayName: string;
-    resume: ResumeTarget | null;
+  displayName: string;
+  resume: ResumeTarget | null;
 }) {
-    const firstName = displayName.trim().split(/\s+/)[0] || displayName;
+  const firstName = displayName.trim().split(/\s+/)[0] || displayName;
 
-    return (
-        <section className="rounded-2xl bg-gradient-to-br from-[#194611] to-[#2F5D2A] p-6 text-white shadow-sm sm:p-8">
-            <div className="flex flex-wrap items-start justify-between gap-6">
-                <div className="min-w-0 max-w-2xl">
-                    {resume && (
-                        <p className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold">
-                            <span className="h-1.5 w-1.5 rounded-full bg-[#FDD028]" />
-                            Active Clinical Pathway • Chapter {resume.chapterNumber} of {resume.chaptersTotal}
-                        </p>
-                    )}
+  return (
+    <section className="rounded-2xl bg-gradient-to-br from-[#194611] to-[#2F5D2A] p-6 text-white shadow-sm sm:p-8">
+      <div className="flex flex-wrap items-start justify-between gap-6">
+        <div className="min-w-0 flex-1 max-w-2xl">
+          {resume && (
+            <p className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#FDD028]" />
+              {resume.chapterTitle} • Area {resume.chapterNumber} of {resume.chaptersTotal}
+            </p>
+          )}
 
-                    <h1 className="mt-3 text-3xl font-bold tracking-tight">Welcome back, {firstName}!</h1>
+          <h1 className="mt-3 text-3xl font-bold tracking-tight">
+            Welcome back, {firstName}!
+          </h1>
 
-                    <p className="mt-2 text-sm text-white/80">
-                        {resume
-                            ? `You are currently completing Chapter ${resume.chapterNumber}: ${resume.chapterTitle}.${resume.verificationPending ? " Your next competency verification is pending." : ""
-                            }`
-                            : "You have no lesson in progress right now. Open your chapters to pick the next one."}
-                    </p>
+          <p className="mt-2 text-sm text-white/80">
+            {resume
+              ? `Currently taking "${resume.moduleTitle}". Continue below to complete your resources and assessments.`
+              : "Explore your assigned learning modules below or check back when your mentor grants you module access."}
+          </p>
 
-                    {resume && (
-                        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-black/20 px-4 py-3">
-                            <div className="min-w-0">
-                                <p className="text-[10px] font-semibold uppercase tracking-wide text-[#FDD028]">
-                                    Next up in Module {resume.moduleNumber}
-                                </p>
-                                <p className="text-sm font-semibold">
-                                    Lesson {resume.lessonNumber}: {resume.lessonTitle} ({resume.progressPct}% Complete)
-                                </p>
-                            </div>
-                            <span className="shrink-0 rounded bg-white/10 px-2.5 py-1 text-xs">
-                                Est. ~{resume.minutesLeft} min left
-                            </span>
-                        </div>
-                    )}
+          {resume && (
+            <div className="mt-5 space-y-2.5 rounded-xl bg-black/25 px-4 py-3.5 border border-white/10">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-[#FDD028]">
+                    Currently Taking in {resume.moduleTitle}
+                  </p>
+                  <p className="mt-0.5 truncate text-sm font-semibold text-white">
+                    {resume.lessonTitle}
+                  </p>
                 </div>
 
-                <div className="flex w-full flex-col gap-2 sm:w-52">
-                    {/* TODO: deep-link to the lesson once the lesson player exists */}
-                    {resume && (
-                        <Link
-                            href="/learning"
-                            className="rounded-lg bg-[#FDD028] px-5 py-3 text-center text-sm font-bold text-gray-900 hover:bg-[#f0c41f]"
-                        >
-                            Resume Lesson
-                        </Link>
-                    )}
-                    <Link
-                        href="/learning"
-                        className="rounded-lg bg-white/10 px-5 py-3 text-center text-sm font-semibold text-white hover:bg-white/20"
-                    >
-                        View All Chapters
-                    </Link>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="rounded-full bg-[#FDD028] px-2.5 py-0.5 text-xs font-bold text-gray-900">
+                    {resume.progressPct}%
+                  </span>
+                  {resume.minutesLeft > 0 && (
+                    <span className="rounded bg-white/10 px-2 py-0.5 text-xs text-white/90">
+                      ~{resume.minutesLeft} min
+                    </span>
+                  )}
                 </div>
+              </div>
+
+              <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#FDD028] transition-all"
+                  style={{ width: `${Math.min(100, Math.max(0, resume.progressPct))}%` }}
+                />
+              </div>
+
+              <p className="text-[11px] text-white/75">
+                {resume.lessonsTotal > 0
+                  ? `${resume.lessonsDone} of ${resume.lessonsTotal} resources completed in this module`
+                  : "Module progress synced with learning pathway"}
+              </p>
             </div>
-        </section>
-    );
+          )}
+        </div>
+
+        <div className="flex w-full flex-col gap-2 sm:w-52">
+          {resume && (
+            <Link
+              href={resume.href || "/learning/modules"}
+              className="rounded-lg bg-[#FDD028] px-5 py-3 text-center text-sm font-bold text-gray-900 hover:bg-[#f0c41f]"
+            >
+              Continue Resource
+            </Link>
+          )}
+          <Link
+            href="/learning/modules"
+            className="rounded-lg bg-white/10 px-5 py-3 text-center text-sm font-semibold text-white hover:bg-white/20"
+          >
+            View All Modules
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
 }

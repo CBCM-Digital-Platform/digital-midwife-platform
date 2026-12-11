@@ -10,7 +10,7 @@ export default async function MyAssessmentDetailPage({
 }) {
   const { id } = await params;
   if (!id || id === "new") {
-    redirect("/my-assessments/new");
+    redirect("/my-assessments");
   }
 
   // Fetch assessment details from real backend endpoint

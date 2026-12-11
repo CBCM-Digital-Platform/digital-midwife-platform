@@ -40,10 +40,21 @@ import {
 } from "@/services/sessions.service";
 import { cn } from "@/lib/utils";
 
+interface InitialScheduleRequest {
+    open: boolean;
+    fromAssessment?: boolean;
+    assessmentId?: string;
+    menteeId?: string;
+    mode?: SessionMode;
+    clinicalSetting?: string;
+    sessionGoals?: string;
+}
+
 interface SessionsViewProps {
     initialSessions: ClinicalSession[];
     mentees: MyMentee[];
     loadError?: string | null;
+    initialScheduleRequest?: InitialScheduleRequest;
 }
 
 type TabFilter = "ALL" | "SCHEDULED" | "IN_PROGRESS" | "COMPLETED";
@@ -72,14 +83,21 @@ function getDefaultScheduleTime(): string {
     return toLocalDateTimeInput(new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString());
 }
 
-export function SessionsView({ initialSessions, mentees, loadError = null }: SessionsViewProps) {
+export function SessionsView({
+    initialSessions,
+    mentees,
+    loadError = null,
+    initialScheduleRequest,
+}: SessionsViewProps) {
     const router = useRouter();
     const [sessions, setSessions] = useState<ClinicalSession[]>(initialSessions);
     const [tab, setTab] = useState<TabFilter>("ALL");
     const [search, setSearch] = useState("");
 
     // Schedule Modal
-    const [isScheduleOpen, setIsScheduleOpen] = useState(false);
+    const [isScheduleOpen, setIsScheduleOpen] = useState(
+        Boolean(initialScheduleRequest?.open)
+    );
     const [editingSession, setEditingSession] = useState<ClinicalSession | null>(null);
     const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
     const assignmentOptions = useMemo(
@@ -92,14 +110,31 @@ export function SessionsView({ initialSessions, mentees, loadError = null }: Ses
             ),
         [mentees]
     );
-    const [selectedAssignmentId, setSelectedAssignmentId] = useState(
-        assignmentOptions[0]?.assignmentId ?? ""
+    const [selectedAssignmentId, setSelectedAssignmentId] = useState(() => {
+        if (initialScheduleRequest?.menteeId) {
+            const matched = assignmentOptions.find(
+                (opt) => String(opt.mentee.id) === String(initialScheduleRequest.menteeId)
+            );
+            if (matched) return matched.assignmentId;
+        }
+        return assignmentOptions[0]?.assignmentId ?? "";
+    });
+    const [mode, setMode] = useState<SessionMode>(
+        initialScheduleRequest?.mode ?? "in_person"
     );
-    const [mode, setMode] = useState<SessionMode>("in_person");
-    const [scheduledAt, setScheduledAt] = useState("");
+    const [scheduledAt, setScheduledAt] = useState(() =>
+        initialScheduleRequest?.open ? getDefaultScheduleTime() : ""
+    );
     const [durationMinutes, setDurationMinutes] = useState(45);
-    const [clinicalSetting, setClinicalSetting] = useState("Labor & Delivery Ward");
-    const [sessionGoals, setSessionGoals] = useState("");
+    const [clinicalSetting, setClinicalSetting] = useState(
+        initialScheduleRequest?.clinicalSetting ||
+            (initialScheduleRequest?.mode === "virtual"
+                ? "Tele-mentorship Video Room"
+                : "Labor & Delivery Ward")
+    );
+    const [sessionGoals, setSessionGoals] = useState(
+        initialScheduleRequest?.sessionGoals ?? ""
+    );
     const [isScheduling, setIsScheduling] = useState(false);
     const [scheduleError, setScheduleError] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
@@ -212,6 +247,16 @@ export function SessionsView({ initialSessions, mentees, loadError = null }: Ses
             setIsScheduleOpen(false);
             setEditingSession(null);
             if (!editingSession) setSessionGoals("");
+
+            if (!editingSession && initialScheduleRequest?.fromAssessment) {
+                const backParams = new URLSearchParams({ scheduled: "1" });
+                if (initialScheduleRequest.assessmentId) {
+                    backParams.set("assessmentId", initialScheduleRequest.assessmentId);
+                }
+                router.push(`/my-assessments?${backParams.toString()}`);
+                router.refresh();
+                return;
+            }
         } catch (err) {
             console.error("Failed to schedule session:", err);
             setScheduleError(err instanceof Error ? err.message : "Failed to schedule session. Please try again.");
@@ -581,6 +626,11 @@ export function SessionsView({ initialSessions, mentees, loadError = null }: Ses
                         </div>
 
                         <form onSubmit={handleCreateSession} className="space-y-4">
+                            {initialScheduleRequest?.fromAssessment && !editingSession && (
+                                <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+                                    Scheduling session for your new Practical Assessment{initialScheduleRequest.assessmentId ? ` (#${initialScheduleRequest.assessmentId})` : ""}. After creating this session, you will return to your Assessments list.
+                                </div>
+                            )}
                             {scheduleError && (
                                 <div className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
                                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />

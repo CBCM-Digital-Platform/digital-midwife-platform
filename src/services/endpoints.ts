@@ -37,6 +37,8 @@ export const ENDPOINTS = {
     PRE_TEST_SCORES: (id: string | number) => `/api/v1/assessments/${id}/pre-test-scores`,
     POST_TEST_SCORE: (id: string | number) => `/api/v1/assessments/${id}/post-test-score`,
     SYNC_CRITERIA: (id: string | number) => `/api/v1/assessments/${id}/sync-criteria`,
+    PRACTICAL_CHECKLIST: (id: string | number) => `/api/v1/assessments/${id}/practical-checklist`,
+    PRACTICAL_EVALUATION: (id: string | number) => `/api/v1/assessments/${id}/practical-evaluation`,
     CERTIFICATE_ELIGIBILITY: (id: string | number) => `/api/v1/assessments/${id}/certificate-eligibility`,
     PASSING_RULES: "/api/v1/assessment-passing-rules",
     PASSING_RULE: (id: string | number) => `/api/v1/assessment-passing-rules/${id}`,
@@ -44,6 +46,8 @@ export const ENDPOINTS = {
   PRACTICAL_CHECKLISTS: {
     BASE: "/api/v1/practical-checklists",
     DETAIL: (id: string | number) => `/api/v1/practical-checklists/${id}`,
+    PUBLISH: (id: string | number) => `/api/v1/practical-checklists/${id}/publish`,
+    ARCHIVE: (id: string | number) => `/api/v1/practical-checklists/${id}/archive`,
   },
   EXAMS: {
     BASE: "/api/v1/exams",
@@ -52,6 +56,14 @@ export const ENDPOINTS = {
     PUBLISH: (examId: string | number) => `/api/v1/exams/${examId}/publish`,
     AUTHORIZE: (examId: string | number) => `/api/v1/exams/${examId}/authorize`,
     IMPORT: "/api/v1/exams/import",
+    ANSWER_KEY: (examId: string | number, stage: "PRE_TEST" | "POST_TEST") =>
+      `/api/v1/exams/${examId}/${stage}/answer-key`,
+    SUBMIT: (examId: string | number) => `/api/v1/exams/${examId}/submit`,
+    MY_RESULTS: (examId: string | number) => `/api/v1/exams/${examId}/my-results`,
+    POST_TEST_ACCESS: (examId: string | number, menteeId: string | number) =>
+      `/api/v1/exams/${examId}/mentees/${menteeId}/post-test-access`,
+    GRANT_POST_TEST_ACCESS: (examId: string | number, menteeId: string | number) =>
+      `/api/v1/exams/${examId}/mentees/${menteeId}/grant-post-test-access`,
   },
   MESSAGES: {
     CONVERSATIONS: "/api/v1/messages/conversations",
@@ -144,6 +156,8 @@ export const ENDPOINTS = {
     MY_MODULE_CONFIRM_COMPLETION: (moduleId: string | number) =>
       `/api/v1/learning/my/modules/${moduleId}/confirm-completion`,
     RESOURCES_BY_MODULE: (moduleId: string | number) => `/api/v1/resources?module_id=${moduleId}`,
+    MODULE_MENTEE_ACCESS: (moduleId: string | number, menteeId: string | number) =>
+      `/api/v1/learning/modules/${moduleId}/mentees/${menteeId}/access`,
     RESOURCE_ASSIGNMENT: (moduleId: string | number, resourceId: string | number) =>
       `/api/v1/learning/modules/${moduleId}/resources/${resourceId}/assignments`,
     REVOKE_RESOURCE_ASSIGNMENT: (assignmentId: string | number) =>

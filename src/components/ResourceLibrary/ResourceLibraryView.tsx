@@ -79,7 +79,7 @@ function normalizeResource(raw: any, starredIds: Set<string>): Resource {
         ).replace(/\/+$/, "");
         const base = baseUrl.endsWith("/api/v1") ? baseUrl : `${baseUrl}/api/v1`;
         if (id) {
-            url = `${base}/hierarchical-resources/${id}/content`;
+            url = `${base}/resources/${id}/content`;
         } else if (fileId) {
             url = `${base}/uploads/${fileId}/content`;
         } else {

@@ -1,7 +1,7 @@
 import { getSessions } from "@/services/sessions.service";
 import { getMyMentees } from "@/services/my-mentees.service";
 import { SessionsView } from "@/components/Sessions/SessionsView";
-import type { ClinicalSession } from "@/types/clinical-session";
+import type { ClinicalSession, SessionMode } from "@/types/clinical-session";
 import type { MyMentee } from "@/types/my-mentee";
 
 export const metadata = {
@@ -9,7 +9,35 @@ export const metadata = {
     description: "Manage, observe, and document clinical preceptor encounters with assigned midwives.",
 };
 
-export default async function SessionsPage() {
+function firstQueryValue(
+    val: string | string[] | undefined
+): string | undefined {
+    return Array.isArray(val) ? val[0] : val;
+}
+
+export default async function SessionsPage({
+    searchParams,
+}: {
+    searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
+    const resolvedSearchParams = searchParams ? await searchParams : {};
+    const scheduleFlag = firstQueryValue(resolvedSearchParams.schedule);
+    const modeParam = firstQueryValue(resolvedSearchParams.mode);
+    const fromAssessmentParam = firstQueryValue(resolvedSearchParams.fromAssessment);
+    const assessmentIdParam = firstQueryValue(resolvedSearchParams.assessmentId);
+    const initialScheduleRequest =
+        scheduleFlag === "1" || scheduleFlag === "true"
+            ? {
+                  open: true,
+                  fromAssessment: fromAssessmentParam === "1" || fromAssessmentParam === "true",
+                  assessmentId: assessmentIdParam,
+                  menteeId: firstQueryValue(resolvedSearchParams.menteeId),
+                  mode: (modeParam === "virtual" ? "virtual" : "in_person") as SessionMode,
+                  clinicalSetting: firstQueryValue(resolvedSearchParams.setting),
+                  sessionGoals: firstQueryValue(resolvedSearchParams.goals),
+              }
+            : undefined;
+
     let sessions: ClinicalSession[] = [];
     let loadError: string | null = null;
     let mentees: MyMentee[] = [];
@@ -42,6 +70,7 @@ export default async function SessionsPage() {
             initialSessions={sessions}
             mentees={mentees}
             loadError={loadError}
+            initialScheduleRequest={initialScheduleRequest}
         />
     );
 }

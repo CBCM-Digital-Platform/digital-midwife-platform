@@ -12,6 +12,8 @@ import {
   MenteeDashboardView,
 } from "@/components/Dashboard";
 
+export const dynamic = "force-dynamic";
+
 export default async function DashboardPage() {
   const session = await getServerSession(authOptions);
   const rawRole = ((session?.user as any)?.role || "").toLowerCase();

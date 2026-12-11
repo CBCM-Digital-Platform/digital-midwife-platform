@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import {
     CheckCircle2,
     Download,
@@ -297,13 +296,6 @@ export function MyMenteesView({
                         <Download className="h-4 w-4" />
                         Export Roster
                     </button>
-                    <Link
-                        href="/my-assessments/new"
-                        className="flex items-center gap-2 rounded-lg bg-[#194611] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0f2f0b] transition shadow-xs"
-                    >
-                        <UserPlus className="h-4 w-4" />
-                        New Assessment
-                    </Link>
                 </div>
             </div>
 

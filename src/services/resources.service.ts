@@ -614,6 +614,24 @@ export async function downloadAssignedResource(resourceId: string | number): Pro
   return apiClient.getBlob(ENDPOINTS.LEARNING.MY_RESOURCE_CONTENT(resourceId));
 }
 
+export function openBlobInNewTab(blob: Blob): void {
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+}
+
+/** Opens a protected uploaded file in a new tab using Bearer authentication. */
+export async function openUploadedFileInNewTab(
+  fileId: string | number
+): Promise<void> {
+  const blob = await apiClient.getBlob(ENDPOINTS.UPLOADS.CONTENT(fileId));
+  openBlobInNewTab(blob);
+}
+
 /** Opens a protected resource file in a new tab using the current user's token. */
 export async function openResourceInNewTab(
   resourceId: string | number,
@@ -623,37 +641,83 @@ export async function openResourceInNewTab(
   try {
     blob = await apiClient.getBlob(ENDPOINTS.RESOURCES.CONTENT(resourceId));
   } catch (err: unknown) {
-    const status = (err as { status?: number })?.status;
-    if (status === 404 && fileId) {
+    let resolvedFileId: string | number | undefined = fileId;
+    let externalUrl: string | undefined;
+
+    if (!resolvedFileId) {
       try {
-        blob = await apiClient.getBlob(ENDPOINTS.UPLOADS.CONTENT(fileId));
+        const metaRes = await apiClient.get<Record<string, unknown>>(
+          ENDPOINTS.RESOURCES.DETAIL(resourceId)
+        );
+        const rawMeta =
+          (metaRes?.data as Record<string, unknown> | undefined)?.resource ??
+          metaRes?.data ??
+          metaRes;
+        const metaRec =
+          rawMeta && typeof rawMeta === "object"
+            ? (rawMeta as Record<string, unknown>)
+            : {};
+        const fileRec =
+          metaRec.file && typeof metaRec.file === "object"
+            ? (metaRec.file as Record<string, unknown>)
+            : {};
+        resolvedFileId =
+          (metaRec.file_id as string | number | undefined) ??
+          (metaRec.fileId as string | number | undefined) ??
+          (fileRec.id as string | number | undefined);
+        if (
+          typeof metaRec.url === "string" &&
+          /^https?:\/\//i.test(metaRec.url) &&
+          !metaRec.url.includes("/api/v1/")
+        ) {
+          externalUrl = metaRec.url;
+        }
+      } catch {
+        // Ignore metadata lookup failure and surface primary/fallback error
+      }
+    }
+
+    if (resolvedFileId) {
+      try {
+        blob = await apiClient.getBlob(ENDPOINTS.UPLOADS.CONTENT(resolvedFileId));
       } catch (uploadErr: unknown) {
+        if (externalUrl) {
+          window.open(externalUrl, "_blank", "noopener,noreferrer");
+          return;
+        }
         const msg =
           uploadErr instanceof Error
             ? uploadErr.message
-            : "The requested file was not found.";
+            : err instanceof Error
+              ? err.message
+              : "The requested file could not be read.";
+        const status = (uploadErr as { status?: number })?.status;
+        if (status === 404) {
+          throw new Error(
+            `${msg} The underlying file is missing from server storage (older uploads on ephemeral hosting may require re-uploading).`
+          );
+        }
+        throw new Error(
+          `${msg} (Backend storage could not read this file via /resources/${resourceId}/content or /uploads/${resolvedFileId}/content.)`
+        );
+      }
+    } else if (externalUrl) {
+      window.open(externalUrl, "_blank", "noopener,noreferrer");
+      return;
+    } else {
+      const msg =
+        err instanceof Error ? err.message : "The requested file was not found.";
+      const status = (err as { status?: number })?.status;
+      if (status === 404) {
         throw new Error(
           `${msg} The underlying file is missing from server storage (older uploads on ephemeral hosting may require re-uploading).`
         );
       }
-    } else if (status === 404) {
-      const msg =
-        err instanceof Error ? err.message : "The requested file was not found.";
-      throw new Error(
-        `${msg} The underlying file is missing from server storage (older uploads on ephemeral hosting may require re-uploading).`
-      );
-    } else {
-      throw err;
+      throw new Error(msg);
     }
   }
 
-  const objectUrl = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = objectUrl;
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+  openBlobInNewTab(blob);
 }
 
 /**

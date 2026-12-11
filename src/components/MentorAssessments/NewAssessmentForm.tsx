@@ -1,14 +1,19 @@
 "use client";
 
-import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ClipboardList, Paperclip, Upload, X } from "lucide-react";
+import { ClipboardCheck, ClipboardList, Loader2, Paperclip, Upload, X } from "lucide-react";
 import type { MyMentee } from "@/types/my-mentee";
 import type { AssessmentTypeOption } from "@/types/mentor-assessment";
 import { createAssessment } from "@/services/mentor-assessments.service";
+import {
+    getPracticalChecklistById,
+    getPracticalChecklists,
+    type PracticalChecklist,
+} from "@/services/practical-checklists.service";
 import { MenteeAvatar } from "@/components/MyMentees/MenteeParts";
 import { Field, inputClass } from "@/components/Settings/FormField";
 import {
@@ -59,6 +64,9 @@ export function NewAssessmentForm({ mentees, types, initialMenteeId, loadError =
     const [files, setFiles] = useState<File[]>([]);
     const [fileError, setFileError] = useState<string | null>(null);
     const [serverError, setServerError] = useState<string | null>(null);
+    const [openChecklistAfterCreate, setOpenChecklistAfterCreate] = useState(false);
+    const [areaChecklists, setAreaChecklists] = useState<PracticalChecklist[]>([]);
+    const [isLoadingAreaChecklists, setIsLoadingAreaChecklists] = useState(false);
 
     const {
         control,
@@ -78,6 +86,41 @@ export function NewAssessmentForm({ mentees, types, initialMenteeId, loadError =
     const selectedThematicAreaId = useWatch({ control, name: "thematicAreaId" });
     const selected = mentees.find((m) => m.id === selectedMenteeId);
     const selectedType = types.find((type) => type.id === selectedThematicAreaId);
+
+    useEffect(() => {
+        const areaIdNum = Number(selectedThematicAreaId);
+        if (!selectedThematicAreaId || !Number.isInteger(areaIdNum) || areaIdNum < 1) {
+            return;
+        }
+        let isMounted = true;
+        (async () => {
+            try {
+                setIsLoadingAreaChecklists(true);
+                const list = await getPracticalChecklists({
+                    thematic_area_id: areaIdNum,
+                    status: "published",
+                });
+                const detailed = await Promise.all(
+                    list.map(async (chk) => {
+                        if (chk.items.length > 0) return chk;
+                        try {
+                            return await getPracticalChecklistById(chk.id);
+                        } catch {
+                            return chk;
+                        }
+                    })
+                );
+                if (isMounted) setAreaChecklists(detailed);
+            } catch {
+                if (isMounted) setAreaChecklists([]);
+            } finally {
+                if (isMounted) setIsLoadingAreaChecklists(false);
+            }
+        })();
+        return () => {
+            isMounted = false;
+        };
+    }, [selectedThematicAreaId]);
 
     const onPickFiles = (e: ChangeEvent<HTMLInputElement>) => {
         const picked = Array.from(e.target.files ?? []);
@@ -115,10 +158,15 @@ export function NewAssessmentForm({ mentees, types, initialMenteeId, loadError =
     const onSubmit = async (values: AssessmentFormValues) => {
         setServerError(null);
         try {
-            await createAssessment(
+            const created = await createAssessment(
                 { ...values, thematicAreaName: selectedType?.name ?? "" },
                 files
             );
+            if (openChecklistAfterCreate) {
+                router.push(`/my-assessments/${created.id}`);
+                router.refresh();
+                return;
+            }
             const menteeName = mentees.find((m) => m.id === values.menteeId)?.name || "Mentee";
             router.push(
                 `/my-mentees?assignedMenteeId=${encodeURIComponent(values.menteeId)}&assignedType=${encodeURIComponent(selectedType?.name ?? "")}&menteeName=${encodeURIComponent(menteeName)}`
@@ -201,6 +249,50 @@ export function NewAssessmentForm({ mentees, types, initialMenteeId, loadError =
                         ))}
                     </select>
                 </Field>
+
+                {selectedThematicAreaId && (
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3.5 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 text-xs font-bold text-[#194611]">
+                                <ClipboardCheck className="h-4 w-4" />
+                                Practical OSCE Checklists from Super Admin
+                            </span>
+                            {isLoadingAreaChecklists && (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#194611]" />
+                            )}
+                        </div>
+                        {isLoadingAreaChecklists ? (
+                            <p className="text-xs text-gray-500">Checking published checklists...</p>
+                        ) : areaChecklists.length === 0 ? (
+                            <p className="text-xs text-gray-500">
+                                No published Super Admin practical checklists exist yet for this thematic area.
+                            </p>
+                        ) : (
+                            <div className="space-y-2">
+                                {areaChecklists.map((chk) => (
+                                    <div
+                                        key={chk.id}
+                                        className="rounded-lg border border-emerald-100 bg-white p-2.5 text-xs"
+                                    >
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="font-semibold text-gray-900">
+                                                {chk.title}
+                                            </span>
+                                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#194611]">
+                                                {chk.items.length} steps
+                                            </span>
+                                        </div>
+                                        {chk.procedure && (
+                                            <p className="text-[11px] text-gray-500 mt-0.5">
+                                                Procedure: {chk.procedure}
+                                            </p>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
             </Card>
 
             <Card icon={<Paperclip className="h-5 w-5" />} title="Materials & Feedback">
@@ -276,7 +368,7 @@ export function NewAssessmentForm({ mentees, types, initialMenteeId, loadError =
                 </p>
             )}
 
-            <div className="flex items-center justify-end gap-3">
+            <div className="flex flex-wrap items-center justify-end gap-3">
                 <Link
                     href="/my-assessments"
                     className="rounded-lg border border-gray-300 bg-white px-5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
@@ -285,10 +377,19 @@ export function NewAssessmentForm({ mentees, types, initialMenteeId, loadError =
                 </Link>
                 <button
                     type="submit"
+                    onClick={() => setOpenChecklistAfterCreate(false)}
+                    disabled={isSubmitting || mentees.length === 0 || types.length === 0 || Boolean(loadError)}
+                    className="rounded-lg border border-[#194611] bg-white px-5 py-2.5 text-sm font-semibold text-[#194611] hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                    {isSubmitting && !openChecklistAfterCreate ? "Creating..." : "Create Assessment"}
+                </button>
+                <button
+                    type="submit"
+                    onClick={() => setOpenChecklistAfterCreate(true)}
                     disabled={isSubmitting || mentees.length === 0 || types.length === 0 || Boolean(loadError)}
                     className="rounded-lg bg-[#194611] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0f2f0b] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                    {isSubmitting ? "Creating..." : "Create Assessment"}
+                    {isSubmitting && openChecklistAfterCreate ? "Creating..." : "Create & Evaluate Checklist"}
                 </button>
             </div>
         </form>

@@ -2,12 +2,21 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Plus, Search } from "lucide-react";
+import {
+    BookOpenCheck,
+    CheckCircle2,
+    ChevronRight,
+    ClipboardCheck,
+    Search,
+    X,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { MentorAssessment } from "@/types/mentor-assessment";
 import { AssessmentsTable, type SortKey, type SortState } from "./AssessmentsTable";
 import { AssessmentsPagination } from "./AssessmentsPagination";
 import { AssessmentDetailDialog } from "./AssessmentDetailDialog";
+import { TheoreticalExamsPanel } from "./TheoreticalExamsPanel";
+import { PracticalAssessmentFlow } from "./PracticalAssessmentFlow";
 
 type Tab = "ALL" | "PENDING" | "COMPLETED";
 const PENDING_STATUSES = new Set(["PENDING", "DRAFT", "IN_REVIEW", "NEEDS_REVIEW"]);
@@ -17,19 +26,26 @@ const PAGE_SIZE = 8; // 24 entries = 3 pages, like the design
 export function AssessmentsView({
     assessments: initialAssessments,
     loadError = null,
+    initialNotice = null,
 }: {
     assessments: MentorAssessment[];
     loadError?: string | null;
+    initialNotice?: { text: string; assessmentId: string } | null;
 }) {
     const [assessments, setAssessments] = useState<MentorAssessment[]>(initialAssessments);
+    const [activeSection, setActiveSection] = useState<"overview" | "theoretical" | "practical">("overview");
     const [tab, setTab] = useState<Tab>("ALL");
     const [search, setSearch] = useState("");
     const [sort, setSort] = useState<SortState>(null);
     const [page, setPage] = useState(1);
 
-    // Detail dialog state
+    // Detail dialog & creation banner state
     const [selectedAssessment, setSelectedAssessment] = useState<MentorAssessment | null>(null);
     const [isDetailOpen, setIsDetailOpen] = useState(false);
+    const [creationNotice, setCreationNotice] = useState<{
+        text: string;
+        assessmentId: string;
+    } | null>(initialNotice);
 
     const pendingCount = useMemo(
         () => assessments.filter((assessment) => PENDING_STATUSES.has(assessment.status)).length,
@@ -73,7 +89,23 @@ export function AssessmentsView({
 
     const handleAssessmentUpdated = (updated: MentorAssessment) => {
         setSelectedAssessment(updated);
-        setAssessments((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+        setAssessments((prev) => {
+            const exists = prev.some((a) => a.id === updated.id);
+            return exists
+                ? prev.map((a) => (a.id === updated.id ? updated : a))
+                : [updated, ...prev];
+        });
+    };
+
+    const handleAssessmentCreated = (created: MentorAssessment, message: string) => {
+        setAssessments((prev) => [
+            created,
+            ...prev.filter((a) => String(a.id) !== String(created.id)),
+        ]);
+        setCreationNotice({ text: message, assessmentId: String(created.id) });
+        setTab("ALL");
+        setPage(1);
+        setActiveSection("overview");
     };
 
     const tabs: { id: Tab; label: string }[] = [
@@ -82,13 +114,56 @@ export function AssessmentsView({
         { id: "COMPLETED", label: "Completed" },
     ];
 
+    if (activeSection === "theoretical") {
+        return (
+            <div className="mx-auto max-w-6xl">
+                <TheoreticalExamsPanel onBack={() => setActiveSection("overview")} />
+            </div>
+        );
+    }
+
+    if (activeSection === "practical") {
+        return (
+            <div className="mx-auto max-w-6xl">
+                <PracticalAssessmentFlow
+                    onBack={() => setActiveSection("overview")}
+                    onAssessmentCreated={handleAssessmentCreated}
+                />
+            </div>
+        );
+    }
+
     return (
         <div className="mx-auto max-w-6xl space-y-6">
+            {creationNotice && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-950">
+                    <span className="flex items-center gap-2">
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-[#194611]" />
+                        <span>{creationNotice.text}</span>
+                    </span>
+                    <div className="flex items-center gap-3">
+                        <Link
+                            href={`/my-assessments/${creationNotice.assessmentId}`}
+                            className="font-bold text-[#194611] hover:underline"
+                        >
+                            Evaluate Now →
+                        </Link>
+                        <button
+                            type="button"
+                            onClick={() => setCreationNotice(null)}
+                            className="rounded p-1 text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                            aria-label="Dismiss notice"
+                        >
+                            <X className="h-3.5 w-3.5" />
+                        </button>
+                    </div>
+                </div>
+            )}
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div>
                     <h1 className="text-3xl font-bold tracking-tight text-[#194611]">Assessments</h1>
                     <p className="mt-1 max-w-md text-sm text-gray-600">
-                        Review and manage mentee evaluations and clinical competencies.
+                        Choose Theoretical Exams (Pre &amp; Post) or Practical OSCE Assessments under your thematic areas.
                     </p>
                 </div>
 
@@ -111,14 +186,58 @@ export function AssessmentsView({
                             className="w-44 bg-transparent text-sm outline-none placeholder:text-gray-400"
                         />
                     </label>
-                    <Link
-                        href="/my-assessments/new"
-                        className="flex items-center gap-2 rounded-lg bg-[#194611] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0f2f0b] transition shadow-xs"
-                    >
-                        <Plus className="h-4 w-4" />
-                        New Assessment
-                    </Link>
                 </div>
+            </div>
+
+            {/* 2 Primary Assessment Options */}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <button
+                    type="button"
+                    onClick={() => setActiveSection("theoretical")}
+                    className="group rounded-2xl border border-gray-200 bg-white p-6 text-left shadow-xs transition hover:border-[#194611] hover:shadow-md cursor-pointer flex items-start justify-between gap-4"
+                >
+                    <div className="space-y-2">
+                        <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-800 border border-amber-200">
+                            <BookOpenCheck className="h-5 w-5" />
+                        </span>
+                        <div>
+                            <h2 className="text-lg font-bold text-gray-900 group-hover:text-[#194611]">
+                                Theoretical Exam
+                            </h2>
+                            <p className="mt-1 text-xs text-gray-600 leading-relaxed">
+                                View Pre-Exams &amp; Post-Exams under your thematic areas and grant mentee access once they finish the module resources.
+                            </p>
+                        </div>
+                        <span className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-[#194611]">
+                            Manage Pre &amp; Post Exam Access
+                            <ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                        </span>
+                    </div>
+                </button>
+
+                <button
+                    type="button"
+                    onClick={() => setActiveSection("practical")}
+                    className="group rounded-2xl border border-gray-200 bg-white p-6 text-left shadow-xs transition hover:border-[#194611] hover:shadow-md cursor-pointer flex items-start justify-between gap-4"
+                >
+                    <div className="space-y-2">
+                        <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-[#194611] border border-emerald-200">
+                            <ClipboardCheck className="h-5 w-5" />
+                        </span>
+                        <div>
+                            <h2 className="text-lg font-bold text-gray-900 group-hover:text-[#194611]">
+                                Practical Assessment
+                            </h2>
+                            <p className="mt-1 text-xs text-gray-600 leading-relaxed">
+                                Open modules by thematic area, choose a clinical topic, and evaluate mentees using the Super Admin OSCE checklist.
+                            </p>
+                        </div>
+                        <span className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-[#194611]">
+                            Open Modules &amp; Checklists
+                            <ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                        </span>
+                    </div>
+                </button>
             </div>
 
             <div role="tablist" className="flex gap-6 border-b border-gray-200">

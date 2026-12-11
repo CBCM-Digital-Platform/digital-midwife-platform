@@ -73,6 +73,37 @@ export interface ImportExamCsvResult extends ExamSummary {
   optionsPerQuestion: number;
 }
 
+export interface ExamAnswerKeyQuestion {
+  questionId: number;
+  text: string;
+  order: number;
+  marks: number;
+  correctOptionId: number | null;
+  correctAnswerLabel?: string | null;
+  correctAnswerText?: string | null;
+  options: ExamOption[];
+}
+
+export interface ExamAnswerKeyPayload {
+  examId: number;
+  stage: ExamStage;
+  questions: ExamAnswerKeyQuestion[];
+}
+
+export interface ExamSubmissionAnswer {
+  questionId: number;
+  optionId: number;
+}
+
+export interface ExamStageResult {
+  examId?: number;
+  stage: ExamStage;
+  earnedMarks: number;
+  totalMarks: number;
+  percentage: number;
+  submittedAt: string;
+}
+
 type RawRecord = Record<string, unknown>;
 
 function asRecord(value: unknown): RawRecord {
@@ -111,8 +142,19 @@ function asBoolean(value: unknown): boolean {
 }
 
 function unwrapData(payload: unknown): unknown {
-  const rec = asRecord(payload);
-  return rec.data !== undefined ? rec.data : payload;
+  let current = payload;
+  for (let i = 0; i < 3; i++) {
+    if (Array.isArray(current) || current === null || typeof current !== "object") {
+      return current;
+    }
+    const rec = current as RawRecord;
+    if (rec.data !== undefined && rec.data !== current) {
+      current = rec.data;
+      continue;
+    }
+    break;
+  }
+  return current;
 }
 
 function normalizeStage(value: unknown): ExamStage {
@@ -120,27 +162,171 @@ function normalizeStage(value: unknown): ExamStage {
   return raw === "POST_TEST" || raw.includes("POST") ? "POST_TEST" : "PRE_TEST";
 }
 
+function normalizeOptionLabel(raw: unknown, fallbackIdx: number): string {
+  const s = asString(raw);
+  if (!s) return String.fromCharCode(65 + fallbackIdx);
+  const upper = s.trim().toUpperCase();
+  const optionPrefix = upper.match(/^OPTION[_\s-]*([A-Z0-9]+)$/);
+  if (optionPrefix) return optionPrefix[1];
+  return upper;
+}
+
+function mergeQuestionSource(entry: RawRecord): RawRecord {
+  const nestedQ = asRecord(entry.question);
+  if (Object.keys(nestedQ).length === 0) return entry;
+  const merged: RawRecord = { ...nestedQ };
+  for (const [k, v] of Object.entries(entry)) {
+    if (v !== undefined && v !== null) {
+      merged[k] = v;
+    }
+  }
+  return merged;
+}
+
+function tryParseJson(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+    (trimmed.startsWith("{") && trimmed.endsWith("}"))
+  ) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
 function normalizeOptions(rawQuestion: RawRecord): ExamOption[] {
-  return asArray(rawQuestion.options)
-    .map((opt, idx) => ({
-      id: parsePositiveInt(opt.id) ?? idx + 1,
-      label: (asString(opt.label ?? opt.option_key) ?? String.fromCharCode(65 + idx)).toUpperCase(),
-      text: asString(opt.text ?? opt.option_text) ?? "",
-    }))
-    .filter((opt) => opt.text.length > 0);
+  const candidateRaw =
+    rawQuestion.options ??
+    rawQuestion.choices ??
+    rawQuestion.questionOptions ??
+    rawQuestion.question_options ??
+    rawQuestion.examOptions ??
+    rawQuestion.exam_options ??
+    rawQuestion.examQuestionOptions ??
+    rawQuestion.exam_question_options ??
+    rawQuestion.answerOptions ??
+    rawQuestion.answer_options ??
+    rawQuestion.optionItems ??
+    rawQuestion.option_items ??
+    rawQuestion.answers;
+
+  const candidate = tryParseJson(candidateRaw);
+
+  if (Array.isArray(candidate)) {
+    return candidate
+      .map((item, idx): ExamOption | null => {
+        if (typeof item === "string") {
+          const text = item.trim();
+          return text ? { id: idx + 1, label: String.fromCharCode(65 + idx), text } : null;
+        }
+        const opt = asRecord(item);
+        const label = normalizeOptionLabel(
+          opt.label ?? opt.option_key ?? opt.optionKey ?? opt.key ?? opt.code ?? opt.letter,
+          idx
+        );
+        const text =
+          asString(
+            opt.text ??
+              opt.option_text ??
+              opt.optionText ??
+              opt.content ??
+              opt.value ??
+              opt.title ??
+              opt.body ??
+              opt.name ??
+              opt.answer ??
+              opt.answerText ??
+              opt.answer_text ??
+              opt.choice ??
+              opt.choiceText ??
+              opt.choice_text ??
+              opt.option ??
+              opt.description
+          ) ?? "";
+        if (!text && !asString(opt.label ?? opt.option_key ?? opt.optionKey)) {
+          return null;
+        }
+        return {
+          id: parsePositiveInt(opt.id ?? opt.optionId ?? opt.option_id) ?? idx + 1,
+          label,
+          text,
+        };
+      })
+      .filter((opt): opt is ExamOption => opt !== null);
+  }
+
+  // Handle dictionary/object map like { A: "...", B: "..." } or { option_a: "...", ... }
+  if (candidate && typeof candidate === "object") {
+    const objEntries = Object.entries(candidate as Record<string, unknown>);
+    const mapped = objEntries
+      .map(([k, v], idx): ExamOption | null => {
+        const text = asString(v);
+        if (!text) return null;
+        return {
+          id: idx + 1,
+          label: normalizeOptionLabel(k, idx),
+          text,
+        };
+      })
+      .filter((opt): opt is ExamOption => opt !== null);
+    if (mapped.length > 0) return mapped;
+  }
+
+  // Fallback for flat option_a..option_e / choice_a..choice_d / a..e schemas
+  const flatPairs: Array<[string, unknown]> = [
+    ["A", rawQuestion.option_a ?? rawQuestion.optionA ?? rawQuestion.choice_a ?? rawQuestion.choiceA ?? rawQuestion.a],
+    ["B", rawQuestion.option_b ?? rawQuestion.optionB ?? rawQuestion.choice_b ?? rawQuestion.choiceB ?? rawQuestion.b],
+    ["C", rawQuestion.option_c ?? rawQuestion.optionC ?? rawQuestion.choice_c ?? rawQuestion.choiceC ?? rawQuestion.c],
+    ["D", rawQuestion.option_d ?? rawQuestion.optionD ?? rawQuestion.choice_d ?? rawQuestion.choiceD ?? rawQuestion.d],
+    ["E", rawQuestion.option_e ?? rawQuestion.optionE ?? rawQuestion.choice_e ?? rawQuestion.choiceE ?? rawQuestion.e],
+  ];
+  return flatPairs
+    .map(([label, val], idx) => {
+      const text = asString(val);
+      return text ? { id: idx + 1, label, text } : null;
+    })
+    .filter((opt): opt is ExamOption => opt !== null);
+}
+
+function extractQuestionText(raw: RawRecord): string {
+  const nestedQ = asRecord(raw.question);
+  return (
+    asString(
+      raw.text ??
+        raw.prompt ??
+        raw.questionText ??
+        raw.question_text ??
+        (typeof raw.question === "string" ? raw.question : null) ??
+        nestedQ.text ??
+        nestedQ.prompt ??
+        raw.title
+    ) ?? ""
+  );
 }
 
 function normalizeQuestions(rawQuestions: unknown): ExamQuestion[] {
   return asArray(rawQuestions)
-    .map((q, idx) => ({
-      id: parsePositiveInt(q.id) ?? idx + 1,
-      text: asString(q.text ?? q.prompt ?? q.questionText ?? q.question_text) ?? "",
-      type: asString(q.type) ?? undefined,
-      order: asNumber(q.order ?? q.orderNumber) ?? idx + 1,
-      marks: asNumber(q.marks) ?? 1,
-      options: normalizeOptions(q),
-    }))
-    .filter((q) => q.text.length > 0 && q.options.length > 0)
+    .map((entry, idx) => {
+      const source = mergeQuestionSource(entry);
+      const text = extractQuestionText(source);
+      return {
+        id:
+          parsePositiveInt(
+            source.id ?? source.questionId ?? source.question_id ?? source.examQuestionId
+          ) ?? idx + 1,
+        text,
+        type: asString(source.type) ?? undefined,
+        order: asNumber(source.order ?? source.orderNumber ?? source.order_number) ?? idx + 1,
+        marks: asNumber(source.marks) ?? 1,
+        options: normalizeOptions(source),
+      };
+    })
+    .filter((q) => q.text.length > 0)
     .sort((a, b) => a.order - b.order);
 }
 
@@ -149,7 +335,7 @@ function normalizeExamSummary(rawPayload: unknown): ExamSummary | null {
   const id = parsePositiveInt(raw.id ?? raw.examId ?? raw.exam_id);
   if (!id) return null;
 
-  const thematicObj = asRecord(raw.thematicArea);
+  const thematicObj = asRecord(raw.thematicArea ?? raw.thematic_area);
   const cycleObj = asRecord(raw.cycle);
 
   return {
@@ -170,7 +356,7 @@ function normalizeExamSummary(rawPayload: unknown): ExamSummary | null {
 
 /**
  * GET /api/v1/exams
- * Lists examinations for Super Admin or Facility Admin.
+ * Lists examinations (Admin / Facility Admin scope).
  */
 export async function listExams(): Promise<ExamSummary[]> {
   const res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.BASE);
@@ -202,7 +388,21 @@ export async function getExam(examId: string | number): Promise<ExamDetail> {
     throw new Error("Examination record not found.");
   }
   const rec = asRecord(data);
-  const questions = normalizeQuestions(rec.questions);
+  const questionSet = asRecord(rec.questionSet ?? rec.question_set);
+  const questionSetsArr = asArray(rec.questionSets ?? rec.question_sets);
+  const matchingStageSet =
+    questionSetsArr.find((s) => normalizeStage(s.stage) === summary.stage) ??
+    questionSetsArr[0];
+  const rawQuestions = Array.isArray(rec.questions)
+    ? rec.questions
+    : Array.isArray(questionSet.questions)
+      ? questionSet.questions
+      : Array.isArray(matchingStageSet?.questions)
+        ? matchingStageSet.questions
+        : Array.isArray(rec.items)
+          ? rec.items
+          : [];
+  const questions = normalizeQuestions(rawQuestions);
   return {
     ...summary,
     totalQuestions: summary.totalQuestions || questions.length,
@@ -211,6 +411,23 @@ export async function getExam(examId: string | number): Promise<ExamDetail> {
 }
 
 export const getExamDetails = getExam;
+
+/**
+ * DELETE /api/v1/exams/{examId}
+ * Super Admin only. Deletes an examination when it has no submission history.
+ */
+export async function deleteExam(examId: string | number): Promise<{ examId: number; deleted: boolean }> {
+  const numericId = parsePositiveInt(examId);
+  if (!numericId) {
+    throw new Error("Invalid examination ID.");
+  }
+  const res = await apiClient.delete<unknown>(ENDPOINTS.EXAMS.DETAIL(numericId));
+  const data = asRecord(unwrapData(res));
+  return {
+    examId: parsePositiveInt(data.examId) ?? numericId,
+    deleted: data.deleted === undefined ? true : Boolean(data.deleted),
+  };
+}
 
 /**
  * GET /api/v1/exams/questions?stage=PRE_TEST|POST_TEST&cycle_id=...&thematic_area_id=...
@@ -236,9 +453,7 @@ export async function getExamQuestions(params: {
   const questions = normalizeQuestions(data.questions);
   return {
     id,
-    title:
-      asString(data.title) ??
-      (params.stage === "PRE_TEST" ? "Baseline Pre-Examination" : "Comprehensive Post-Examination"),
+    title: asString(data.title) ?? `Examination #${id}`,
     stage: normalizeStage(data.stage ?? params.stage),
     cycleId: parsePositiveInt(data.cycleId ?? data.cycle_id) ?? params.cycleId,
     thematicAreaId:
@@ -251,15 +466,20 @@ export async function getExamQuestions(params: {
 }
 
 /**
- * POST /api/v1/exams/{examId}/publish
- * Super Admin only. Marks an imported examination as published.
+ * POST /api/v1/exams/{examId}/publish?stage=PRE_TEST|POST_TEST
+ * Super Admin only. Publishes the latest question set for the selected stage.
  */
-export async function publishExam(examId: string | number): Promise<ExamSummary> {
+export async function publishExam(
+  examId: string | number,
+  stage: ExamStage
+): Promise<ExamSummary> {
   const numericId = parsePositiveInt(examId);
   if (!numericId) {
     throw new Error("Invalid examination ID.");
   }
-  const res = await apiClient.post<unknown>(ENDPOINTS.EXAMS.PUBLISH(numericId));
+  const res = await apiClient.post<unknown>(ENDPOINTS.EXAMS.PUBLISH(numericId), undefined, {
+    params: { stage },
+  });
   const summary = normalizeExamSummary(unwrapData(res));
   if (!summary) {
     throw new Error("Failed to parse published examination response.");
@@ -268,15 +488,20 @@ export async function publishExam(examId: string | number): Promise<ExamSummary>
 }
 
 /**
- * POST /api/v1/exams/{examId}/authorize
- * Super Admin only. Authorizes an imported examination for mentee access.
+ * POST /api/v1/exams/{examId}/authorize?stage=PRE_TEST|POST_TEST
+ * Super Admin only. Authorizes the latest question set for the selected stage.
  */
-export async function authorizeExam(examId: string | number): Promise<ExamSummary> {
+export async function authorizeExam(
+  examId: string | number,
+  stage: ExamStage
+): Promise<ExamSummary> {
   const numericId = parsePositiveInt(examId);
   if (!numericId) {
     throw new Error("Invalid examination ID.");
   }
-  const res = await apiClient.post<unknown>(ENDPOINTS.EXAMS.AUTHORIZE(numericId));
+  const res = await apiClient.post<unknown>(ENDPOINTS.EXAMS.AUTHORIZE(numericId), undefined, {
+    params: { stage },
+  });
   const summary = normalizeExamSummary(unwrapData(res));
   if (!summary) {
     throw new Error("Failed to parse authorized examination response.");
@@ -323,140 +548,353 @@ export async function importExamFromCsv(input: ImportExamCsvInput): Promise<Impo
 }
 
 /**
- * GET /api/v1/cycles
- * Fetches available mentorship cycles for selecting exam import targets.
+ * GET /api/v1/exams/{examId}/{stage}/answer-key
+ * Retrieves the stage-specific Exam Answer Key.
  */
-export async function listExamCycles(): Promise<ExamCycleOption[]> {
-  const res = await apiClient.get<unknown>(ENDPOINTS.CYCLES.BASE);
+export async function getExamAnswerKey(
+  examId: string | number,
+  stage: ExamStage
+): Promise<ExamAnswerKeyPayload> {
+  const numericId = parsePositiveInt(examId);
+  if (!numericId) {
+    throw new Error("Invalid examination ID.");
+  }
+  const res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.ANSWER_KEY(numericId, stage));
   const unwrapped = unwrapData(res);
-  const unwrappedRec = asRecord(unwrapped);
-  const rawList = Array.isArray(unwrapped)
+  const data = asRecord(unwrapped);
+  const nestedQuestionSet = asRecord(data.questionSet ?? data.question_set);
+  const rawList: unknown[] = Array.isArray(unwrapped)
     ? unwrapped
-    : Array.isArray(unwrappedRec.items)
-      ? unwrappedRec.items
-      : Array.isArray(unwrappedRec.cycles)
-        ? unwrappedRec.cycles
-        : Array.isArray(unwrappedRec.data)
-          ? unwrappedRec.data
-          : [];
+    : Array.isArray(data.questions)
+      ? data.questions
+      : Array.isArray(data.answers)
+        ? data.answers
+        : Array.isArray(data.answerKey)
+          ? data.answerKey
+          : Array.isArray(data.answer_key)
+            ? data.answer_key
+            : Array.isArray(nestedQuestionSet.questions)
+              ? nestedQuestionSet.questions
+              : Array.isArray(data.items)
+                ? data.items
+                : Array.isArray(data.rows)
+                  ? data.rows
+                  : Array.isArray(data.results)
+                    ? data.results
+                    : [];
 
-  return rawList.reduce<ExamCycleOption[]>((acc, entry) => {
-    const rec = asRecord(entry);
-    const id = parsePositiveInt(rec.id ?? rec._id);
-    if (!id) return acc;
-    const status = asString(rec.status);
-    acc.push({
-      id,
-      name: asString(rec.name) ?? asString(rec.title) ?? `Cycle #${id}`,
-      ...(status ? { status } : {}),
-    });
-    return acc;
-  }, []);
-}
+  const questions: ExamAnswerKeyQuestion[] = rawList
+    .map((entry, idx): ExamAnswerKeyQuestion => {
+      const source = mergeQuestionSource(asRecord(entry));
+      const qId =
+        parsePositiveInt(
+          source.questionId ??
+            source.question_id ??
+            source.examQuestionId ??
+            source.exam_question_id ??
+            source.id
+        ) ?? idx + 1;
+      const options = normalizeOptions(source);
+      const correctObj = asRecord(
+        source.correctOption ?? source.correct_option ?? source.answer
+      );
+      const explicitCorrectId = parsePositiveInt(
+        source.correctOptionId ??
+          source.correct_option_id ??
+          source.correctAnswerId ??
+          source.correct_answer_id ??
+          source.optionId ??
+          source.option_id ??
+          source.answerOptionId ??
+          source.answer_option_id ??
+          correctObj.id ??
+          correctObj.optionId ??
+          correctObj.option_id ??
+          (typeof source.correctOption === "number" ? source.correctOption : null)
+      );
+      const rawLabelCandidate =
+        source.correctAnswer ??
+        source.correct_answer ??
+        source.correctLabel ??
+        source.correct_label ??
+        source.correctKey ??
+        source.correct_key ??
+        source.answerKey ??
+        source.answer_key ??
+        correctObj.label ??
+        correctObj.option_key ??
+        correctObj.optionKey ??
+        (typeof source.correctOption === "string" ? source.correctOption : null) ??
+        (typeof source.answer === "string" ? source.answer : null);
+      const rawAnswerString = asString(rawLabelCandidate);
+      const normalizedLabel = rawAnswerString
+        ? normalizeOptionLabel(rawAnswerString, 0)
+        : null;
+      const explicitLabel =
+        normalizedLabel && /^[A-E]$/.test(normalizedLabel) ? normalizedLabel : null;
 
-/**
- * Resolves the explicit cycle ID or selects the first active mentorship cycle from the backend.
- */
-export async function resolveActiveCycleId(preferredCycleId?: number | string | null): Promise<number> {
-  const explicitId = parsePositiveInt(preferredCycleId);
-  if (explicitId) {
-    return explicitId;
+      const explicitAnswerText =
+        asString(
+          correctObj.text ??
+            correctObj.option_text ??
+            correctObj.optionText ??
+            source.correctAnswerText ??
+            source.correct_answer_text
+        ) ??
+        (rawAnswerString && !/^[A-E]$/i.test(rawAnswerString) && !/^option[_\s-]*[a-e]$/i.test(rawAnswerString)
+          ? rawAnswerString
+          : null);
+
+      const matchedByLabel = explicitLabel
+        ? options.find((opt) => opt.label === explicitLabel)?.id ?? null
+        : null;
+      const matchedByText =
+        !matchedByLabel && explicitAnswerText
+          ? options.find(
+              (opt) => opt.text.toLowerCase() === explicitAnswerText.toLowerCase()
+            )?.id ?? null
+          : null;
+      const rawOptionList = asArray(
+        source.options ?? source.choices ?? source.questionOptions ?? source.answers
+      );
+      const flaggedOption = rawOptionList.find((opt) =>
+        asBoolean(opt.isCorrect ?? opt.is_correct ?? opt.correct)
+      );
+      const flaggedCorrectId = flaggedOption
+        ? parsePositiveInt(flaggedOption.id ?? flaggedOption.optionId ?? flaggedOption.option_id)
+        : null;
+      const resolvedCorrectId =
+        explicitCorrectId ?? matchedByLabel ?? matchedByText ?? flaggedCorrectId;
+      const resolvedOpt = resolvedCorrectId
+        ? options.find((o) => o.id === resolvedCorrectId)
+        : null;
+
+      return {
+        questionId: qId,
+        text: extractQuestionText(source) || `Question #${qId}`,
+        order: asNumber(source.order ?? source.orderNumber ?? source.order_number) ?? idx + 1,
+        marks: asNumber(source.marks) ?? 1,
+        correctOptionId: resolvedCorrectId,
+        correctAnswerLabel: resolvedOpt?.label ?? explicitLabel ?? null,
+        correctAnswerText: resolvedOpt?.text ?? explicitAnswerText ?? null,
+        options,
+      };
+    })
+    .sort((a, b) => a.order - b.order);
+
+  // Fallback if endpoint returned a dictionary map like { correctAnswers: { "101": 1002 } }
+  if (questions.length === 0) {
+    const dict = asRecord(data.correctAnswers ?? data.correct_answers ?? data.answerKey ?? data.answers);
+    for (const [key, val] of Object.entries(dict)) {
+      const qId = parsePositiveInt(key);
+      if (!qId) continue;
+      const optId = parsePositiveInt(val);
+      const valStr = asString(val);
+      const lbl = valStr ? normalizeOptionLabel(valStr, 0) : null;
+      questions.push({
+        questionId: qId,
+        text: `Question #${qId}`,
+        order: questions.length + 1,
+        marks: 1,
+        correctOptionId: optId ?? null,
+        correctAnswerLabel: lbl && /^[A-E]$/.test(lbl) ? lbl : null,
+        correctAnswerText: !optId && valStr && !/^[A-E]$/i.test(valStr) ? valStr : null,
+        options: [],
+      });
+    }
   }
 
-  const cycles = await listExamCycles();
-  if (cycles.length === 0) {
-    throw new Error(
-      "No mentorship cycles exist yet. Please create an active Mentorship Cycle before uploading an examination CSV."
-    );
-  }
-
-  const active = cycles.find(
-    (c) => String(c.status || "").toLowerCase() === "active"
-  );
-  return (active ?? cycles[0]).id;
-}
-
-/**
- * High-level helper: Imports a single CSV containing both questions and answer keys,
- * creating, publishing, and authorizing both PRE_TEST and POST_TEST stages for the thematic area & cycle.
- */
-export async function importUnifiedCourseExam(
-  file: File,
-  meta: {
-    title: string;
-    description?: string;
-    thematic_area_id: number;
-    cycle_id?: number;
-  }
-): Promise<{ preTest?: ImportExamCsvResult; postTest?: ImportExamCsvResult; cycleId: number; message: string }> {
-  const resolvedAreaId = parsePositiveInt(meta.thematic_area_id);
-  if (!resolvedAreaId) {
-    throw new Error("Please select a valid Thematic Area / Module before uploading an examination.");
-  }
-
-  const cycleId = await resolveActiveCycleId(meta.cycle_id);
-  const results: {
-    preTest?: ImportExamCsvResult;
-    postTest?: ImportExamCsvResult;
-    cycleId: number;
-    message: string;
-  } = {
-    cycleId,
-    message: "Exam imported successfully",
+  return {
+    examId: parsePositiveInt(data.examId ?? data.exam_id) ?? numericId,
+    stage: normalizeStage(data.stage ?? stage),
+    questions,
   };
-
-  const preRes = await importExamFromCsv({
-    title: `${meta.title} - Pre-Test`,
-    description: meta.description,
-    stage: "PRE_TEST",
-    thematicAreaId: resolvedAreaId,
-    cycleId,
-    file,
-  });
-  results.preTest = preRes;
-
-  if (preRes?.id) {
-    await publishExam(preRes.id).catch((e) => console.warn("Failed to auto-publish pre-test:", e));
-    await authorizeExam(preRes.id).catch((e) => console.warn("Failed to auto-authorize pre-test:", e));
-  }
-
-  const postRes = await importExamFromCsv({
-    title: `${meta.title} - Post-Test`,
-    description: meta.description,
-    stage: "POST_TEST",
-    thematicAreaId: resolvedAreaId,
-    cycleId,
-    file,
-  });
-  results.postTest = postRes;
-
-  if (postRes?.id) {
-    await publishExam(postRes.id).catch((e) => console.warn("Failed to auto-publish post-test:", e));
-    await authorizeExam(postRes.id).catch((e) => console.warn("Failed to auto-authorize post-test:", e));
-  }
-
-  results.message = `Successfully imported and activated Course Examination (${preRes.totalQuestions || "multiple"} questions).`;
-  return results;
 }
 
 /**
- * Generates and triggers download of a standardized CSV template for clinical examinations.
+ * PUT /api/v1/exams/{examId}/{stage}/answer-key
+ * Replaces correct answers for a stage question set.
  */
-export function downloadSampleExamCsv(): void {
-  const sampleCsvContent = `question,option_a,option_b,option_c,option_d,correct_answer,marks
-"What is the first-line uterotonic recommended for Active Management of Third Stage of Labor (AMTSL)?","Oxytocin 10 IU IM","Misoprostol 800 mcg sublingual","Methylergonovine 0.2 mg IM","Tranexamic Acid 1g IV","A",1
-"During neonatal resuscitation, at what heart rate should chest compressions be initiated?","Heart rate below 100 bpm","Heart rate below 60 bpm despite 30 seconds of effective ventilation","Heart rate below 80 bpm","Heart rate below 40 bpm","B",1
-"Which severe feature indicates immediate magnesium sulfate administration in pre-eclampsia?","Diastolic BP 85 mmHg","Trace proteinuria","Systolic BP >= 160 mmHg or intractable severe headache","Serum creatinine 0.8 mg/dL","C",1
-"What is the recommended ratio of chest compressions to ventilations in newborn resuscitation?","3 compressions to 1 ventilation (3:1)","15 compressions to 2 ventilations (15:2)","30 compressions to 2 ventilations (30:2)","5 compressions to 1 ventilation (5:1)","A",1
-"What is the WHO-recommended dose and route of magnesium sulfate loading dose for eclampsia?","4g IV over 10-15 minutes plus 10g IM (5g in each buttock)","2g IV push","10g IV infusion over 1 hour","5g IM single dose","A",1`;
+export async function updateExamAnswerKey(
+  examId: string | number,
+  stage: ExamStage,
+  answers: Array<{ questionId: number; correctOptionId: number }>
+): Promise<unknown> {
+  const numericId = parsePositiveInt(examId);
+  if (!numericId) {
+    throw new Error("Invalid examination ID.");
+  }
+  return apiClient.put<unknown>(ENDPOINTS.EXAMS.ANSWER_KEY(numericId, stage), {
+    answers,
+  });
+}
 
-  const blob = new Blob([sampleCsvContent], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.setAttribute("href", url);
-  link.setAttribute("download", "clinical_exam_template.csv");
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+/**
+ * POST /api/v1/exams/{examId}/submit
+ * Submits the authenticated mentee's answers for PRE_TEST or POST_TEST.
+ */
+export async function submitExamStage(
+  examId: string | number,
+  stage: ExamStage,
+  answers: ExamSubmissionAnswer[]
+): Promise<ExamStageResult> {
+  const numericId = parsePositiveInt(examId);
+  if (!numericId) {
+    throw new Error("Invalid examination ID.");
+  }
+  if (!answers || answers.length === 0) {
+    throw new Error("Please select an answer before submitting.");
+  }
+  const res = await apiClient.post<unknown>(ENDPOINTS.EXAMS.SUBMIT(numericId), {
+    stage,
+    answers,
+  });
+  const data = asRecord(unwrapData(res));
+  return {
+    examId: parsePositiveInt(data.examId) ?? numericId,
+    stage: normalizeStage(data.stage ?? stage),
+    earnedMarks: asNumber(data.earnedMarks) ?? 0,
+    totalMarks: asNumber(data.totalMarks) ?? 0,
+    percentage: asNumber(data.percentage) ?? 0,
+    submittedAt: asString(data.submittedAt) ?? new Date().toISOString(),
+  };
+}
+
+/**
+ * GET /api/v1/exams/{examId}/my-results
+ * Retrieves the authenticated mentee's examination results.
+ */
+export async function getMyExamResults(
+  examId: string | number
+): Promise<ExamStageResult[]> {
+  const numericId = parsePositiveInt(examId);
+  if (!numericId) {
+    throw new Error("Invalid examination ID.");
+  }
+  const res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.MY_RESULTS(numericId));
+  const data = asRecord(unwrapData(res));
+  const resultsRaw = Array.isArray(data.results) ? data.results : [];
+  return resultsRaw.map((entry) => {
+    const r = asRecord(entry);
+    return {
+      examId: parsePositiveInt(data.examId) ?? numericId,
+      stage: normalizeStage(r.stage),
+      earnedMarks: asNumber(r.earnedMarks) ?? 0,
+      totalMarks: asNumber(r.totalMarks) ?? 0,
+      percentage: asNumber(r.percentage) ?? 0,
+      submittedAt: asString(r.submittedAt) ?? "",
+    };
+  });
+}
+
+export interface MenteePostTestAccessModuleStatus {
+  moduleId: number;
+  title: string;
+  required: boolean;
+  confirmed: boolean;
+  completed: boolean;
+  requiredResourceCount: number;
+  completedRequiredResources: number;
+}
+
+export interface MenteePostTestAccessStatus {
+  examId: number;
+  menteeId: number;
+  facilityId: number | null;
+  cycleId: number | null;
+  thematicAreaId: number | null;
+  preTestSubmitted: boolean;
+  requiredModules: {
+    complete: boolean;
+    requiredModuleCount: number;
+    completedRequiredModuleCount: number;
+    modules: MenteePostTestAccessModuleStatus[];
+  };
+  postTestPublished: boolean;
+  postTestAuthorized: boolean;
+  accessGranted: boolean;
+  grantedAt: string | null;
+  grantedByMentorId: number | null;
+  eligibleToGrant: boolean;
+}
+
+/**
+ * GET /api/v1/exams/{examId}/mentees/{menteeId}/post-test-access
+ * Reviews a mentee's PRE_TEST status and required module completion for POST_TEST unlocking.
+ */
+export async function getMenteePostTestAccessStatus(
+  examId: string | number,
+  menteeId: string | number
+): Promise<MenteePostTestAccessStatus> {
+  const numericExamId = parsePositiveInt(examId);
+  const numericMenteeId = parsePositiveInt(menteeId);
+  if (!numericExamId || !numericMenteeId) {
+    throw new Error("Invalid examination or mentee ID.");
+  }
+  const res = await apiClient.get<unknown>(
+    ENDPOINTS.EXAMS.POST_TEST_ACCESS(numericExamId, numericMenteeId)
+  );
+  const data = asRecord(unwrapData(res));
+  const reqMods = asRecord(data.requiredModules);
+  const modsList = asArray(reqMods.modules).map((m) => ({
+    moduleId: parsePositiveInt(m.moduleId) ?? 0,
+    title: asString(m.title) ?? "",
+    required: asBoolean(m.required),
+    confirmed: asBoolean(m.confirmed),
+    completed: asBoolean(m.completed),
+    requiredResourceCount: asNumber(m.requiredResourceCount) ?? 0,
+    completedRequiredResources: asNumber(m.completedRequiredResources) ?? 0,
+  }));
+
+  return {
+    examId: parsePositiveInt(data.examId) ?? numericExamId,
+    menteeId: parsePositiveInt(data.menteeId) ?? numericMenteeId,
+    facilityId: parsePositiveInt(data.facilityId),
+    cycleId: parsePositiveInt(data.cycleId),
+    thematicAreaId: parsePositiveInt(data.thematicAreaId),
+    preTestSubmitted: asBoolean(data.preTestSubmitted),
+    requiredModules: {
+      complete: asBoolean(reqMods.complete),
+      requiredModuleCount: asNumber(reqMods.requiredModuleCount) ?? modsList.length,
+      completedRequiredModuleCount:
+        asNumber(reqMods.completedRequiredModuleCount) ?? 0,
+      modules: modsList,
+    },
+    postTestPublished: asBoolean(data.postTestPublished),
+    postTestAuthorized: asBoolean(data.postTestAuthorized),
+    accessGranted: asBoolean(data.accessGranted),
+    grantedAt: asString(data.grantedAt),
+    grantedByMentorId: parsePositiveInt(data.grantedByMentorId),
+    eligibleToGrant: asBoolean(data.eligibleToGrant),
+  };
+}
+
+/**
+ * POST /api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access
+ * Grants an eligible mentee one-time access to take the POST_TEST exam.
+ */
+export async function grantMenteePostTestAccess(
+  examId: string | number,
+  menteeId: string | number
+): Promise<{
+  examId: number;
+  menteeId: number;
+  mentorId: number | null;
+  grantedAt: string | null;
+}> {
+  const numericExamId = parsePositiveInt(examId);
+  const numericMenteeId = parsePositiveInt(menteeId);
+  if (!numericExamId || !numericMenteeId) {
+    throw new Error("Invalid examination or mentee ID.");
+  }
+  const res = await apiClient.post<unknown>(
+    ENDPOINTS.EXAMS.GRANT_POST_TEST_ACCESS(numericExamId, numericMenteeId)
+  );
+  const data = asRecord(unwrapData(res));
+  return {
+    examId: parsePositiveInt(data.examId) ?? numericExamId,
+    menteeId: parsePositiveInt(data.menteeId) ?? numericMenteeId,
+    mentorId: parsePositiveInt(data.mentorId),
+    grantedAt: asString(data.grantedAt),
+  };
 }

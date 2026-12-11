@@ -4,6 +4,7 @@ import { HeroBanner } from "@/components/MenteeDashboard/HeroBanner";
 import { SummaryCards } from "@/components/MenteeDashboard/SummaryCards";
 import { CurriculumBreakdown } from "@/components/MenteeDashboard/CurriculumBreakdown";
 import { SidePanel } from "@/components/MenteeDashboard/SidePanel";
+import { ActivityAndSchedule } from "@/components/MenteeDashboard/ActivityAndSchedule";
 
 export interface MenteeDashboardViewProps {
   displayName: string;
@@ -19,8 +20,10 @@ export async function MenteeDashboardView({ displayName }: MenteeDashboardViewPr
       <SummaryCards
         summary={data.summary}
         modulePassRate={data.modulePassRate}
-        cpdHours={data.cpdHours}
-        cpdTarget={data.cpdTarget}
+        assessmentsPassed={data.assessmentsPassed}
+        assessmentsTotal={data.assessmentsTotal}
+        upcomingSessionsCount={data.upcomingSessionsCount}
+        completedSessionsCount={data.completedSessionsCount}
       />
 
       <div className="grid items-start gap-6 lg:grid-cols-[1fr_320px]">
@@ -32,18 +35,25 @@ export async function MenteeDashboardView({ displayName }: MenteeDashboardViewPr
         />
       </div>
 
+      <ActivityAndSchedule
+        recentActivities={data.recentActivities}
+        upcomingSessions={data.upcomingSessions}
+      />
+
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 pt-4 text-xs text-gray-500">
         <p>
-          © {new Date().getFullYear()} Center for Adolescent Girls Health • Midwifery & Obstetric
-          Clinical Education Program
+          © {new Date().getFullYear()} Digital Midwife Mentorship Platform
         </p>
         <div className="flex gap-4">
-          <Link href="/resources" className="hover:text-gray-800">
-            Clinical Protocols
+          <Link href="/learning/modules" className="hover:text-gray-800">
+            Learning Modules
           </Link>
-          {/* TODO: link the privacy policy and support hotline pages once they exist */}
-          <span>Privacy Policy</span>
-          <span>Support Hotline</span>
+          <Link href="/mentee/resources" className="hover:text-gray-800">
+            Resources
+          </Link>
+          <Link href="/assessments" className="hover:text-gray-800">
+            Assessments
+          </Link>
         </div>
       </footer>
     </div>

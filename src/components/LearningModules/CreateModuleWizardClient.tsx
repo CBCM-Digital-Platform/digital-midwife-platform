@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -30,12 +30,6 @@ import {
   detectBackendResourceType,
   createDocumentPdfFile,
 } from "@/services/resources.service";
-import {
-  importUnifiedCourseExam,
-  downloadSampleExamCsv,
-  listExamCycles,
-  type ExamCycleOption,
-} from "@/services/exams.service";
 import type { ThematicArea } from "@/types/thematic-area";
 import type { LearningMaterialCategory } from "@/types/resource";
 import {
@@ -58,12 +52,10 @@ import {
   BookOpen,
   Info,
   ExternalLink,
-  Award,
   Plus,
   Trash2,
   ShieldAlert,
   ClipboardCheck,
-  Download,
   CheckSquare,
   HelpCircle,
   SlidersHorizontal,
@@ -76,10 +68,7 @@ export type WizardMaterialCategory =
   | "PARTICIPANT_MANUAL"
   | "POWERPOINT_PRESENTATION"
   | "FACILITATOR_GUIDE"
-  | "EXAMINATION"
   | "PRACTICAL_ASSESSMENT";
-
-export type ExamSubcategory = "EXAM_QUESTIONS" | "ANSWER_KEY";
 
 export interface ChecklistRowItem {
   id: string;
@@ -165,26 +154,7 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
   // Step 2 Category Selector (Placed right at the very top of form 2)
   const [materialCategory, setMaterialCategory] =
     useState<WizardMaterialCategory>("PARTICIPANT_MANUAL");
-
-  // Examination Subcategory, Stage & Cycle
-  const [examSubcategory, setExamSubcategory] = useState<ExamSubcategory>("EXAM_QUESTIONS");
-  const [examinationStage, setExaminationStage] = useState<"PRETEST" | "POST_TEST">("PRETEST");
-  const [availableCycles, setAvailableCycles] = useState<ExamCycleOption[]>([]);
-  const [selectedCycleId, setSelectedCycleId] = useState<string>("");
   const [step2SubmitError, setStep2SubmitError] = useState<string | null>(null);
-
-  useEffect(() => {
-    listExamCycles()
-      .then((cyclesList) => {
-        if (Array.isArray(cyclesList) && cyclesList.length > 0) {
-          setAvailableCycles(cyclesList);
-          const preferred =
-            cyclesList.find((c) => String(c.status || "").toLowerCase() === "active") ?? cyclesList[0];
-          setSelectedCycleId((prev) => prev || String(preferred.id));
-        }
-      })
-      .catch(() => {});
-  }, []);
 
   // Practical Assessment Fields
   const [moduleTopicName, setModuleTopicName] = useState("");
@@ -244,8 +214,6 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
         return `${base} - Training Materials`;
       case "FACILITATOR_GUIDE":
         return `${base} - Facilitator Guide (Mentor Only)`;
-      case "EXAMINATION":
-        return `${base} - Course Examination`;
       case "PRACTICAL_ASSESSMENT":
         return `${base} - OSCE Practical Competency Checklist`;
       case "PARTICIPANT_MANUAL":
@@ -270,9 +238,6 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
     } else if (newCat === "FACILITATOR_GUIDE") {
       setMaterialType("pdf");
       setIsRequired(false); // Mentor only, not required for mentee completion
-    } else if (newCat === "EXAMINATION") {
-      setMaterialType("pdf");
-      setIsRequired(true);
     } else if (newCat === "PRACTICAL_ASSESSMENT") {
       setMaterialType("pdf");
       setIsRequired(true);
@@ -405,12 +370,7 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
       }
     } else {
       if (!selectedFile) {
-        if (materialCategory === "EXAMINATION") {
-          errors.fileOrUrl =
-            examSubcategory === "EXAM_QUESTIONS"
-              ? "Please upload the examination question bank CSV file."
-              : "Please upload the official answer key document.";
-        } else if (materialCategory === "POWERPOINT_PRESENTATION") {
+        if (materialCategory === "POWERPOINT_PRESENTATION") {
           errors.fileOrUrl = "Please upload a training file (slides, PDF, video, or audio) or switch to External Link.";
         } else {
           errors.fileOrUrl = "Please select or upload a file for this learning material.";
@@ -461,8 +421,6 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
   // Determine accepted file extensions
   const getAcceptedExtensions = (): string => {
     switch (materialCategory) {
-      case "EXAMINATION":
-        return ".csv,text/csv,application/vnd.ms-excel";
       case "POWERPOINT_PRESENTATION":
         return ".ppt,.pptx,.pdf,.mp4,.webm,.mov,.mp3,.wav,.m4a,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/pdf,video/*,audio/*";
       case "FACILITATOR_GUIDE":
@@ -610,37 +568,12 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
             : `Added "[OSCE] ${materialTitle.trim()}". Select another category or click Finish & Submit Module when ready.`,
         });
       } else {
-        // Examination CSV Import via dedicated exams backend API
-        if (materialCategory === "EXAMINATION" && selectedFile) {
-          if (
-            !selectedFile.name.toLowerCase().endsWith(".csv") &&
-            selectedFile.type !== "text/csv"
-          ) {
-            throw new Error("Examinations must be uploaded as CSV (.csv) files only.");
-          }
-          await importUnifiedCourseExam(selectedFile, {
-            title: materialTitle.trim(),
-            description: materialDescription.trim() || undefined,
-            thematic_area_id: Number(thematicAreaId) || 1,
-            cycle_id: selectedCycleId ? Number(selectedCycleId) : undefined,
-          });
-        }
-
         const isUsingTrainingLink =
           materialCategory === "POWERPOINT_PRESENTATION" && trainingUploadMethod === "link";
-        const isCsvExamUpload =
-          materialCategory === "EXAMINATION" &&
-          Boolean(selectedFile?.name?.toLowerCase().endsWith(".csv"));
 
         const resourceFile = isUsingTrainingLink
           ? undefined
-          : isCsvExamUpload
-            ? createDocumentPdfFile(`${materialTitle.trim()}_Summary`, [
-                `Course Examination: ${materialTitle.trim()}`,
-                `Module: ${createdModuleTitle || title.trim()}`,
-                `Imported CSV Bank: ${selectedFile?.name || "exam.csv"}`,
-              ])
-            : selectedFile || undefined;
+          : selectedFile || undefined;
 
         const effectiveType = isUsingTrainingLink
           ? "link"
@@ -655,7 +588,6 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
           order: addedMaterials.length + 1,
           isRequired: materialCategory !== "FACILITATOR_GUIDE",
           category: materialCategory as LearningMaterialCategory,
-          examinationStage: materialCategory === "EXAMINATION" ? examinationStage : undefined,
           thematicAreaId,
         };
 
@@ -1193,35 +1125,7 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
                         </div>
                       </div>
 
-                      {/* 4. EXAMINATION */}
-                      <div
-                        onClick={() => handleCategoryChange("EXAMINATION")}
-                        className={cn(
-                          "p-3.5 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between min-h-[120px] select-none",
-                          materialCategory === "EXAMINATION"
-                            ? "border-blue-600 bg-blue-50/60 shadow-xs ring-1 ring-blue-500/20"
-                            : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50/50"
-                        )}
-                      >
-                        <div className="flex items-center justify-between w-full">
-                          <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center">
-                            <Award className="w-4 h-4" />
-                          </div>
-                          {materialCategory === "EXAMINATION" && (
-                            <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                          )}
-                        </div>
-                        <div className="mt-2.5">
-                          <h4 className="text-xs font-bold text-gray-900 leading-snug">
-                            Examination
-                          </h4>
-                          <p className="text-[10px] text-gray-500 mt-0.5 leading-tight">
-                            Single CSV (Questions & Answers)
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* 5. PRACTICAL_ASSESSMENT (NEW) */}
+                      {/* 4. PRACTICAL_ASSESSMENT */}
                       <div
                         onClick={() => handleCategoryChange("PRACTICAL_ASSESSMENT")}
                         className={cn(
@@ -1253,54 +1157,6 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
 
                   {/* DYNAMIC FIELDS CONDITIONALLY RENDERED BASED ON SELECTED CATEGORY */}
                   <div className="pt-4 border-t border-gray-100 space-y-5">
-                    {/* CASE 1: EXAMINATION SPECIFIC CSV UPLOAD ARCHITECTURE */}
-                    {materialCategory === "EXAMINATION" && (
-                      <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 space-y-3">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                          <div className="flex items-center gap-2">
-                            <Award className="w-5 h-5 text-blue-700 shrink-0" />
-                            <div>
-                              <h4 className="text-xs font-bold text-blue-900 uppercase tracking-wide">
-                                Unified Examination (Single CSV File Only)
-                              </h4>
-                              <p className="text-[11px] text-blue-800 mt-0.5">
-                                Questions and answer keys are not separated—they must be uploaded in the same CSV file.
-                              </p>
-                            </div>
-                          </div>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={downloadSampleExamCsv}
-                            className="bg-white border-blue-300 text-blue-900 hover:bg-blue-50 text-xs h-7 self-start sm:self-auto shrink-0 shadow-2xs font-semibold"
-                          >
-                            <Download className="w-3.5 h-3.5 mr-1 text-blue-600" />
-                            Download CSV Template
-                          </Button>
-                        </div>
-
-                        <div className="p-3 bg-white/90 rounded-lg border border-blue-200 text-xs space-y-1.5">
-                          <div className="flex items-center justify-between">
-                            <span className="font-bold text-gray-800 text-[11px]">Required CSV Header Columns:</span>
-                            <span className="text-[10px] text-blue-600 font-medium">UTF-8 Format (.csv)</span>
-                          </div>
-                          <div className="flex flex-wrap gap-1 font-mono text-[10px] text-blue-900">
-                            <span className="px-1.5 py-0.5 bg-blue-50 rounded border border-blue-200">question</span>
-                            <span className="px-1.5 py-0.5 bg-blue-50 rounded border border-blue-200">option_a</span>
-                            <span className="px-1.5 py-0.5 bg-blue-50 rounded border border-blue-200">option_b</span>
-                            <span className="px-1.5 py-0.5 bg-blue-50 rounded border border-blue-200">option_c</span>
-                            <span className="px-1.5 py-0.5 bg-blue-50 rounded border border-blue-200">option_d</span>
-                            <span className="px-1.5 py-0.5 bg-emerald-50 rounded border border-emerald-300 text-emerald-800 font-bold">correct_answer</span>
-                            <span className="px-1.5 py-0.5 bg-blue-50 rounded border border-blue-200">marks</span>
-                          </div>
-                          <p className="text-[10px] text-gray-500 pt-0.5">
-                            Unified Pipeline: This single CSV will import questions and answer keys into the exams backend, powering both the Pre-Test and Post-Test.
-                          </p>
-                        </div>
-                      </div>
-                    )}
-
                     {/* CASE 2: FACILITATOR GUIDE MENTOR-ONLY WARNING BADGE */}
                     {materialCategory === "FACILITATOR_GUIDE" && (
                       <div className="flex items-start gap-2.5 p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs">
@@ -1441,10 +1297,7 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <label className="text-xs font-bold text-gray-800">
-                              {materialCategory === "EXAMINATION"
-                                ? "Examination Title"
-                                : "Material Title"}{" "}
-                              <span className="text-red-500">*</span>
+                              Material Title <span className="text-red-500">*</span>
                             </label>
                             {isMaterialTitleCustomized && (
                               <button
@@ -1504,30 +1357,20 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
                         <label
                           className={cn(
                             "flex items-center gap-2 text-xs text-gray-800 cursor-pointer pt-1",
-                            (materialCategory === "FACILITATOR_GUIDE" ||
-                              (materialCategory === "EXAMINATION" && examSubcategory === "ANSWER_KEY")) &&
+                            materialCategory === "FACILITATOR_GUIDE" &&
                               "opacity-60 cursor-not-allowed"
                           )}
                         >
                           <input
                             type="checkbox"
-                            checked={
-                              materialCategory === "FACILITATOR_GUIDE" ||
-                              (materialCategory === "EXAMINATION" && examSubcategory === "ANSWER_KEY")
-                                ? false
-                                : isRequired
-                            }
-                            disabled={
-                              materialCategory === "FACILITATOR_GUIDE" ||
-                              (materialCategory === "EXAMINATION" && examSubcategory === "ANSWER_KEY")
-                            }
+                            checked={materialCategory === "FACILITATOR_GUIDE" ? false : isRequired}
+                            disabled={materialCategory === "FACILITATOR_GUIDE"}
                             onChange={(e) => setIsRequired(e.target.checked)}
                             className="h-4 w-4 rounded border-gray-300 text-[#194611] focus:ring-[#194611]"
                           />
                           <span>
                             Required for mentee module completion{" "}
-                            {(materialCategory === "FACILITATOR_GUIDE" ||
-                              (materialCategory === "EXAMINATION" && examSubcategory === "ANSWER_KEY")) &&
+                            {materialCategory === "FACILITATOR_GUIDE" &&
                               "(Disabled for mentor-only resources)"}
                           </span>
                         </label>
@@ -1554,11 +1397,6 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
                     {materialCategory === "PRACTICAL_ASSESSMENT" ? (
                       <>
                         Continue to OSCE Checklist Builder
-                        <ArrowRight className="w-4 h-4 ml-2" />
-                      </>
-                    ) : materialCategory === "EXAMINATION" ? (
-                      <>
-                        Continue to Exam Setup / Upload
                         <ArrowRight className="w-4 h-4 ml-2" />
                       </>
                     ) : (
@@ -1598,8 +1436,6 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
                     <CardTitle className="text-lg font-bold text-[#194611]">
                       {materialCategory === "PRACTICAL_ASSESSMENT"
                         ? "OSCE Practical Checklist Builder"
-                        : materialCategory === "EXAMINATION"
-                        ? "Upload Examination CSV (Questions & Answer Key)"
                         : "Upload Training & Curriculum Media"}
                     </CardTitle>
                     <CardDescription className="text-xs text-gray-500 mt-0.5">
@@ -1801,162 +1637,6 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
                         <p className="text-[11px] text-gray-500">
                           Preceptors can reference this protocol SOP alongside the checklist during live observation.
                         </p>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* TAILORED VIEW 2: EXAMINATION (CSV QUESTIONS & ANSWER KEY IN SAME FILE) */}
-                  {materialCategory === "EXAMINATION" && (
-                    <div className="space-y-4">
-                      <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 text-blue-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-blue-900">
-                            <Award className="w-4 h-4 text-blue-700" />
-                            Unified Course Examination (CSV File Only)
-                          </div>
-                          <p className="text-xs text-blue-800 mt-0.5">
-                            Both questions and correct answer keys are contained within this single CSV file.
-                          </p>
-                        </div>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={downloadSampleExamCsv}
-                          className="bg-white border-blue-300 text-blue-900 hover:bg-blue-100 text-xs h-7 self-start sm:self-auto shrink-0 shadow-2xs font-semibold"
-                        >
-                          <Download className="w-3.5 h-3.5 mr-1 text-blue-600" />
-                          Download Sample CSV
-                        </Button>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg border border-blue-200 bg-white/80">
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-bold text-blue-950 block">
-                            Mentorship Cycle
-                          </label>
-                          <select
-                            value={selectedCycleId}
-                            onChange={(e) => setSelectedCycleId(e.target.value)}
-                            className="h-9 w-full rounded-md border border-blue-200 bg-white px-2.5 text-xs text-gray-900"
-                          >
-                            {availableCycles.length === 0 ? (
-                              <option value="">Auto-resolve active cycle</option>
-                            ) : (
-                              availableCycles.map((cycle) => (
-                                <option key={cycle.id} value={String(cycle.id)}>
-                                  {cycle.name} {cycle.status ? `(${cycle.status})` : ""}
-                                </option>
-                              ))
-                            )}
-                          </select>
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-bold text-blue-950 block">
-                            Resource Stage Label
-                          </label>
-                          <select
-                            value={examinationStage}
-                            onChange={(e) =>
-                              setExaminationStage(e.target.value as "PRETEST" | "POST_TEST")
-                            }
-                            className="h-9 w-full rounded-md border border-blue-200 bg-white px-2.5 text-xs text-gray-900"
-                          >
-                            <option value="PRETEST">Pre-Test (Baseline Assessment)</option>
-                            <option value="POST_TEST">Post-Test (Final Assessment)</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      {/* File Upload for Exam CSV Document */}
-                      <div className="space-y-2">
-                        <label className="text-xs font-bold text-gray-800">
-                          Upload Examination CSV (.csv only) <span className="text-red-500">*</span>
-                        </label>
-
-                        <input
-                          type="file"
-                          ref={fileInputRef}
-                          accept=".csv,text/csv,application/vnd.ms-excel"
-                          onChange={handleFileSelect}
-                          className="hidden"
-                        />
-
-                        {!selectedFile ? (
-                          <div
-                            onDragOver={handleDragOver}
-                            onDragLeave={handleDragLeave}
-                            onDrop={handleDrop}
-                            onClick={() => fileInputRef.current?.click()}
-                            className={cn(
-                              "border-2 border-dashed rounded-xl p-8 text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-3",
-                              isDragOver
-                                ? "border-blue-600 bg-blue-50/70 scale-[0.99]"
-                                : step2Errors.fileOrUrl
-                                ? "border-red-400 bg-red-50/20"
-                                : "border-gray-300 bg-gray-50/50 hover:bg-gray-100/60 hover:border-gray-400"
-                            )}
-                          >
-                            <div className="w-12 h-12 rounded-full bg-white shadow-xs border border-gray-200 flex items-center justify-center text-blue-700">
-                              <FileText className="w-6 h-6" />
-                            </div>
-                            <div>
-                              <p className="text-sm font-semibold text-gray-900">
-                                Click to select Examination CSV or drag and drop
-                              </p>
-                              <p className="text-xs text-gray-500 mt-1">
-                                Columns: question, option_a, option_b, option_c, option_d, correct_answer, marks
-                              </p>
-                            </div>
-                            <Badge variant="outline" className="text-[10px] bg-white text-blue-800 border-blue-200 font-mono">
-                              UTF-8 .CSV ONLY
-                            </Badge>
-                          </div>
-                        ) : (
-                          <div className="border border-blue-200 bg-blue-50/40 rounded-xl p-4 flex items-center justify-between gap-3 shadow-2xs">
-                            <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-10 h-10 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0 font-bold text-xs">
-                                CSV
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-sm font-bold text-gray-900 truncate">
-                                  {selectedFile.name}
-                                </p>
-                                <p className="text-xs text-gray-500">
-                                  {(selectedFile.size / 1024).toFixed(1)} KB • Examination CSV Ready
-                                </p>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => fileInputRef.current?.click()}
-                                className="h-8 text-xs border-gray-300"
-                              >
-                                Change
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => setSelectedFile(null)}
-                                className="h-8 w-8 text-gray-400 hover:text-red-600"
-                              >
-                                <X className="w-4 h-4" />
-                              </Button>
-                            </div>
-                          </div>
-                        )}
-
-                        {step2Errors.fileOrUrl && (
-                          <p className="text-red-500 text-xs flex items-center gap-1 mt-1 font-medium">
-                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                            {step2Errors.fileOrUrl}
-                          </p>
-                        )}
                       </div>
                     </div>
                   )}

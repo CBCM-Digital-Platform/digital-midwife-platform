@@ -24,18 +24,11 @@ import {
   createPracticalChecklist,
   type PracticalChecklistItem,
 } from "@/services/practical-checklists.service";
-import {
-  importUnifiedCourseExam,
-  downloadSampleExamCsv,
-  listExamCycles,
-  type ExamCycleOption,
-} from "@/services/exams.service";
 import type { LearningModule, ModuleContent } from "@/types/learning";
 import type {
   AdminResource,
   AdminResourceType,
   LearningMaterialCategory,
-  LearningExaminationStage,
 } from "@/types/resource";
 import {
   FileText,
@@ -47,7 +40,6 @@ import {
   AlertTriangle,
   BookOpen,
   ShieldAlert,
-  Award,
   ClipboardCheck,
   CheckCircle2,
   Lock,
@@ -56,7 +48,6 @@ import {
   Sparkles,
   Plus,
   Trash2,
-  Download,
   Layers,
   ExternalLink,
 } from "lucide-react";
@@ -66,10 +57,7 @@ export type WizardMaterialCategory =
   | "PARTICIPANT_MANUAL"
   | "POWERPOINT_PRESENTATION"
   | "FACILITATOR_GUIDE"
-  | "EXAMINATION"
   | "PRACTICAL_ASSESSMENT";
-
-export type ExamSubcategory = "EXAM_QUESTIONS" | "ANSWER_KEY";
 
 export interface ChecklistRowItem {
   id: string;
@@ -130,8 +118,6 @@ function getDefaultResourceTitle(cat: WizardMaterialCategory, modTitle?: string)
       return `${base} - Training Materials`;
     case "FACILITATOR_GUIDE":
       return `${base} - Facilitator Guide (Mentor Only)`;
-    case "EXAMINATION":
-      return `${base} - Course Examination`;
     case "PRACTICAL_ASSESSMENT":
       return `${base} - OSCE Practical Competency Checklist`;
     case "PARTICIPANT_MANUAL":
@@ -156,14 +142,8 @@ export function ResourceFormDialog({
   const [materialCategory, setMaterialCategory] =
     useState<WizardMaterialCategory>("PARTICIPANT_MANUAL");
 
-  // Examination Subcategory & Stage
-  const [examSubcategory, setExamSubcategory] = useState<ExamSubcategory>("EXAM_QUESTIONS");
-  const [examinationStage, setExaminationStage] = useState<"PRETEST" | "POST_TEST">("PRETEST");
-
-  // Modules, Cycles & Topics under the Module
+  // Modules & Topics under the Module
   const [availableModules, setAvailableModules] = useState<LearningModule[]>([]);
-  const [availableCycles, setAvailableCycles] = useState<ExamCycleOption[]>([]);
-  const [selectedCycleId, setSelectedCycleId] = useState<string>("");
   const [selectedModuleId, setSelectedModuleId] = useState<string>("");
   const [moduleTopics, setModuleTopics] = useState<ModuleContent[]>([]);
   const [isLoadingTopics, setIsLoadingTopics] = useState<boolean>(false);
@@ -201,22 +181,11 @@ export function ResourceFormDialog({
   }>({});
   const [serverError, setServerError] = useState<string | null>(null);
 
-  // Load modules and cycles on mount
+  // Load modules on mount
   useEffect(() => {
     getModules()
       .then((list) => {
         if (Array.isArray(list)) setAvailableModules(list);
-      })
-      .catch(() => {});
-
-    listExamCycles()
-      .then((cyclesList) => {
-        if (Array.isArray(cyclesList) && cyclesList.length > 0) {
-          setAvailableCycles(cyclesList);
-          const preferred =
-            cyclesList.find((c) => String(c.status || "").toLowerCase() === "active") ?? cyclesList[0];
-          setSelectedCycleId((prev) => prev || String(preferred.id));
-        }
       })
       .catch(() => {});
   }, []);
@@ -255,15 +224,14 @@ export function ResourceFormDialog({
         setIsRequired(resource.isRequired !== undefined ? resource.isRequired : true);
 
         // Map Category
-        const cat = (resource.category as WizardMaterialCategory) || "PARTICIPANT_MANUAL";
+        const rawCat = resource.category as string | undefined;
+        const cat: WizardMaterialCategory =
+          rawCat === "PRACTICAL_ASSESSMENT" ||
+          rawCat === "POWERPOINT_PRESENTATION" ||
+          rawCat === "FACILITATOR_GUIDE"
+            ? rawCat
+            : "PARTICIPANT_MANUAL";
         setMaterialCategory(cat);
-
-        if (cat === "EXAMINATION") {
-          setExamSubcategory(
-            resource.category === ("ANSWER_KEY" as any) ? "ANSWER_KEY" : "EXAM_QUESTIONS"
-          );
-          setExaminationStage(resource.examinationStage || "PRETEST");
-        }
 
         setExternalUrl(resource.url || "");
         setTrainingUploadMethod(
@@ -289,8 +257,6 @@ export function ResourceFormDialog({
         setCustomTopicName("");
         setProcedureName("");
         setMaterialCategory("PARTICIPANT_MANUAL");
-        setExamSubcategory("EXAM_QUESTIONS");
-        setExaminationStage("PRETEST");
         setIsRequired(true);
         setTrainingUploadMethod("file");
         setExternalUrl("");
@@ -320,9 +286,6 @@ export function ResourceFormDialog({
     } else if (newCat === "FACILITATOR_GUIDE") {
       setResourceType("document");
       setIsRequired(false);
-    } else if (newCat === "EXAMINATION") {
-      setResourceType("document");
-      setIsRequired(true);
     } else if (newCat === "PRACTICAL_ASSESSMENT") {
       setResourceType("document");
       setIsRequired(true);
@@ -396,17 +359,7 @@ export function ResourceFormDialog({
       }
     } else {
       if (!isEditing && !selectedFile) {
-        errs.fileOrUrl =
-          materialCategory === "EXAMINATION"
-            ? "Please select or upload an Examination CSV (.csv) file."
-            : "Please select or upload a document file for this resource.";
-      } else if (
-        materialCategory === "EXAMINATION" &&
-        selectedFile &&
-        !selectedFile.name.toLowerCase().endsWith(".csv") &&
-        selectedFile.type !== "text/csv"
-      ) {
-        errs.fileOrUrl = "Examination question banks must be uploaded as CSV (.csv) files only.";
+        errs.fileOrUrl = "Please select or upload a document file for this resource.";
       }
     }
 
@@ -484,8 +437,6 @@ export function ResourceFormDialog({
 
   const getAcceptedExtensions = (): string => {
     switch (materialCategory) {
-      case "EXAMINATION":
-        return ".csv,text/csv,application/vnd.ms-excel";
       case "POWERPOINT_PRESENTATION":
         return ".ppt,.pptx,.pdf,.mp4,.webm,.mov,.mp3,.wav,.m4a,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/pdf,video/*,audio/*";
       default:
@@ -572,32 +523,13 @@ export function ResourceFormDialog({
           resetFormForNextResource();
         }
       } else {
-        // Examination CSV Import via dedicated exams backend API
-        if (materialCategory === "EXAMINATION" && selectedFile) {
-          await importUnifiedCourseExam(selectedFile, {
-            title: title.trim(),
-            description: description.trim() || undefined,
-            thematic_area_id: Number(effectiveThematicAreaId) || 1,
-            cycle_id: selectedCycleId ? Number(selectedCycleId) : undefined,
-          });
-        }
-
         const targetCategory = materialCategory as LearningMaterialCategory;
         const isUsingTrainingLink =
           materialCategory === "POWERPOINT_PRESENTATION" && trainingUploadMethod === "link";
-        const isCsvExamUpload =
-          materialCategory === "EXAMINATION" &&
-          Boolean(selectedFile?.name?.toLowerCase().endsWith(".csv"));
 
         const resourceFile = isUsingTrainingLink
           ? undefined
-          : isCsvExamUpload
-            ? createDocumentPdfFile(`${title.trim()}_Summary`, [
-                `Course Examination: ${title.trim()}`,
-                `Module: ${linkedModule?.title || `Module #${selectedModuleId}`}`,
-                `Imported CSV Bank: ${selectedFile?.name || "exam.csv"}`,
-              ])
-            : selectedFile || undefined;
+          : selectedFile || undefined;
 
         const detectedBackend = detectBackendResourceType(resourceType, resourceFile);
         const effectiveType: AdminResourceType = isUsingTrainingLink
@@ -618,7 +550,6 @@ export function ResourceFormDialog({
             moduleId: selectedModuleId ? Number(selectedModuleId) : undefined,
             thematicAreaId: effectiveThematicAreaId,
             category: targetCategory,
-            examinationStage: targetCategory === "EXAMINATION" ? examinationStage : undefined,
             isRequired: targetCategory !== "FACILITATOR_GUIDE",
           });
           onSuccess(updated);
@@ -633,7 +564,6 @@ export function ResourceFormDialog({
             moduleId: selectedModuleId ? Number(selectedModuleId) : undefined,
             thematicAreaId: effectiveThematicAreaId,
             category: targetCategory,
-            examinationStage: targetCategory === "EXAMINATION" ? examinationStage : undefined,
             isRequired: targetCategory !== "FACILITATOR_GUIDE",
           });
           onSuccess(created);
@@ -671,8 +601,6 @@ export function ResourceFormDialog({
               <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-[#194611] flex items-center justify-center shrink-0">
                 {materialCategory === "PRACTICAL_ASSESSMENT" ? (
                   <ClipboardCheck className="w-5 h-5 text-rose-600" />
-                ) : materialCategory === "EXAMINATION" ? (
-                  <Award className="w-5 h-5 text-blue-600" />
                 ) : materialCategory === "FACILITATOR_GUIDE" ? (
                   <ShieldAlert className="w-5 h-5 text-amber-600" />
                 ) : materialCategory === "POWERPOINT_PRESENTATION" ? (
@@ -764,24 +692,7 @@ export function ResourceFormDialog({
                   </div>
                 </div>
 
-                {/* 4. EXAMINATION */}
-                <div
-                  onClick={() => handleCategoryChange("EXAMINATION")}
-                  className={cn(
-                    "p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[92px]",
-                    materialCategory === "EXAMINATION"
-                      ? "border-blue-600 bg-blue-50/60 shadow-2xs"
-                      : "border-gray-200 hover:border-gray-300 bg-white"
-                  )}
-                >
-                  <Award className="w-4 h-4 text-blue-700" />
-                  <div className="mt-1.5">
-                    <p className="text-[11px] font-bold text-gray-900 leading-tight">Examination</p>
-                    <p className="text-[9px] text-blue-700 font-medium mt-0.5 leading-none">CSV (Questions & Keys)</p>
-                  </div>
-                </div>
-
-                {/* 5. PRACTICAL_ASSESSMENT */}
+                {/* 4. PRACTICAL_ASSESSMENT */}
                 <div
                   onClick={() => handleCategoryChange("PRACTICAL_ASSESSMENT")}
                   className={cn(
@@ -838,50 +749,6 @@ export function ResourceFormDialog({
 
             {/* DYNAMIC FIELDS CONDITIONALLY RENDERED */}
             <div className="pt-2 border-t border-gray-100 space-y-4">
-              {/* CASE 1: EXAMINATION SPECIFIC CSV UPLOAD ARCHITECTURE */}
-              {materialCategory === "EXAMINATION" && (
-                <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <div className="flex items-center gap-2">
-                      <Award className="w-5 h-5 text-blue-700 shrink-0" />
-                      <div>
-                        <h4 className="text-xs font-bold text-blue-900 uppercase tracking-wide">
-                          Unified Examination (Single CSV File Only)
-                        </h4>
-                        <p className="text-[11px] text-blue-800 mt-0.5">
-                          Questions and answer keys are combined in the same CSV file.
-                        </p>
-                      </div>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={downloadSampleExamCsv}
-                      className="bg-white border-blue-300 text-blue-900 hover:bg-blue-100 text-xs h-7 self-start sm:self-auto shrink-0 shadow-2xs font-semibold"
-                    >
-                      <Download className="w-3.5 h-3.5 mr-1 text-blue-600" />
-                      Download Template
-                    </Button>
-                  </div>
-
-                  <div className="p-3 bg-white/90 rounded-lg border border-blue-200 text-xs space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-gray-800 text-[11px]">Required CSV Header Columns:</span>
-                      <span className="text-[10px] text-blue-600 font-medium">UTF-8 Format (.csv)</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1 font-mono text-[10px] text-blue-900">
-                      <span className="px-1.5 py-0.5 bg-blue-50 rounded border border-blue-200">question</span>
-                      <span className="px-1.5 py-0.5 bg-blue-50 rounded border border-blue-200">option_a</span>
-                      <span className="px-1.5 py-0.5 bg-blue-50 rounded border border-blue-200">option_b</span>
-                      <span className="px-1.5 py-0.5 bg-blue-50 rounded border border-blue-200">option_c</span>
-                      <span className="px-1.5 py-0.5 bg-blue-50 rounded border border-blue-200">option_d</span>
-                      <span className="px-1.5 py-0.5 bg-emerald-50 rounded border border-emerald-300 text-emerald-800 font-bold">correct_answer</span>
-                      <span className="px-1.5 py-0.5 bg-blue-50 rounded border border-blue-200">marks</span>
-                    </div>
-                  </div>
-                </div>
-              )}
 
               {/* CASE 2: FACILITATOR GUIDE WARNING BADGE */}
               {materialCategory === "FACILITATOR_GUIDE" && (
@@ -977,8 +844,6 @@ export function ResourceFormDialog({
                   <Label htmlFor="res-title" className="text-xs font-semibold text-gray-700">
                     {materialCategory === "PRACTICAL_ASSESSMENT"
                       ? "Checklist Title"
-                      : materialCategory === "EXAMINATION"
-                      ? "Examination Title"
                       : "Resource Title"}{" "}
                     <span className="text-red-500">*</span>
                   </Label>
@@ -1038,23 +903,14 @@ export function ResourceFormDialog({
                 <label
                   className={cn(
                     "flex items-center gap-2 text-xs text-gray-800 cursor-pointer pt-1",
-                    (materialCategory === "FACILITATOR_GUIDE" ||
-                      (materialCategory === "EXAMINATION" && examSubcategory === "ANSWER_KEY")) &&
+                    materialCategory === "FACILITATOR_GUIDE" &&
                       "opacity-60 cursor-not-allowed"
                   )}
                 >
                   <input
                     type="checkbox"
-                    checked={
-                      materialCategory === "FACILITATOR_GUIDE" ||
-                      (materialCategory === "EXAMINATION" && examSubcategory === "ANSWER_KEY")
-                        ? false
-                        : isRequired
-                    }
-                    disabled={
-                      materialCategory === "FACILITATOR_GUIDE" ||
-                      (materialCategory === "EXAMINATION" && examSubcategory === "ANSWER_KEY")
-                    }
+                    checked={materialCategory === "FACILITATOR_GUIDE" ? false : isRequired}
+                    disabled={materialCategory === "FACILITATOR_GUIDE"}
                     onChange={(e) => setIsRequired(e.target.checked)}
                     className="h-4 w-4 rounded border-gray-300 text-[#194611] focus:ring-[#194611]"
                   />
@@ -1080,8 +936,6 @@ export function ResourceFormDialog({
                 <span>
                   {materialCategory === "PRACTICAL_ASSESSMENT"
                     ? "Continue to OSCE Checklist Builder"
-                    : materialCategory === "EXAMINATION"
-                    ? "Continue to Exam Setup"
                     : "Continue to Document Upload"}
                 </span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -1267,48 +1121,6 @@ export function ResourceFormDialog({
                   </div>
                 )}
 
-                {materialCategory === "EXAMINATION" && (
-                  <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-xl text-blue-900 text-xs space-y-3">
-                    <div className="flex items-center gap-2">
-                      <Award className="w-4 h-4 text-blue-700 shrink-0" />
-                      <span>Upload examination questions CSV. Both Pre-Test and Post-Test banks are created from the same file.</span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-bold text-blue-950">Mentorship Cycle</Label>
-                        <select
-                          value={selectedCycleId}
-                          onChange={(e) => setSelectedCycleId(e.target.value)}
-                          className="h-9 w-full rounded-md border border-blue-200 bg-white px-2.5 text-xs text-gray-900"
-                        >
-                          {availableCycles.length === 0 ? (
-                            <option value="">Auto-resolve active cycle</option>
-                          ) : (
-                            availableCycles.map((cycle) => (
-                              <option key={cycle.id} value={String(cycle.id)}>
-                                {cycle.name} {cycle.status ? `(${cycle.status})` : ""}
-                              </option>
-                            ))
-                          )}
-                        </select>
-                      </div>
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-bold text-blue-950">Primary Resource Stage</Label>
-                        <select
-                          value={examinationStage}
-                          onChange={(e) =>
-                            setExaminationStage(e.target.value as "PRETEST" | "POST_TEST")
-                          }
-                          className="h-9 w-full rounded-md border border-blue-200 bg-white px-2.5 text-xs text-gray-900"
-                        >
-                          <option value="PRETEST">Pre-Test (Baseline Assessment)</option>
-                          <option value="POST_TEST">Post-Test (Final Assessment)</option>
-                        </select>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
                 {materialCategory === "POWERPOINT_PRESENTATION" && (
                   <div className="space-y-2">
                     <Label className="text-xs font-bold text-gray-800">
@@ -1395,9 +1207,7 @@ export function ResourceFormDialog({
                 <div className="space-y-2">
                   <Label className="text-xs font-bold text-gray-800">
                     Upload{" "}
-                    {materialCategory === "EXAMINATION"
-                      ? "Examination CSV (.csv)"
-                      : materialCategory === "POWERPOINT_PRESENTATION"
+                    {materialCategory === "POWERPOINT_PRESENTATION"
                       ? "Training Materials (Slides, Video, or Audio)"
                       : "Document"}{" "}
                     <span className="text-red-500">*</span>
@@ -1432,9 +1242,7 @@ export function ResourceFormDialog({
                           Click to browse or drag and drop file here
                         </p>
                         <p className="text-[10px] text-gray-500 mt-0.5">
-                          {materialCategory === "EXAMINATION"
-                            ? "CSV files only (.csv with question, options & answer key)"
-                            : materialCategory === "POWERPOINT_PRESENTATION"
+                          {materialCategory === "POWERPOINT_PRESENTATION"
                             ? "PPT, PPTX, PDF, MP4/Video, or Audio files"
                             : "PDF or Word documents"}
                         </p>

@@ -46,10 +46,10 @@ export function FacilityAdminResourcesTableClient({
 
   const openResource = async (resource: AdminResource) => {
     try {
-      if (resource.type === "link" && resource.url) {
+      if (resource.type === "link" && resource.url && !resource.url.includes("/api/v1/")) {
         window.open(resource.url, "_blank", "noopener,noreferrer");
       } else {
-        await openResourceInNewTab(resource.id);
+        await openResourceInNewTab(resource.id, resource.fileId);
       }
     } catch (error: any) {
       setToastMessage({ type: "error", text: error?.message || "Unable to open this resource." });

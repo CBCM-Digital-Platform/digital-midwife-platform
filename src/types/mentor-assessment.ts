@@ -57,6 +57,8 @@ export interface MentorAssessment {
     status: AssessmentStatus;
     scorePct: number | null;
     theoryScore?: number | null;
+    preTestScore?: number | null;
+    postTestScore?: number | null;
     practicalScore?: number | null;
     dueDate?: string;
     instructions?: string;

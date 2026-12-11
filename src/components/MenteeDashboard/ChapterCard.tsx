@@ -42,7 +42,7 @@ export function ChapterCard({ chapter }: { chapter: Chapter }) {
         ) : chapter.status === "ACTIVE" ? (
             <div className="min-w-[200px] text-right">
                 <p className="text-xs font-medium text-gray-700">
-                    {done} of {total} Lessons
+                    {done} of {total} Materials
                     {openModule && ` (${pctOf(openModule.lessonsDone, openModule.lessonsTotal)}% on Module ${openModule.number})`}
                 </p>
                 <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-gray-200">
