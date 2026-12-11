@@ -231,15 +231,30 @@ export function SuperAdminResourcesTableClient({
                     {res.description}
                   </p>
                 )}
-                <div className="flex items-center gap-3 mt-1 text-[11px] text-gray-400">
+                <div className="flex items-center flex-wrap gap-2 mt-1 text-[11px] text-gray-500">
+                  {res.category && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-medium text-[10px]">
+                      {res.category.replace(/_/g, " ")}
+                    </span>
+                  )}
+                  {res.moduleId ? (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-100 font-medium text-[10px]">
+                      {res.thematicAreaName ? `${res.thematicAreaName} → ` : ""}
+                      Module #{res.moduleId}
+                    </span>
+                  ) : res.thematicAreaName || res.thematicAreaId ? (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 text-[#194611] border border-emerald-200 font-medium text-[10px]">
+                      Thematic Area: {res.thematicAreaName || `#${res.thematicAreaId}`}
+                    </span>
+                  ) : null}
                   {res.fileName && (
-                    <span className="truncate max-w-[200px]">
+                    <span className="truncate max-w-[200px] text-gray-400">
                       {res.fileName}
                       {res.fileSizeMb ? ` (${res.fileSizeMb} MB)` : ""}
                     </span>
                   )}
                   {res.updatedAt && (
-                    <span>
+                    <span className="text-gray-400">
                       Updated {new Date(res.updatedAt).toLocaleDateString()}
                     </span>
                   )}

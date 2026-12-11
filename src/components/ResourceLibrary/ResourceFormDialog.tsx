@@ -20,6 +20,8 @@ import {
   detectBackendResourceType,
 } from "@/services/resources.service";
 import { getModules, getModuleContents } from "@/services/learning.service";
+import { getThematicAreas } from "@/services/thematic-areas.service";
+import type { ThematicArea } from "@/types/thematic-area";
 import {
   createPracticalChecklist,
   type PracticalChecklistItem,
@@ -70,6 +72,8 @@ interface ResourceFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   resource?: AdminResource | null;
+  defaultCategory?: WizardMaterialCategory;
+  defaultThematicAreaId?: number | string;
   onSuccess: (resource: AdminResource) => void;
 }
 
@@ -111,25 +115,43 @@ const DEFAULT_OSCE_PRESETS: ChecklistRowItem[] = [
   },
 ];
 
-function getDefaultResourceTitle(cat: WizardMaterialCategory, modTitle?: string): string {
-  const base = modTitle?.trim() || "Clinical Module";
+function getDefaultResourceTitle(cat: WizardMaterialCategory, scopeTitle?: string): string {
+  const isAreaOnly = cat === "PARTICIPANT_MANUAL" || cat === "FACILITATOR_GUIDE";
+  const base = scopeTitle?.trim() || (isAreaOnly ? "Thematic Area" : "Clinical Module");
   switch (cat) {
     case "POWERPOINT_PRESENTATION":
-      return `${base} - Training Materials`;
+      return `${base} - Training Material`;
     case "FACILITATOR_GUIDE":
       return `${base} - Facilitator Guide (Mentor Only)`;
     case "PRACTICAL_ASSESSMENT":
-      return `${base} - OSCE Practical Competency Checklist`;
+      return `${base} - Practical Assessment Checklist`;
     case "PARTICIPANT_MANUAL":
     default:
       return `${base} - Participant Manual`;
   }
 }
 
+function isThematicAreaOnlyCategory(cat: WizardMaterialCategory): boolean {
+  return cat === "PARTICIPANT_MANUAL" || cat === "FACILITATOR_GUIDE";
+}
+
+function getModuleThematicAreaId(mod?: LearningModule): string {
+  if (!mod) return "";
+  if (mod.thematicAreaId !== undefined && mod.thematicAreaId !== null && String(mod.thematicAreaId).trim() !== "") {
+    return String(mod.thematicAreaId);
+  }
+  if (mod.thematicArea && typeof mod.thematicArea === "object" && mod.thematicArea.id) {
+    return String(mod.thematicArea.id);
+  }
+  return "";
+}
+
 export function ResourceFormDialog({
   open,
   onOpenChange,
   resource,
+  defaultCategory,
+  defaultThematicAreaId,
   onSuccess,
 }: ResourceFormDialogProps) {
   const isEditing = Boolean(resource);
@@ -142,7 +164,9 @@ export function ResourceFormDialog({
   const [materialCategory, setMaterialCategory] =
     useState<WizardMaterialCategory>("PARTICIPANT_MANUAL");
 
-  // Modules & Topics under the Module
+  // Thematic Areas, Modules & Topics under the Module
+  const [availableThematicAreas, setAvailableThematicAreas] = useState<ThematicArea[]>([]);
+  const [selectedThematicAreaId, setSelectedThematicAreaId] = useState<string>("");
   const [availableModules, setAvailableModules] = useState<LearningModule[]>([]);
   const [selectedModuleId, setSelectedModuleId] = useState<string>("");
   const [moduleTopics, setModuleTopics] = useState<ModuleContent[]>([]);
@@ -174,6 +198,7 @@ export function ResourceFormDialog({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<{
     title?: string;
+    thematicAreaId?: string;
     moduleId?: string;
     procedure?: string;
     fileOrUrl?: string;
@@ -181,8 +206,14 @@ export function ResourceFormDialog({
   }>({});
   const [serverError, setServerError] = useState<string | null>(null);
 
-  // Load modules on mount
+  // Load thematic areas & modules on mount
   useEffect(() => {
+    getThematicAreas()
+      .then((areas) => {
+        if (Array.isArray(areas)) setAvailableThematicAreas(areas);
+      })
+      .catch(() => {});
+
     getModules()
       .then((list) => {
         if (Array.isArray(list)) setAvailableModules(list);
@@ -201,12 +232,38 @@ export function ResourceFormDialog({
     getModuleContents(selectedModuleId)
       .then((contents) => {
         if (Array.isArray(contents)) {
-          setModuleTopics(contents);
+          const trainingTopics = contents.filter((item) => {
+            const cat = String(item.category || "").toUpperCase();
+            const title = String(item.title || "").toLowerCase();
+            return (
+              cat !== "PARTICIPANT_MANUAL" &&
+              cat !== "FACILITATOR_GUIDE" &&
+              cat !== "EXAMINATION" &&
+              cat !== "ANSWER_KEY" &&
+              cat !== "PRACTICAL_ASSESSMENT" &&
+              !title.includes("participant manual") &&
+              !title.includes("facilitator guide") &&
+              !title.includes("practical assessment") &&
+              !title.includes("osce")
+            );
+          });
+          setModuleTopics(trainingTopics);
         }
       })
       .catch(() => setModuleTopics([]))
       .finally(() => setIsLoadingTopics(false));
   }, [selectedModuleId]);
+
+  const resolveScopeTitle = (
+    cat: WizardMaterialCategory,
+    areaId: string,
+    modId: string
+  ): string | undefined => {
+    if (isThematicAreaOnlyCategory(cat)) {
+      return availableThematicAreas.find((a) => String(a.id) === String(areaId))?.name;
+    }
+    return availableModules.find((m) => String(m.id) === String(modId))?.title;
+  };
 
   // Synchronize form when dialog opens or resource prop changes
   useEffect(() => {
@@ -220,6 +277,14 @@ export function ResourceFormDialog({
         setIsTitleCustomized(true);
         setDescription(resource.description || "");
         setResourceType(resource.type || "document");
+        const matchedMod = availableModules.find(
+          (m) => String(m.id) === String(resource.moduleId ?? "")
+        );
+        const initialAreaId = resource.thematicAreaId
+          ? String(resource.thematicAreaId)
+          : getModuleThematicAreaId(matchedMod) ||
+            (availableThematicAreas[0] ? String(availableThematicAreas[0].id) : "");
+        setSelectedThematicAreaId(initialAreaId);
         setSelectedModuleId(resource.moduleId ? String(resource.moduleId) : "");
         setIsRequired(resource.isRequired !== undefined ? resource.isRequired : true);
 
@@ -245,19 +310,33 @@ export function ResourceFormDialog({
         setSelectedFile(null);
         setAddedResourcesCount(0);
       } else {
-        const defaultModuleId = availableModules.length > 0 ? String(availableModules[0].id) : "";
-        const defaultModTitle =
-          availableModules.find((m) => String(m.id) === defaultModuleId)?.title || "";
+        const initialCat: WizardMaterialCategory = defaultCategory || "PARTICIPANT_MANUAL";
+        const defaultAreaId = defaultThematicAreaId
+          ? String(defaultThematicAreaId)
+          : availableThematicAreas.length > 0
+          ? String(availableThematicAreas[0].id)
+          : getModuleThematicAreaId(availableModules[0]);
+        const defaultAreaName =
+          availableThematicAreas.find((a) => String(a.id) === defaultAreaId)?.name || "";
+        const matchingModule =
+          availableModules.find((m) => getModuleThematicAreaId(m) === defaultAreaId) ||
+          availableModules[0];
+        const defaultModuleId = matchingModule ? String(matchingModule.id) : "";
+        const scopeTitle = isThematicAreaOnlyCategory(initialCat)
+          ? defaultAreaName
+          : matchingModule?.title;
+
         setIsTitleCustomized(false);
-        setTitle(getDefaultResourceTitle("PARTICIPANT_MANUAL", defaultModTitle));
-        setDescription("");
-        setResourceType("document");
+        setSelectedThematicAreaId(defaultAreaId);
         setSelectedModuleId(defaultModuleId);
+        setTitle(getDefaultResourceTitle(initialCat, scopeTitle));
+        setDescription("");
+        setResourceType(initialCat === "POWERPOINT_PRESENTATION" ? "presentation" : "document");
         setSelectedTopicId("");
         setCustomTopicName("");
         setProcedureName("");
-        setMaterialCategory("PARTICIPANT_MANUAL");
-        setIsRequired(true);
+        setMaterialCategory(initialCat);
+        setIsRequired(initialCat !== "FACILITATOR_GUIDE");
         setTrainingUploadMethod("file");
         setExternalUrl("");
         setExistingFileName(null);
@@ -266,18 +345,32 @@ export function ResourceFormDialog({
         setAddedResourcesCount(0);
       }
     }
-  }, [open, resource, availableModules]);
+  }, [open, resource, availableModules, availableThematicAreas, defaultCategory, defaultThematicAreaId]);
 
   // Handle Category Change
   const handleCategoryChange = (newCat: WizardMaterialCategory) => {
     setMaterialCategory(newCat);
     setErrors({});
-    const linkedModTitle = availableModules.find(
-      (m) => String(m.id) === String(selectedModuleId)
-    )?.title;
+
+    let nextModuleId = selectedModuleId;
+    if (!isThematicAreaOnlyCategory(newCat)) {
+      const matchingMods = selectedThematicAreaId
+        ? availableModules.filter((m) => getModuleThematicAreaId(m) === String(selectedThematicAreaId))
+        : availableModules;
+      const stillValid = matchingMods.some((m) => String(m.id) === String(selectedModuleId));
+      if (!stillValid) {
+        nextModuleId = matchingMods[0] ? String(matchingMods[0].id) : "";
+        setSelectedModuleId(nextModuleId);
+      }
+    }
 
     if (!isTitleCustomized || !title.trim()) {
-      setTitle(getDefaultResourceTitle(newCat, linkedModTitle));
+      setTitle(
+        getDefaultResourceTitle(
+          newCat,
+          resolveScopeTitle(newCat, selectedThematicAreaId, nextModuleId)
+        )
+      );
     }
 
     if (newCat === "POWERPOINT_PRESENTATION") {
@@ -310,13 +403,22 @@ export function ResourceFormDialog({
 
   // Validate Page 1
   const validatePage1 = (): boolean => {
-    const errs: { title?: string; moduleId?: string; procedure?: string } = {};
+    const errs: {
+      title?: string;
+      thematicAreaId?: string;
+      moduleId?: string;
+      procedure?: string;
+    } = {};
 
     if (!title.trim()) {
       errs.title = "Resource title is required.";
     }
 
-    if (!selectedModuleId) {
+    if (!selectedThematicAreaId) {
+      errs.thematicAreaId = "Please select an associated thematic area.";
+    }
+
+    if (!isThematicAreaOnlyCategory(materialCategory) && !selectedModuleId) {
       errs.moduleId = "Please select an associated learning module.";
     }
 
@@ -445,11 +547,13 @@ export function ResourceFormDialog({
   };
 
   const resetFormForNextResource = () => {
-    const linkedModTitle = availableModules.find(
-      (m) => String(m.id) === String(selectedModuleId)
-    )?.title;
     setIsTitleCustomized(false);
-    setTitle(getDefaultResourceTitle(materialCategory, linkedModTitle));
+    setTitle(
+      getDefaultResourceTitle(
+        materialCategory,
+        resolveScopeTitle(materialCategory, selectedThematicAreaId, selectedModuleId)
+      )
+    );
     setDescription("");
     setSelectedFile(null);
     setExistingFileName(null);
@@ -468,10 +572,16 @@ export function ResourceFormDialog({
     setServerError(null);
 
     try {
+      const isAreaOnly = isThematicAreaOnlyCategory(materialCategory);
       const linkedModule = availableModules.find(
         (mod) => String(mod.id) === String(selectedModuleId)
       );
-      const effectiveThematicAreaId = linkedModule?.thematicAreaId || 1;
+      const effectiveThematicAreaId =
+        Number(selectedThematicAreaId) ||
+        Number(getModuleThematicAreaId(linkedModule)) ||
+        1;
+      const effectiveModuleId =
+        !isAreaOnly && selectedModuleId ? Number(selectedModuleId) : undefined;
       const effectiveProcedure =
         selectedTopicId === "__custom__"
           ? customTopicName.trim()
@@ -509,7 +619,7 @@ export function ResourceFormDialog({
           description: `Topic/Skill: ${effectiveProcedure}. ${checklistItems.length} checklist steps (${checklistItems.filter((i) => i.is_critical).length} critical). Benchmark: ${practicalBenchmark}. ${description.trim()}`,
           type: "document",
           file: osceFile,
-          moduleId: selectedModuleId ? Number(selectedModuleId) : undefined,
+          moduleId: effectiveModuleId,
           thematicAreaId: effectiveThematicAreaId,
           category: "PRACTICAL_ASSESSMENT",
           isRequired: true,
@@ -547,7 +657,7 @@ export function ResourceFormDialog({
             type: effectiveType,
             url: isUsingTrainingLink ? externalUrl.trim() : undefined,
             file: resourceFile,
-            moduleId: selectedModuleId ? Number(selectedModuleId) : undefined,
+            moduleId: isAreaOnly ? null : effectiveModuleId,
             thematicAreaId: effectiveThematicAreaId,
             category: targetCategory,
             isRequired: targetCategory !== "FACILITATOR_GUIDE",
@@ -561,7 +671,7 @@ export function ResourceFormDialog({
             type: effectiveType,
             url: isUsingTrainingLink ? externalUrl.trim() : undefined,
             file: resourceFile,
-            moduleId: selectedModuleId ? Number(selectedModuleId) : undefined,
+            moduleId: effectiveModuleId,
             thematicAreaId: effectiveThematicAreaId,
             category: targetCategory,
             isRequired: targetCategory !== "FACILITATOR_GUIDE",
@@ -611,10 +721,18 @@ export function ResourceFormDialog({
               </div>
               <div>
                 <DialogTitle className="text-lg font-bold text-gray-900">
-                  {isEditing ? "Edit Clinical Resource" : "Add Clinical Resource & Content"}
+                  {isEditing
+                    ? "Edit Resource"
+                    : materialCategory === "PRACTICAL_ASSESSMENT"
+                    ? "Add Practical Assessment"
+                    : materialCategory === "POWERPOINT_PRESENTATION"
+                    ? "Add Training Material"
+                    : materialCategory === "FACILITATOR_GUIDE"
+                    ? "Add Facilitator Guide"
+                    : "Add Participant Manual"}
                 </DialogTitle>
                 <DialogDescription className="text-xs text-gray-500 mt-0.5">
-                  Category selector is placed at the top; fields and the next page adapt dynamically.
+                  Participant Manual &amp; Facilitator Guide attach directly to a Thematic Area; Training Material &amp; Practical Assessment attach under a Learning Module.
                 </DialogDescription>
               </div>
             </div>
@@ -636,59 +754,64 @@ export function ResourceFormDialog({
             )}
 
             {/* CATEGORY SELECTOR PLACED RIGHT AT THE VERY TOP */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-bold text-gray-900 uppercase tracking-wider block">
-                Resource Category <span className="text-red-500">*</span>
-              </Label>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs font-bold text-gray-900 uppercase tracking-wider block">
+                  Resource Category <span className="text-red-500">*</span>
+                </Label>
+                <span className="text-[11px] text-gray-500">
+                  Thematic Area Level vs Module Level
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 {/* 1. PARTICIPANT_MANUAL */}
                 <div
                   onClick={() => handleCategoryChange("PARTICIPANT_MANUAL")}
                   className={cn(
-                    "p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[92px]",
+                    "p-3 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[96px]",
                     materialCategory === "PARTICIPANT_MANUAL"
                       ? "border-[#194611] bg-emerald-50/60 shadow-2xs"
                       : "border-gray-200 hover:border-gray-300 bg-white"
                   )}
                 >
                   <BookOpen className="w-4 h-4 text-[#194611]" />
-                  <div className="mt-1.5">
+                  <div className="mt-2">
                     <p className="text-[11px] font-bold text-gray-900 leading-tight">Participant Manual</p>
-                    <p className="text-[9px] text-gray-500 mt-0.5 leading-none">Reference</p>
+                    <p className="text-[9px] text-[#194611] font-semibold mt-0.5 leading-none">Thematic Area • Pre-Exam Ref</p>
                   </div>
                 </div>
 
-                {/* 2. POWERPOINT_PRESENTATION */}
-                <div
-                  onClick={() => handleCategoryChange("POWERPOINT_PRESENTATION")}
-                  className={cn(
-                    "p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[92px]",
-                    materialCategory === "POWERPOINT_PRESENTATION"
-                      ? "border-purple-600 bg-purple-50/60 shadow-2xs"
-                      : "border-gray-200 hover:border-gray-300 bg-white"
-                  )}
-                >
-                  <FileText className="w-4 h-4 text-purple-700" />
-                  <div className="mt-1.5">
-                    <p className="text-[11px] font-bold text-gray-900 leading-tight">Training Materials</p>
-                    <p className="text-[9px] text-purple-700 font-semibold mt-0.5 leading-none">Course Training</p>
-                  </div>
-                </div>
-
-                {/* 3. FACILITATOR_GUIDE */}
+                {/* 2. FACILITATOR_GUIDE */}
                 <div
                   onClick={() => handleCategoryChange("FACILITATOR_GUIDE")}
                   className={cn(
-                    "p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[92px]",
+                    "p-3 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[96px]",
                     materialCategory === "FACILITATOR_GUIDE"
                       ? "border-amber-600 bg-amber-50/60 shadow-2xs"
                       : "border-gray-200 hover:border-gray-300 bg-white"
                   )}
                 >
                   <ShieldAlert className="w-4 h-4 text-amber-700" />
-                  <div className="mt-1.5">
+                  <div className="mt-2">
                     <p className="text-[11px] font-bold text-gray-900 leading-tight">Facilitator Guide</p>
-                    <p className="text-[9px] text-amber-800 font-bold mt-0.5 leading-none">Mentor Only</p>
+                    <p className="text-[9px] text-amber-800 font-bold mt-0.5 leading-none">Thematic Area • Mentor Only</p>
+                  </div>
+                </div>
+
+                {/* 3. POWERPOINT_PRESENTATION */}
+                <div
+                  onClick={() => handleCategoryChange("POWERPOINT_PRESENTATION")}
+                  className={cn(
+                    "p-3 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[96px]",
+                    materialCategory === "POWERPOINT_PRESENTATION"
+                      ? "border-purple-600 bg-purple-50/60 shadow-2xs"
+                      : "border-gray-200 hover:border-gray-300 bg-white"
+                  )}
+                >
+                  <FileText className="w-4 h-4 text-purple-700" />
+                  <div className="mt-2">
+                    <p className="text-[11px] font-bold text-gray-900 leading-tight">Training Material</p>
+                    <p className="text-[9px] text-purple-700 font-semibold mt-0.5 leading-none">Under Module • Course Content</p>
                   </div>
                 </div>
 
@@ -696,69 +819,162 @@ export function ResourceFormDialog({
                 <div
                   onClick={() => handleCategoryChange("PRACTICAL_ASSESSMENT")}
                   className={cn(
-                    "p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[92px]",
+                    "p-3 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[96px]",
                     materialCategory === "PRACTICAL_ASSESSMENT"
                       ? "border-rose-600 bg-rose-50/60 shadow-2xs"
                       : "border-gray-200 hover:border-gray-300 bg-white"
                   )}
                 >
                   <ClipboardCheck className="w-4 h-4 text-rose-700" />
-                  <div className="mt-1.5">
-                    <p className="text-[11px] font-bold text-gray-900 leading-tight">Practical OSCE</p>
-                    <p className="text-[9px] text-rose-700 font-bold mt-0.5 leading-none">Skill Checklist</p>
+                  <div className="mt-2">
+                    <p className="text-[11px] font-bold text-gray-900 leading-tight">Practical Assessment</p>
+                    <p className="text-[9px] text-rose-700 font-bold mt-0.5 leading-none">Under Module • Skill Checklist</p>
                   </div>
                 </div>
               </div>
+              <p className="text-[11px] text-gray-500">
+                Note: Theoretical Exam (Pre-Test &amp; Post-Test) is managed at the Thematic Area level using{" "}
+                <span className="font-semibold text-gray-700">Manage Exams</span> in Learning Materials.
+              </p>
             </div>
 
-            {/* ASSOCIATED LEARNING MODULE SELECTOR */}
+            {/* ASSOCIATED THEMATIC AREA SELECTOR (REQUIRED FOR ALL CATEGORIES) */}
             <div className="space-y-1.5 pt-1">
-              <Label htmlFor="res-module" className="text-xs font-semibold text-gray-700">
-                Associated Learning Module <span className="text-red-500">*</span>
+              <Label htmlFor="res-thematic-area" className="text-xs font-semibold text-gray-700">
+                Associated Thematic Area <span className="text-red-500">*</span>
               </Label>
               <select
-                id="res-module"
-                value={selectedModuleId}
+                id="res-thematic-area"
+                value={selectedThematicAreaId}
                 onChange={(e) => {
-                  const nextModId = e.target.value;
+                  const nextAreaId = e.target.value;
+                  setSelectedThematicAreaId(nextAreaId);
+                  const matchingMods = nextAreaId
+                    ? availableModules.filter((m) => getModuleThematicAreaId(m) === String(nextAreaId))
+                    : availableModules;
+                  const nextModId = matchingMods[0] ? String(matchingMods[0].id) : "";
                   setSelectedModuleId(nextModId);
                   if (!isEditing && (!isTitleCustomized || !title.trim())) {
-                    const modTitle = availableModules.find(
-                      (m) => String(m.id) === String(nextModId)
-                    )?.title;
-                    setTitle(getDefaultResourceTitle(materialCategory, modTitle));
+                    setTitle(
+                      getDefaultResourceTitle(
+                        materialCategory,
+                        resolveScopeTitle(materialCategory, nextAreaId, nextModId)
+                      )
+                    );
                   }
-                  if (errors.moduleId) setErrors((prev) => ({ ...prev, moduleId: undefined }));
+                  if (errors.thematicAreaId) {
+                    setErrors((prev) => ({ ...prev, thematicAreaId: undefined, moduleId: undefined }));
+                  }
                 }}
                 className={cn(
                   "h-10 w-full rounded-md border border-gray-200 bg-white px-3 text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#194611]",
-                  errors.moduleId && "border-red-500 focus:ring-red-500"
+                  errors.thematicAreaId && "border-red-500 focus:ring-red-500"
                 )}
               >
-                <option value="">Select a learning module...</option>
-                {availableModules.map((mod) => (
-                  <option key={mod.id} value={mod.id}>
-                    #{mod.id} - {mod.title}
+                <option value="">Select a thematic area...</option>
+                {availableThematicAreas.map((area) => (
+                  <option key={area.id} value={area.id}>
+                    {area.code ? `[${area.code}] ` : ""}
+                    {area.name}
                   </option>
                 ))}
               </select>
-              {errors.moduleId && (
-                <p className="text-[11px] font-medium text-red-600">{errors.moduleId}</p>
+              {errors.thematicAreaId && (
+                <p className="text-[11px] font-medium text-red-600">{errors.thematicAreaId}</p>
               )}
             </div>
 
+            {/* SCOPE BANNER FOR THEMATIC-AREA-LEVEL RESOURCES OR MODULE SELECTOR FOR MODULE-LEVEL RESOURCES */}
+            {isThematicAreaOnlyCategory(materialCategory) ? (
+              <div
+                className={cn(
+                  "flex items-start gap-2.5 p-3 rounded-xl border text-xs",
+                  materialCategory === "FACILITATOR_GUIDE"
+                    ? "bg-amber-50/80 border-amber-200 text-amber-950"
+                    : "bg-emerald-50/70 border-emerald-200 text-emerald-950"
+                )}
+              >
+                {materialCategory === "FACILITATOR_GUIDE" ? (
+                  <ShieldAlert className="w-4 h-4 shrink-0 text-amber-700 mt-0.5" />
+                ) : (
+                  <Layers className="w-4 h-4 shrink-0 text-[#194611] mt-0.5" />
+                )}
+                <div>
+                  <p className="font-bold">
+                    {materialCategory === "FACILITATOR_GUIDE"
+                      ? "Thematic Area Level • Mentor Only (Hidden from Mentees)"
+                      : "Thematic Area Level Placement"}
+                  </p>
+                  <p
+                    className={cn(
+                      "text-[11px] mt-0.5",
+                      materialCategory === "FACILITATOR_GUIDE"
+                        ? "text-amber-800"
+                        : "text-emerald-800"
+                    )}
+                  >
+                    {materialCategory === "PARTICIPANT_MANUAL"
+                      ? "Participant Manual attaches directly to the selected Thematic Area and appears in that Thematic Area card."
+                      : "Facilitator Guide attaches directly to the selected Thematic Area for preceptor use and is hidden from mentees."}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-1.5 pt-1">
+                <Label htmlFor="res-module" className="text-xs font-semibold text-gray-700">
+                  Associated Learning Module <span className="text-red-500">*</span>
+                </Label>
+                <select
+                  id="res-module"
+                  value={selectedModuleId}
+                  onChange={(e) => {
+                    const nextModId = e.target.value;
+                    setSelectedModuleId(nextModId);
+                    if (!isEditing && (!isTitleCustomized || !title.trim())) {
+                      const modTitle = availableModules.find(
+                        (m) => String(m.id) === String(nextModId)
+                      )?.title;
+                      setTitle(getDefaultResourceTitle(materialCategory, modTitle));
+                    }
+                    if (errors.moduleId) setErrors((prev) => ({ ...prev, moduleId: undefined }));
+                  }}
+                  className={cn(
+                    "h-10 w-full rounded-md border border-gray-200 bg-white px-3 text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#194611]",
+                    errors.moduleId && "border-red-500 focus:ring-red-500"
+                  )}
+                >
+                  <option value="">
+                    {selectedThematicAreaId
+                      ? "Select a learning module under this thematic area..."
+                      : "Select a learning module..."}
+                  </option>
+                  {(selectedThematicAreaId
+                    ? availableModules.filter(
+                        (mod) => getModuleThematicAreaId(mod) === String(selectedThematicAreaId)
+                      )
+                    : availableModules
+                  ).map((mod) => (
+                    <option key={mod.id} value={mod.id}>
+                      #{mod.id} - {mod.title}
+                    </option>
+                  ))}
+                </select>
+                {selectedThematicAreaId &&
+                  availableModules.filter(
+                    (mod) => getModuleThematicAreaId(mod) === String(selectedThematicAreaId)
+                  ).length === 0 && (
+                    <p className="text-[11px] text-amber-700 font-medium">
+                      No learning modules exist under this thematic area yet. Create a module first before attaching a Training Material or Practical Assessment.
+                    </p>
+                  )}
+                {errors.moduleId && (
+                  <p className="text-[11px] font-medium text-red-600">{errors.moduleId}</p>
+                )}
+              </div>
+            )}
+
             {/* DYNAMIC FIELDS CONDITIONALLY RENDERED */}
             <div className="pt-2 border-t border-gray-100 space-y-4">
-
-              {/* CASE 2: FACILITATOR GUIDE WARNING BADGE */}
-              {materialCategory === "FACILITATOR_GUIDE" && (
-                <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs">
-                  <ShieldAlert className="w-4 h-4 shrink-0 text-amber-700" />
-                  <span>
-                    <strong>Mentor Only — Hidden from Mentees:</strong> Facilitator guides are restricted to preceptor dashboards.
-                  </span>
-                </div>
-              )}
 
               {/* CASE 3: PRACTICAL ASSESSMENT (LINKED TO SPECIFIC TOPIC/RESOURCE UNDER MODULE) */}
               {materialCategory === "PRACTICAL_ASSESSMENT" && (
@@ -935,8 +1151,8 @@ export function ResourceFormDialog({
               >
                 <span>
                   {materialCategory === "PRACTICAL_ASSESSMENT"
-                    ? "Continue to OSCE Checklist Builder"
-                    : "Continue to Document Upload"}
+                    ? "Continue to Practical Assessment Checklist"
+                    : "Continue to File Upload"}
                 </span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </Button>

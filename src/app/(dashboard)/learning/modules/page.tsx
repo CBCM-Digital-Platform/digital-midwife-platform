@@ -7,17 +7,25 @@ import { getThematicAreas } from "@/services/thematic-areas.service";
 import { LearningModulesListClient } from "@/components/LearningModules/LearningModulesListClient";
 
 export const metadata = {
-  title: "Clinical Learning Modules | CBCM Platform",
+  title: "Learning Materials | CBCM Platform",
   description:
-    "Curated clinical learning modules, procedural guidelines, and preceptor-guided competency packages.",
+    "Browse clinical learning materials organized by thematic area, including theoretical exams, manuals, training modules, and practical assessments.",
 };
 
 export default async function LearningModulesPage() {
   const session = await getServerSession(authOptions);
-  const user = session?.user as any;
+  const user = session?.user as {
+    role?: string;
+    id?: string | number;
+    userId?: string | number;
+    email?: string;
+    name?: string;
+    thematic_area_id?: string | number;
+    thematicAreaId?: string | number;
+  } | undefined;
   const rawRole = String(user?.role || "mentee").toLowerCase().replace(/[-_\s]/g, "");
 
-  // Route guard: Facility Admin cannot access Learning Modules
+  // Route guard: Facility Admin cannot access Learning Materials
   if (rawRole.includes("facilityadmin") || user?.role === "facility_admin") {
     redirect("/dashboard");
   }
@@ -30,7 +38,7 @@ export default async function LearningModulesPage() {
   return (
     <LearningModulesListClient
       initialModules={modules}
-      initialThematicAreas={thematicAreas.map((a) => a.name).filter(Boolean)}
+      initialThematicAreas={thematicAreas}
       userRole={user?.role || "mentee"}
       currentUserId={user?.id || user?.userId}
       currentUserEmail={user?.email}

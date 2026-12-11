@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import {
+    ArrowLeft,
     Building2,
     Calendar,
     Layers,
@@ -41,18 +42,16 @@ export default async function CycleDetailPage({ params }: Props) {
 
     return (
         <div className="max-w-6xl mx-auto space-y-6 pb-8">
-            {/* Compact Breadcrumb */}
-            <nav className="flex items-center gap-2 text-xs text-gray-500">
-                <Link href="/dashboard" className="hover:text-gray-900 transition">
-                    Dashboard
+            {/* Back Navigation */}
+            <div>
+                <Link
+                    href="/cycles"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:border-[#194611]/40 hover:text-[#194611] transition"
+                >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Back to Mentorship Cycles
                 </Link>
-                <span>/</span>
-                <Link href="/cycles" className="hover:text-gray-900 transition">
-                    Mentorship Cycles
-                </Link>
-                <span>/</span>
-                <span className="font-semibold text-[#194611] truncate max-w-xs">{cycle.name}</span>
-            </nav>
+            </div>
 
             {/* Compact Header + Inline Summary Strip */}
             <header className="rounded-xl border border-gray-200 bg-white p-5 shadow-2xs space-y-4">

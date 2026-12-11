@@ -240,6 +240,49 @@ export async function getResources(): Promise<AdminResource[]> {
   return mergedList;
 }
 
+/** GET /api/v1/resources?thematic_area_id={id}&limit=100 */
+export async function getResourcesByThematicArea(
+  thematicAreaId: string | number
+): Promise<AdminResource[]> {
+  const numericAreaId = parsePositiveInt(thematicAreaId);
+  if (!numericAreaId) return [];
+
+  try {
+    const res = await apiClient.get<Record<string, unknown>>(
+      `${ENDPOINTS.RESOURCES.BASE}?thematic_area_id=${numericAreaId}&limit=100`
+    );
+    const dataObj = res?.data as Record<string, unknown> | undefined;
+    const rawList = Array.isArray(res?.data)
+      ? res.data
+      : Array.isArray(dataObj?.resources)
+      ? dataObj.resources
+      : Array.isArray(dataObj?.items)
+      ? dataObj.items
+      : Array.isArray(dataObj?.data)
+      ? dataObj.data
+      : Array.isArray(res?.resources)
+      ? res.resources
+      : Array.isArray(res?.items)
+      ? res.items
+      : Array.isArray(res)
+      ? res
+      : [];
+
+    const seen = new Set<string>();
+    const results: AdminResource[] = [];
+    for (const item of rawList) {
+      const norm = normalizeAdminResource(item);
+      if (norm.id && !seen.has(norm.id)) {
+        seen.add(norm.id);
+        results.push(norm);
+      }
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Detects the correct backend resource type based on uploaded file extension and MIME type.
  * Ensures that presentation slides uploaded as PDF are sent as type 'pdf' to satisfy
@@ -447,6 +490,24 @@ export async function createResource(
           return normalizeAdminResource(created);
         }
       }
+      // If thematic-area-only resource omitted module_id and backend expects explicit null, retry once with null
+      if (!parsedModuleId && msg.toLowerCase().includes("module_id")) {
+        const retryNullRes = await apiClient.post<Record<string, unknown>>(
+          ENDPOINTS.RESOURCES.BASE,
+          {
+            ...payload,
+            module_id: null,
+          }
+        );
+        const retryData = retryNullRes?.data as Record<string, unknown> | undefined;
+        const created = (retryData?.resource ?? retryNullRes?.data ?? retryNullRes) as Record<
+          string,
+          unknown
+        >;
+        if (created?.id) {
+          return normalizeAdminResource(created);
+        }
+      }
       throw err;
     }
   }
@@ -532,9 +593,13 @@ export async function updateResource(
     payload.examination_stage = rawStage === "POST_TEST" ? "POST_TEST" : "PRETEST";
   }
   if (input.isRequired !== undefined) payload.is_required = input.isRequired;
-  if (input.moduleId !== undefined) {
+  if (input.moduleId === null) {
+    payload.module_id = null;
+  } else if (input.moduleId !== undefined) {
     const parsedMod = parsePositiveInt(input.moduleId);
-    payload.module_id = parsedMod;
+    if (parsedMod) {
+      payload.module_id = parsedMod;
+    }
   }
 
   if (!isMock && !idStr.startsWith("res-custom-")) {

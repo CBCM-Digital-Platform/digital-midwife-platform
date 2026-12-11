@@ -51,6 +51,7 @@ import {
 interface ExamsManagerModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialThematicAreaId?: number | string;
 }
 
 interface SelectOption {
@@ -102,7 +103,11 @@ function formatStageLabel(stage: ExamStage): string {
   return stage === "PRE_TEST" ? "Pre-Test" : "Post-Test";
 }
 
-export function ExamsManagerModal({ open, onOpenChange }: ExamsManagerModalProps) {
+export function ExamsManagerModal({
+  open,
+  onOpenChange,
+  initialThematicAreaId,
+}: ExamsManagerModalProps) {
   const [exams, setExams] = useState<ExamSummary[]>([]);
   const [cycles, setCycles] = useState<SelectOption[]>([]);
   const [thematicAreas, setThematicAreas] = useState<SelectOption[]>([]);
@@ -110,6 +115,7 @@ export function ExamsManagerModal({ open, onOpenChange }: ExamsManagerModalProps
 
   const [activeView, setActiveView] = useState<ManagerView>("exams");
   const [stageFilter, setStageFilter] = useState<"ALL" | ExamStage>("ALL");
+  const [areaFilterId, setAreaFilterId] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
   // Master-detail inspector state
@@ -134,8 +140,32 @@ export function ExamsManagerModal({ open, onOpenChange }: ExamsManagerModalProps
   const [cycleId, setCycleId] = useState<string>("");
   const [thematicAreaId, setThematicAreaId] = useState<string>("");
   const [version, setVersion] = useState("1");
+  const [isVersionManual, setIsVersionManual] = useState(false);
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+
+  const nextAvailableVersion = useMemo(() => {
+    const numArea = parsePositiveInt(thematicAreaId);
+    const numCycle = parsePositiveInt(cycleId);
+    if (!numArea || !numCycle) return 1;
+    const sameStageMax = exams
+      .filter(
+        (ex) =>
+          ex.thematicAreaId === numArea &&
+          ex.cycleId === numCycle &&
+          ex.stage === stage
+      )
+      .reduce((max, ex) => Math.max(max, ex.version || 1), 0);
+    return sameStageMax + 1;
+  }, [exams, thematicAreaId, cycleId, stage]);
+
+  useEffect(() => {
+    if (isVersionManual) return;
+    const timer = window.setTimeout(() => {
+      setVersion(String(nextAvailableVersion));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [nextAvailableVersion, isVersionManual]);
 
   const cycleNameMap = useMemo(
     () => new Map(cycles.map((c) => [c.id, c.name])),
@@ -149,16 +179,24 @@ export function ExamsManagerModal({ open, onOpenChange }: ExamsManagerModalProps
   const stageCounts = useMemo(() => {
     let pre = 0;
     let post = 0;
+    let total = 0;
     for (const exam of exams) {
+      if (areaFilterId !== "ALL" && String(exam.thematicAreaId ?? "") !== areaFilterId) {
+        continue;
+      }
+      total++;
       if (exam.stage === "PRE_TEST") pre++;
       else if (exam.stage === "POST_TEST") post++;
     }
-    return { all: exams.length, pre, post };
-  }, [exams]);
+    return { all: total, pre, post };
+  }, [exams, areaFilterId]);
 
   const filteredExams = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return exams.filter((exam) => {
+      if (areaFilterId !== "ALL" && String(exam.thematicAreaId ?? "") !== areaFilterId) {
+        return false;
+      }
       if (stageFilter !== "ALL" && exam.stage !== stageFilter) return false;
       if (!q) return true;
       const areaName = (exam.thematicAreaId ? areaNameMap.get(exam.thematicAreaId) : "") ?? "";
@@ -169,7 +207,7 @@ export function ExamsManagerModal({ open, onOpenChange }: ExamsManagerModalProps
         cycleName.toLowerCase().includes(q)
       );
     });
-  }, [exams, stageFilter, searchQuery, areaNameMap, cycleNameMap]);
+  }, [exams, areaFilterId, stageFilter, searchQuery, areaNameMap, cycleNameMap]);
 
   const inspectedExam = useMemo(
     () => exams.find((e) => e.id === inspectedExamId) ?? inspectedExamFallback,
@@ -232,11 +270,17 @@ export function ExamsManagerModal({ open, onOpenChange }: ExamsManagerModalProps
     const timer = window.setTimeout(() => {
       setFeedback(null);
       setConfirmDeleteId(null);
+      if (initialThematicAreaId !== undefined && initialThematicAreaId !== "") {
+        setAreaFilterId(String(initialThematicAreaId));
+        setThematicAreaId(String(initialThematicAreaId));
+      } else {
+        setAreaFilterId("ALL");
+      }
       void loadData();
     }, 0);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, initialThematicAreaId]);
 
   const openInspector = async (
     exam: ExamSummary,
@@ -533,7 +577,7 @@ export function ExamsManagerModal({ open, onOpenChange }: ExamsManagerModalProps
     e.preventDefault();
     const numericCycleId = parsePositiveInt(cycleId);
     const numericAreaId = parsePositiveInt(thematicAreaId);
-    const numericVersion = parsePositiveInt(version) ?? 1;
+    let attemptVersion = parsePositiveInt(version) ?? 1;
 
     if (!title.trim() || !numericCycleId || !numericAreaId || !csvFile) {
       setFeedback({
@@ -546,24 +590,57 @@ export function ExamsManagerModal({ open, onOpenChange }: ExamsManagerModalProps
     setIsImporting(true);
     setFeedback(null);
     try {
-      const result = await importExamFromCsv({
-        title: title.trim(),
-        description: description.trim() || undefined,
-        stage,
-        cycleId: numericCycleId,
-        thematicAreaId: numericAreaId,
-        version: numericVersion,
-        file: csvFile,
-      });
+      let result = null;
+      let lastErr: unknown = null;
+
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          result = await importExamFromCsv({
+            title: title.trim(),
+            description: description.trim() || undefined,
+            stage,
+            cycleId: numericCycleId,
+            thematicAreaId: numericAreaId,
+            version: attemptVersion,
+            file: csvFile,
+          });
+          break;
+        } catch (err: unknown) {
+          lastErr = err;
+          const msg = err instanceof Error ? err.message.toLowerCase() : "";
+          const isVersionConflict =
+            msg.includes("already exists") ||
+            msg.includes("stage and version") ||
+            msg.includes("conflict");
+          if (!isVersionConflict || attempt >= 3) {
+            throw err;
+          }
+          // Re-check all exams for this cycle & area (any stage) and bump past max existing version
+          const latestExams = await listExams().catch(() => exams);
+          const maxAreaCycleVer = latestExams
+            .filter(
+              (ex) =>
+                ex.thematicAreaId === numericAreaId && ex.cycleId === numericCycleId
+            )
+            .reduce((max, ex) => Math.max(max, ex.version || 1), 0);
+          attemptVersion = Math.max(attemptVersion, maxAreaCycleVer) + 1;
+        }
+      }
+
+      if (!result) {
+        throw lastErr instanceof Error ? lastErr : new Error("CSV import failed.");
+      }
+
       setTitle("");
       setDescription("");
+      setIsVersionManual(false);
       setCsvFile(null);
       setActiveView("exams");
       await loadData();
       await openInspector(result, "questions", true);
       setFeedback({
         type: "success",
-        text: `Imported "${result.title}" (${result.questionsCreated} questions). Review the questions and answers on the right, then Publish & Authorize.`,
+        text: `Imported "${result.title}" (v${result.version}, ${result.questionsCreated} questions). Review questions and answers on the right, then Publish & Authorize.`,
       });
     } catch (err: unknown) {
       setFeedback({
@@ -747,9 +824,15 @@ export function ExamsManagerModal({ open, onOpenChange }: ExamsManagerModalProps
                         type="number"
                         min={1}
                         value={version}
-                        onChange={(e) => setVersion(e.target.value)}
+                        onChange={(e) => {
+                          setIsVersionManual(true);
+                          setVersion(e.target.value);
+                        }}
                         className="h-10 rounded-xl bg-white"
                       />
+                      <p className="text-[10px] text-gray-500">
+                        Auto-increments automatically if a question set already exists for this stage.
+                      </p>
                     </div>
                   </div>
 
@@ -940,24 +1023,42 @@ export function ExamsManagerModal({ open, onOpenChange }: ExamsManagerModalProps
                 ))}
               </div>
 
-              <div className="relative w-full sm:w-72">
-                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <Input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search title, area, cycle..."
-                  className="h-9 pl-9 pr-8 rounded-xl bg-white border-gray-200 text-xs"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                    aria-label="Clear search"
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                {thematicAreas.length > 0 && (
+                  <select
+                    value={areaFilterId}
+                    onChange={(e) => setAreaFilterId(e.target.value)}
+                    aria-label="Filter by thematic area"
+                    className="h-9 max-w-[200px] px-2.5 rounded-xl border border-gray-200 bg-white text-xs font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#194611]/20"
                   >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                    <option value="ALL">All Thematic Areas</option>
+                    {thematicAreas.map((area) => (
+                      <option key={area.id} value={String(area.id)}>
+                        {area.name}
+                      </option>
+                    ))}
+                  </select>
                 )}
+
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Input
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search title, area, cycle..."
+                    className="h-9 pl-9 pr-8 rounded-xl bg-white border-gray-200 text-xs"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                      aria-label="Clear search"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 

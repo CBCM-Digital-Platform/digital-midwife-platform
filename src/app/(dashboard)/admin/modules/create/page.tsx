@@ -11,9 +11,13 @@ export const metadata = {
     "Super Admin Curriculum Wizard to establish standardized clinical modules, define competency frameworks, and upload training resources.",
 };
 
-export default async function CreateLearningModulePage() {
+export default async function CreateLearningModulePage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ thematicAreaId?: string }>;
+}) {
   const session = await getServerSession(authOptions);
-  const user = session?.user as any;
+  const user = session?.user as { role?: string } | undefined;
   const rawRole = String(user?.role || "mentee").toLowerCase().replace(/[-_\s]/g, "");
 
   // Route guard: Only Super Admin can create learning modules. Facility Admin is blocked.
@@ -24,7 +28,13 @@ export default async function CreateLearningModulePage() {
     redirect("/dashboard");
   }
 
+  const resolvedParams = searchParams ? await searchParams : undefined;
   const thematicAreas = await getThematicAreas();
 
-  return <CreateModuleWizardClient thematicAreas={thematicAreas} />;
+  return (
+    <CreateModuleWizardClient
+      thematicAreas={thematicAreas}
+      initialThematicAreaId={resolvedParams?.thematicAreaId ? String(resolvedParams.thematicAreaId) : ""}
+    />
+  );
 }

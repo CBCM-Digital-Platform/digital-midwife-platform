@@ -47,11 +47,12 @@ import {
   getMyExamResults,
   submitExamStage,
   type ExamStageResult,
+  type ExamSubmissionAnswer,
 } from "@/services/exams.service";
+import { TimedExamRunner } from "@/components/LearningModules/TimedExamRunner";
 import { getMyMentees } from "@/services/my-mentees.service";
 import type { MyMentee } from "@/types/my-mentee";
 import {
-  assignResourceToMentee,
   completeAssignedResource,
   downloadAssignedResource,
   openResourceInNewTab,
@@ -392,7 +393,7 @@ export function ModuleDetailClient({
   type MenteeProgressStage = MenteeModuleStage;
 
   const [flowContext, setFlowContext] = useState<MenteeModuleFlowContext | null>(null);
-  const [activeMainTab, setActiveMainTab] = useState<string>("overview");
+  const [activeMainTab, setActiveMainTab] = useState<string>("resources");
   const [isLoadingFlow, setIsLoadingFlow] = useState(false);
   const [isConfirmingCompletion, setIsConfirmingCompletion] = useState(false);
   const [menteeStage, setMenteeStage] = useState<MenteeProgressStage>(1);
@@ -406,29 +407,64 @@ export function ModuleDetailClient({
   const [isExamModalOpen, setIsExamModalOpen] = useState(false);
   const [activeExamType, setActiveExamType] = useState<"PRETEST" | "POST_TEST">("PRETEST");
   const [activeExamBank, setActiveExamBank] = useState<StageExamBank | null>(null);
-  const [selectedExamAnswers, setSelectedExamAnswers] = useState<Record<number, number>>({});
-  const [isSubmittingExam, setIsSubmittingExam] = useState(false);
   const [examSubmitResult, setExamSubmitResult] = useState<ExamStageResult | null>(null);
-  const [examError, setExamError] = useState<string | null>(null);
+  const submittedPretestRef = useRef<{ examId: number; score: number } | null>(null);
+  const submittedPostTestRef = useRef<{ examId: number; score: number } | null>(null);
 
-  const refreshMenteeFlow = async () => {
+  const refreshMenteeFlow = async (knownExamIds: number[] = []) => {
     if (!isMentee || !currentModule?.id) return;
     setIsLoadingFlow(true);
     try {
+      const mergedKnownIds = Array.from(
+        new Set(
+          [
+            ...knownExamIds,
+            submittedPretestRef.current?.examId,
+            submittedPostTestRef.current?.examId,
+          ].filter((id): id is number => typeof id === "number" && id > 0)
+        )
+      );
       const ctx = await getMenteeModuleFlowContext(currentModule.id, {
         thematicAreaId: currentModule.thematicAreaId,
         contentItems: contents,
+        knownExamIds: mergedKnownIds,
       });
-      setFlowContext(ctx);
-      setMenteeStage(ctx.stage);
-      setPretestScore(ctx.pretestScore);
-      setPostTestScore(ctx.postTestScore);
+
+      const resolvedPretestScore =
+        ctx.pretestScore ?? submittedPretestRef.current?.score ?? null;
+      const resolvedPostTestScore =
+        ctx.postTestScore ?? submittedPostTestRef.current?.score ?? null;
+      const resolvedStage: MenteeProgressStage =
+        resolvedPostTestScore !== null
+          ? 4
+          : ctx.stage === 1 && resolvedPretestScore !== null
+            ? 2
+            : ctx.stage;
+
+      setFlowContext({
+        ...ctx,
+        stage: resolvedStage,
+        pretestScore: resolvedPretestScore,
+        postTestScore: resolvedPostTestScore,
+      });
+      setMenteeStage(resolvedStage);
+      setPretestScore(resolvedPretestScore);
+      setPostTestScore(resolvedPostTestScore);
       setTrainingConfirmed(ctx.trainingConfirmed);
-      setIsTheoryLocked(ctx.isTheoryLocked);
-      setReadyForPractical(ctx.readyForPractical);
+      setIsTheoryLocked(ctx.isTheoryLocked || resolvedPostTestScore !== null);
+      setReadyForPractical(ctx.readyForPractical || resolvedPostTestScore !== null);
 
       if (ctx.assignedResourceIds.length > 0) {
         setAssignedResourceIds(new Set(ctx.assignedResourceIds));
+      }
+      if (ctx.progressResources && ctx.progressResources.length > 0) {
+        setContents((prev) => {
+          const existingIds = new Set(prev.map((item) => String(item.id)));
+          const additions = ctx.progressResources.filter(
+            (item) => !existingIds.has(String(item.id))
+          );
+          return additions.length > 0 ? [...prev, ...additions] : prev;
+        });
       }
       if (ctx.completedContentIds.length > 0) {
         setCompletedContentIds((prev) => {
@@ -498,9 +534,7 @@ export function ModuleDetailClient({
       type === "PRETEST" ? flowContext?.pretestExam ?? null : flowContext?.postTestExam ?? null;
     setActiveExamType(type);
     setActiveExamBank(bank);
-    setSelectedExamAnswers({});
     setExamSubmitResult(null);
-    setExamError(null);
     setIsExamModalOpen(true);
 
     if (bank?.id) {
@@ -514,77 +548,44 @@ export function ModuleDetailClient({
     }
   };
 
-  const handleSubmitExam = async () => {
-    if (!activeExamBank) return;
-    const answers = activeExamBank.questions
-      .map((q) => ({
-        questionId: q.id,
-        optionId: selectedExamAnswers[q.id],
-      }))
-      .filter((a): a is { questionId: number; optionId: number } => Boolean(a.optionId));
+  const handleSubmitExamAnswers = async (
+    bank: StageExamBank,
+    apiStage: "PRE_TEST" | "POST_TEST",
+    answers: ExamSubmissionAnswer[]
+  ): Promise<ExamStageResult> => {
+    const result = await submitExamStage(bank.id, apiStage, answers);
+    const roundedScore = Math.round(result.percentage);
+    setExamSubmitResult(result);
 
-    if (answers.length !== activeExamBank.questions.length) {
-      setExamError("Please answer all questions before submitting the examination.");
-      return;
-    }
-
-    setIsSubmittingExam(true);
-    setExamError(null);
-    try {
-      const apiStage = activeExamType === "PRETEST" ? "PRE_TEST" : "POST_TEST";
-      const result = await submitExamStage(activeExamBank.id, apiStage, answers);
-      setExamSubmitResult(result);
-      await refreshMenteeFlow();
-      if (apiStage === "PRE_TEST") {
-        setActiveMainTab("resources");
-      }
-      setFeedbackMessage({
-        type: "success",
-        text: `${activeExamType === "PRETEST" ? "Pre-Test" : "Post-Test"} submitted! Score: ${Math.round(result.percentage)}% (${result.earnedMarks}/${result.totalMarks}).`,
-      });
-    } catch (err: unknown) {
-      setExamError(
-        err instanceof Error ? err.message : "Failed to submit examination."
-      );
-    } finally {
-      setIsSubmittingExam(false);
-    }
-  };
-
-  const handleSubmitInlinePretest = async () => {
-    const bank = flowContext?.pretestExam;
-    if (!bank) return;
-    const answers = bank.questions
-      .map((q) => ({
-        questionId: q.id,
-        optionId: selectedExamAnswers[q.id],
-      }))
-      .filter((a): a is { questionId: number; optionId: number } => Boolean(a.optionId));
-
-    if (answers.length !== bank.questions.length) {
-      setExamError("Please answer all questions before submitting the Pre-Exam.");
-      return;
-    }
-
-    setIsSubmittingExam(true);
-    setExamError(null);
-    try {
-      const result = await submitExamStage(bank.id, "PRE_TEST", answers);
-      setExamSubmitResult(result);
-      setSelectedExamAnswers({});
-      await refreshMenteeFlow();
+    if (apiStage === "PRE_TEST") {
+      submittedPretestRef.current = { examId: bank.id, score: roundedScore };
+      setPretestScore(roundedScore);
+      setMenteeStage((prev) => (prev < 2 ? 2 : prev));
       setActiveMainTab("resources");
-      setFeedbackMessage({
-        type: "success",
-        text: `Pre-Exam submitted! Score: ${Math.round(result.percentage)}% (${result.earnedMarks}/${result.totalMarks}). Module materials are now unlocked.`,
-      });
-    } catch (err: unknown) {
-      setExamError(
-        err instanceof Error ? err.message : "Failed to submit Pre-Exam."
-      );
-    } finally {
-      setIsSubmittingExam(false);
+    } else {
+      submittedPostTestRef.current = { examId: bank.id, score: roundedScore };
+      setPostTestScore(roundedScore);
+      setIsTheoryLocked(true);
+      setReadyForPractical(true);
+      setMenteeStage(4);
     }
+
+    await refreshMenteeFlow([bank.id]);
+    if (currentModule?.id) {
+      getModuleContents(currentModule.id)
+        .then((fresh: ModuleContent[]) => {
+          if (fresh && fresh.length > 0) {
+            setContents(fresh);
+          }
+        })
+        .catch(() => {});
+    }
+
+    setFeedbackMessage({
+      type: "success",
+      text: `${apiStage === "PRE_TEST" ? "Pre-Exam" : "Post-Exam"} submitted! Score: ${roundedScore}% (${result.earnedMarks}/${result.totalMarks}).${apiStage === "PRE_TEST" ? " Module materials are now unlocked." : ""}`,
+    });
+    return result;
   };
 
   // 1. Facilitator Guide Guard: strictly hide from mentees
@@ -659,6 +660,26 @@ export function ModuleDetailClient({
     : isMentor
       ? mentorVisibleContents
       : contents;
+
+  const resourceOnlyContents = useMemo<ModuleContent[]>(
+    () =>
+      displayedContents.filter(
+        (item: ModuleContent) =>
+          !isFacilitatorGuide(item) && getItemStageType(item) === "TRAINING"
+      ),
+    [displayedContents]
+  );
+
+  const practicalAssessmentContents = useMemo<ModuleContent[]>(() => {
+    const source = isMentee ? visibleContents : contents;
+    return source.filter(
+      (item: ModuleContent) => getItemStageType(item) === "PRACTICAL_ASSESSMENT"
+    );
+  }, [contents, visibleContents, isMentee]);
+
+  const practicalTabBadgeCount = isSuperAdmin
+    ? Math.max(practicalAssessmentContents.length, moduleChecklists.length)
+    : practicalAssessmentContents.length;
 
   // 4. Sequential Gating Logic per item
   const isItemGated = (item: ModuleContent) => {
@@ -851,23 +872,6 @@ export function ModuleDetailClient({
   const [isLoadingModuleAccess, setIsLoadingModuleAccess] = useState(false);
   const [isSavingModuleAccess, setIsSavingModuleAccess] = useState(false);
   const [revokingMenteeId, setRevokingMenteeId] = useState<string | null>(null);
-  const [assigningResource, setAssigningResource] = useState<ModuleContent | null>(null);
-  const [selectedMenteeIds, setSelectedMenteeIds] = useState<(string | number)[]>([]);
-  const [isSubmittingAssignment, setIsSubmittingAssignment] = useState<boolean>(false);
-  const [resourceAssignments, setResourceAssignments] = useState<Record<string, string[]>>({});
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const stored = localStorage.getItem(`cbcm_module_resource_assignments_${currentModule.id}`);
-        if (stored) {
-          setResourceAssignments(JSON.parse(stored));
-        }
-      } catch {
-        // ignore
-      }
-    }
-  }, [currentModule.id]);
 
   useEffect(() => {
     if (isMentor) {
@@ -876,8 +880,10 @@ export function ModuleDetailClient({
         .then((data) => setMyMentees(data || []))
         .catch(() => setMyMentees([]))
         .finally(() => setIsLoadingMentees(false));
+      void loadModuleGrantedMentees();
     }
-  }, [isMentor]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isMentor, currentModule.id]);
 
   const loadModuleGrantedMentees = async () => {
     setIsLoadingModuleAccess(true);
@@ -957,89 +963,6 @@ export function ModuleDetailClient({
     }
   };
 
-  const handleOpenAssignResource = (item: ModuleContent) => {
-    setAssigningResource(item);
-    setSelectedMenteeIds([]);
-  };
-
-  const handleToggleMentee = (menteeId: string | number) => {
-    setSelectedMenteeIds((prev) =>
-      prev.includes(menteeId) ? prev.filter((id) => id !== menteeId) : [...prev, menteeId]
-    );
-  };
-
-  const handleToggleSelectAllMentees = () => {
-    if (selectedMenteeIds.length === myMentees.length) {
-      setSelectedMenteeIds([]);
-    } else {
-      setSelectedMenteeIds(myMentees.map((m) => m.id));
-    }
-  };
-
-  const handleConfirmAssignResource = async () => {
-    if (!assigningResource || selectedMenteeIds.length === 0) return;
-    setIsSubmittingAssignment(true);
-    try {
-      const res = await assignResourceToMentee(
-        assigningResource.id,
-        selectedMenteeIds,
-        currentModule.id,
-        assigningResource
-      );
-      if (res.success) {
-        const assignedNames = myMentees
-          .filter((m) => selectedMenteeIds.includes(m.id))
-          .map((m) => m.name);
-
-        setResourceAssignments((prev) => {
-          const updated = {
-            ...prev,
-            [String(assigningResource.id)]: Array.from(
-              new Set([...(prev[String(assigningResource.id)] || []), ...assignedNames])
-            ),
-          };
-          try {
-            localStorage.setItem(
-              `cbcm_module_resource_assignments_${currentModule.id}`,
-              JSON.stringify(updated)
-            );
-            // Also ensure all current contents and assigned resource are saved in module contents cache
-            const modKey = `cbcm_module_contents_${currentModule.id}`;
-            const rawMod = localStorage.getItem(modKey);
-            const existingMod = rawMod ? JSON.parse(rawMod) : [...contents];
-            const found = existingMod.some((m: any) => String(m.id) === String(assigningResource.id));
-            if (!found) {
-              existingMod.push(assigningResource);
-            }
-            localStorage.setItem(modKey, JSON.stringify(existingMod));
-          } catch {
-            // ignore
-          }
-          return updated;
-        });
-
-        // Track resource locally as assigned
-        setAssignedResourceIds((prev) => new Set([...Array.from(prev), String(assigningResource.id)]));
-
-        setFeedbackMessage({
-          type: "success",
-          text: res.message || `Resource "${assigningResource.title}" assigned successfully to ${selectedMenteeIds.length} mentee(s).`,
-        });
-        setAssigningResource(null);
-        setSelectedMenteeIds([]);
-      } else {
-        throw new Error(res.message || "Failed to assign resource to mentees.");
-      }
-    } catch (err: any) {
-      setFeedbackMessage({
-        type: "error",
-        text: err?.message || "Failed to assign resource to selected mentees.",
-      });
-    } finally {
-      setIsSubmittingAssignment(false);
-    }
-  };
-
   // ----------------------------------------------------
   // Super Admin CRUD Modals State
   // ----------------------------------------------------
@@ -1063,10 +986,10 @@ export function ModuleDetailClient({
 
   // C. Add Learning Material Modal
   const [isAddMaterialOpen, setIsAddMaterialOpen] = useState(false);
-  const [newMaterialType, setNewMaterialType] = useState<"pdf" | "video" | "audio" | "presentation" | "link">("pdf");
+  const [newMaterialType, setNewMaterialType] = useState<"pdf" | "video" | "audio" | "presentation" | "link">("presentation");
   const [newMaterialCategory, setNewMaterialCategory] = useState<
     "PARTICIPANT_MANUAL" | "POWERPOINT_PRESENTATION" | "FACILITATOR_GUIDE" | "ANSWER_KEY" | "PRACTICAL_ASSESSMENT"
-  >("PARTICIPANT_MANUAL");
+  >("POWERPOINT_PRESENTATION");
   const [newMaterialTitle, setNewMaterialTitle] = useState("");
   const [isNewMaterialTitleCustomized, setIsNewMaterialTitleCustomized] = useState(false);
   const [newTrainingUploadMethod, setNewTrainingUploadMethod] = useState<"file" | "link">("file");
@@ -1255,13 +1178,13 @@ export function ModuleDetailClient({
     const base = modTitleStr?.trim() || "Clinical Module";
     switch (cat) {
       case "POWERPOINT_PRESENTATION":
-        return `${base} - Training Materials`;
+        return `${base} - Training Material`;
       case "FACILITATOR_GUIDE":
         return `${base} - Facilitator Guide (Mentor Only)`;
       case "ANSWER_KEY":
         return `${base} - Official Answer Key`;
       case "PRACTICAL_ASSESSMENT":
-        return `${base} - OSCE Practical Competency Checklist`;
+        return `${base} - Practical Assessment Checklist`;
       case "PARTICIPANT_MANUAL":
       default:
         return `${base} - Participant Manual`;
@@ -1528,33 +1451,252 @@ export function ModuleDetailClient({
     }
   };
 
-  return (
-    <div className="max-w-6xl mx-auto space-y-8 pb-16">
-      {/* Top Breadcrumb Navigation */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-xs text-gray-500">
-          <Link href="/dashboard" className="hover:text-gray-900 transition">
-            Dashboard
-          </Link>
-          <span>/</span>
-          <Link href="/learning/modules" className="hover:text-gray-900 transition">
-            Learning Modules
-          </Link>
-          <span>/</span>
-          <span className="font-semibold text-[#194611] truncate max-w-xs sm:max-w-md">
-            {currentModule.title}
-          </span>
+  const renderContentItemRow = (item: ModuleContent, index: number) => {
+    const type = String(item.type || "document").toLowerCase();
+    const isPdf = type.includes("doc") || type.includes("pdf") || type.includes("file");
+    const isVid = type.includes("video") || type.includes("mp4");
+    const isAud = type.includes("audio") || type.includes("podcast");
+    const hasExternalUrl = Boolean(
+      item.url && /^https?:\/\//i.test(item.url) && !item.url.includes("/api/v1/")
+    );
+    const isUrl = type.includes("link") || type.includes("url") || hasExternalUrl;
+    const isCompleted = completedContentIds.has(String(item.id));
+    const gating = isItemGated(item);
+    const stageType = getItemStageType(item);
+    const materialUrl =
+      isMentee && !isUrl
+        ? ENDPOINTS.LEARNING.MY_RESOURCE_CONTENT(item.id)
+        : item.url;
+
+    return (
+      <div
+        key={item.id || index}
+        className={cn(
+          "py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3 rounded-xl transition",
+          gating.isLocked
+            ? "bg-gray-50/70 border border-dashed border-gray-200/80 opacity-70"
+            : "hover:bg-gray-50/60"
+        )}
+      >
+        <div className="flex items-start gap-3.5 min-w-0">
+          <div
+            className={cn(
+              "w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-2xs",
+              gating.isLocked
+                ? "bg-gray-100 text-gray-400"
+                : isPdf && "bg-red-100 text-red-700",
+              !gating.isLocked && isVid && "bg-blue-100 text-blue-700",
+              !gating.isLocked && isAud && "bg-amber-100 text-amber-800",
+              !gating.isLocked && isUrl && "bg-purple-100 text-purple-700"
+            )}
+          >
+            {gating.isLocked ? (
+              <Lock className="w-5 h-5 text-gray-400" />
+            ) : isPdf ? (
+              <FileText className="w-5 h-5" />
+            ) : isVid ? (
+              <Video className="w-5 h-5" />
+            ) : isAud ? (
+              <Headphones className="w-5 h-5" />
+            ) : (
+              <Globe className="w-5 h-5" />
+            )}
+          </div>
+
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h4
+                className={cn(
+                  "text-sm font-bold truncate",
+                  gating.isLocked ? "text-gray-500 filter blur-[0.4px]" : "text-gray-900"
+                )}
+              >
+                {item.title}
+              </h4>
+              <Badge
+                variant="outline"
+                className="text-[10px] uppercase font-bold px-1.5 py-0 rounded text-gray-600 bg-gray-50 border-gray-200"
+              >
+                {item.type}
+              </Badge>
+
+              {isMentee && gating.badgeText && (
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    "text-[10px] font-bold px-1.5 py-0 rounded flex items-center gap-1",
+                    gating.isLocked
+                      ? "text-amber-800 bg-amber-50 border-amber-200"
+                      : "text-[#194611] bg-emerald-50 border-emerald-200"
+                  )}
+                >
+                  {gating.isLocked ? <Lock className="w-2.5 h-2.5" /> : null}
+                  {gating.badgeText}
+                </Badge>
+              )}
+
+              {isSuperAdmin && (
+                <div className="flex items-center gap-1.5">
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      "text-[9px] uppercase px-1.5 py-0 rounded font-semibold",
+                      item.isPublished !== false
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                        : "bg-gray-100 text-gray-600 border-gray-200"
+                    )}
+                  >
+                    {item.isPublished !== false ? "Published" : "Draft"}
+                  </Badge>
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      "text-[9px] uppercase px-1.5 py-0 rounded font-semibold",
+                      item.isAuthorized !== false
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                        : "bg-amber-50 text-amber-800 border-amber-200"
+                    )}
+                  >
+                    {item.isAuthorized !== false ? "Authorized" : "Pending QA"}
+                  </Badge>
+                </div>
+              )}
+              {isCompleted && (
+                <Badge className="bg-emerald-100 text-[#194611] text-[10px] border-emerald-200 flex items-center gap-1 font-semibold">
+                  <Check className="w-3 h-3" /> Reviewed
+                </Badge>
+              )}
+              {isMentee && (assignedResourceIds.has(String(item.id)) || Boolean((item as unknown as { assignedBy?: unknown }).assignedBy)) && (
+                <Badge className="bg-emerald-100 text-[#194611] text-[10px] border-emerald-200 flex items-center gap-1 font-semibold">
+                  <Sparkles className="w-3 h-3 text-[#194611]" /> Assigned by Preceptor
+                </Badge>
+              )}
+            </div>
+
+            {item.description && (
+              <p className="text-xs text-gray-500 line-clamp-1">{item.description}</p>
+            )}
+
+            <div className="flex items-center gap-3 text-[11px] text-gray-400">
+              {item.fileSizeMb && <span>{item.fileSizeMb} MB</span>}
+              {item.durationLabel && <span>{item.durationLabel}</span>}
+              <span>Material #{item.order || index + 1}</span>
+            </div>
+          </div>
         </div>
 
+        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+          {isMentee &&
+            !gating.isLocked &&
+            !isTheoryLocked &&
+            (stageType === "TRAINING" || stageType === "PARTICIPANT_MANUAL") && (
+              <button
+                type="button"
+                onClick={() => toggleMaterialCompletion(item.id)}
+                className={cn(
+                  "px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1 border",
+                  isCompleted
+                    ? "bg-emerald-50 text-[#194611] border-emerald-300 hover:bg-emerald-100"
+                    : "bg-white text-gray-600 border-gray-200 hover:bg-gray-100"
+                )}
+              >
+                <Check className={cn("w-3.5 h-3.5", isCompleted ? "text-[#194611]" : "text-gray-400")} />
+                <span>{isCompleted ? "Completed" : "Mark as Done"}</span>
+              </button>
+            )}
+
+          {isMentee && gating.isLocked ? (
+            <span
+              title={gating.reason || "Locked"}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Locked</span>
+            </span>
+          ) : isMentee && stageType === "PRETEST" && menteeStage === 1 ? (
+            <Button
+              size="sm"
+              onClick={() => handleStartExam("PRETEST")}
+              className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-8 px-3 cursor-pointer shadow-2xs"
+            >
+              Take Pre-Exam
+            </Button>
+          ) : isMentee && stageType === "POST_TEST" && menteeStage === 3 ? (
+            <Button
+              size="sm"
+              onClick={() => handleStartExam("POST_TEST")}
+              className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-8 px-3 cursor-pointer shadow-2xs"
+            >
+              Take Post-Exam
+            </Button>
+          ) : isMentee && stageType === "POST_TEST" && menteeStage === 4 ? (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-100 text-gray-500 border border-gray-200">
+              <Lock className="w-3.5 h-3.5" />
+              <span>Retakes Disabled</span>
+            </span>
+          ) : materialUrl && materialUrl !== "#" ? (
+            <button
+              type="button"
+              onClick={() => openMaterial(item, isUrl)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#194611] text-white hover:bg-[#13360d] transition shadow-2xs"
+            >
+              {isUrl ? (
+                <>
+                  <span>Open Link</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </>
+              ) : (
+                <>
+                  <Download className="w-3.5 h-3.5" />
+                  <span>View Material</span>
+                </>
+              )}
+            </button>
+          ) : (
+            <span className="text-xs text-gray-400 italic">Attached file</span>
+          )}
+
+          {isSuperAdmin && (
+            <div className="flex items-center gap-1 ml-1 pl-1 border-l border-gray-200">
+              <Button
+                onClick={() => handleOpenEditContent(item)}
+                variant="ghost"
+                size="icon"
+                title="Edit Resource"
+                className="h-8 w-8 text-gray-500 hover:text-gray-900 hover:bg-gray-100 cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </Button>
+
+              <Button
+                onClick={() => setDeletingContent(item)}
+                variant="ghost"
+                size="icon"
+                title="Delete Resource"
+                className="h-8 w-8 text-gray-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </Button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto space-y-6 pb-16">
+      {/* Top Back Navigation */}
+      <div className="flex items-center">
         <Link
           href="/learning/modules"
           className={cn(
-            buttonVariants({ variant: "ghost", size: "sm" }),
-            "text-xs text-gray-600 hover:text-gray-900 cursor-pointer"
+            buttonVariants({ variant: "outline", size: "sm" }),
+            "h-8 px-3 text-xs font-medium text-gray-700 border-gray-200 hover:text-[#194611] hover:border-[#194611]/40 cursor-pointer"
           )}
         >
-          <ArrowLeft className="w-3.5 h-3.5 mr-1" />
-          Back to Modules
+          <ArrowLeft className="w-3.5 h-3.5 mr-1.5" />
+          Back to Learning Materials
         </Link>
       </div>
 
@@ -1640,7 +1782,8 @@ export function ModuleDetailClient({
                 className="bg-[#194611] hover:bg-[#13360d] text-white shadow-2xs font-semibold h-9 px-3.5 text-xs cursor-pointer"
               >
                 <UserPlus className="w-4 h-4 mr-1.5" />
-                Give Mentee Access
+                Assign to Mentee
+                {moduleGrantedMenteeIds.size > 0 ? ` (${moduleGrantedMenteeIds.size})` : ""}
               </Button>
             )}
 
@@ -2050,13 +2193,6 @@ export function ModuleDetailClient({
                 </div>
 
                 <div className="p-6 space-y-4">
-                  {examError && (
-                    <div className="p-3 rounded-xl border border-red-200 bg-red-50 text-red-800 text-xs flex items-start gap-2">
-                      <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                      <span>{examError}</span>
-                    </div>
-                  )}
-
                   {!flowContext?.pretestExam || flowContext.pretestExam.questions.length === 0 ? (
                     <div className="p-8 rounded-xl border border-dashed border-gray-200 bg-gray-50 text-center space-y-3">
                       <AlertCircle className="w-7 h-7 text-amber-600 mx-auto" />
@@ -2084,91 +2220,19 @@ export function ModuleDetailClient({
                       </Button>
                     </div>
                   ) : (
-                    <>
-                      <div className="space-y-3">
-                        {flowContext.pretestExam.questions.map((question, qIndex) => {
-                          const selectedId = selectedExamAnswers[question.id];
-                          return (
-                            <div
-                              key={question.id}
-                              className="p-4 rounded-xl border border-gray-200 bg-gray-50/40 space-y-3"
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <p className="text-sm font-semibold text-gray-900">
-                                  <span className="text-[#194611] mr-1.5">
-                                    {qIndex + 1}.
-                                  </span>
-                                  {question.prompt}
-                                </p>
-                                <Badge
-                                  variant="outline"
-                                  className="text-[10px] shrink-0 text-gray-600 bg-white"
-                                >
-                                  {question.marks} {question.marks === 1 ? "mark" : "marks"}
-                                </Badge>
-                              </div>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                {question.options.map((option) => {
-                                  const isChecked = selectedId === option.id;
-                                  return (
-                                    <label
-                                      key={option.id}
-                                      className={cn(
-                                        "flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer transition text-xs",
-                                        isChecked
-                                          ? "border-[#194611] bg-emerald-50 text-[#194611] font-semibold"
-                                          : "border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
-                                      )}
-                                    >
-                                      <input
-                                        type="radio"
-                                        name={`inline_pretest_q_${question.id}`}
-                                        checked={isChecked}
-                                        onChange={() => {
-                                          setExamError(null);
-                                          setSelectedExamAnswers((prev) => ({
-                                            ...prev,
-                                            [question.id]: option.id,
-                                          }));
-                                        }}
-                                        className="accent-[#194611]"
-                                      />
-                                      <span>
-                                        <strong className="mr-1">{option.label}.</strong>
-                                        {option.text}
-                                      </span>
-                                    </label>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      <div className="pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <span className="text-xs text-gray-500 font-medium">
-                          {Object.keys(selectedExamAnswers).length} of{" "}
-                          {flowContext.pretestExam.questions.length} questions answered
-                        </span>
-                        <Button
-                          type="button"
-                          disabled={isSubmittingExam}
-                          onClick={() => void handleSubmitInlinePretest()}
-                          className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-10 px-6 rounded-xl cursor-pointer"
-                        >
-                          {isSubmittingExam ? (
-                            <>
-                              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                              Submitting Pre-Exam...
-                            </>
-                          ) : (
-                            "Submit Pre-Exam & Unlock Materials"
-                          )}
-                        </Button>
-                      </div>
-                    </>
+                    <TimedExamRunner
+                      key={`${flowContext.pretestExam.id}-PRE_TEST`}
+                      bank={flowContext.pretestExam}
+                      submitResult={examSubmitResult}
+                      submitLabel="Submit Pre-Exam & Unlock Materials"
+                      onSubmitAnswers={(answers) =>
+                        handleSubmitExamAnswers(
+                          flowContext.pretestExam as StageExamBank,
+                          "PRE_TEST",
+                          answers
+                        )
+                      }
+                    />
                   )}
                 </div>
               </div>
@@ -2212,577 +2276,49 @@ export function ModuleDetailClient({
           )}
         </div>
       ) : (
-      /* Main Tabs Component */
-      <Tabs value={activeMainTab} onValueChange={setActiveMainTab} className="space-y-6">
-        <TabsList className="bg-gray-100/90 p-1 rounded-xl border border-gray-200 h-11">
-          <TabsTrigger value="overview" className="gap-2 px-5 text-xs font-semibold cursor-pointer">
-            <Info className="w-3.5 h-3.5" />
-            <span>Overview</span>
-          </TabsTrigger>
+      /* Main Workspace: Resources First + Overview Sidebar */
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-8 min-w-0">
+          <Tabs value={activeMainTab} onValueChange={setActiveMainTab} className="space-y-5">
+            <TabsList className="bg-gray-100/90 p-1 rounded-xl border border-gray-200 h-11">
+              <TabsTrigger value="resources" className="gap-2 px-5 text-xs font-semibold cursor-pointer">
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Resources</span>
+                <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-gray-200 text-gray-800">
+                  {resourceOnlyContents.length}
+                </span>
+              </TabsTrigger>
 
-          <TabsTrigger value="resources" className="gap-2 px-5 text-xs font-semibold cursor-pointer">
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>Resources</span>
-            <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-gray-200 text-gray-800">
-              {isMentee ? visibleContents.length : contents.length}
-            </span>
-          </TabsTrigger>
-
-          {/* Mentor visibility is derived from active thematic-area assignments. */}
-          {isFacilityAdmin && (
-            <TabsTrigger value="thematic-visibility" className="gap-2 px-5 text-xs font-semibold cursor-pointer">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Mentor Visibility</span>
-              <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-100 text-[#194611] font-bold">
-                Thematic Area
-              </span>
-            </TabsTrigger>
-          )}
-
-          
-
-          {isMentee && (
-            <TabsTrigger value="competencies" className="gap-2 px-5 text-xs font-semibold cursor-pointer">
-              <Award className="w-3.5 h-3.5" />
-              <span>Clinical Competencies</span>
-            </TabsTrigger>
-          )}
-        </TabsList>
-
-        {/* 1. OVERVIEW TAB */}
-        <TabsContent value="overview" className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 space-y-6">
-              {/* Dynamic Description Box */}
-              <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-[#194611]" />
-                    Curriculum Description
-                  </h3>
-
-                  {isSuperAdmin && (
-                    <Button
-                      onClick={() => setIsEditModuleOpen(true)}
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 text-xs text-gray-500 hover:text-gray-900"
-                    >
-                      <Pencil className="w-3 h-3 mr-1" />
-                      Edit Description
-                    </Button>
-                  )}
-                </div>
-
-                <div className="text-sm text-gray-700 leading-relaxed whitespace-pre-line">
-                  {currentModule.description ||
-                    "This clinical learning module provides evidence-based directives, anatomical guidance, and supervised preceptor rubrics to support hospital-based adolescent and maternal care."}
-                </div>
-              </div>
-
-              {/* Role-Specific Instruction Callout */}
-              {isMentee && (
-                <div className="bg-emerald-50/60 rounded-2xl border border-emerald-200/80 p-6 shadow-xs space-y-3">
-                  <h3 className="text-sm font-bold text-emerald-950 flex items-center gap-2">
-                    <GraduationCap className="w-4 h-4 text-[#194611]" />
-                    Mentee Pathway & Study Guidance
-                  </h3>
-                  <p className="text-xs text-emerald-900 leading-relaxed">
-                    1. Study all attached learning materials in the <strong>Resources</strong> tab and mark each completed as you finish.
-                    <br />
-                    2. Attend required bedside demonstrations and supervised clinical rounds with your assigned midwife mentor.
-                    <br />
-                    3. Once prepared, request a clinical competency assessment to verify your procedural compliance under Ministry of Health rubrics.
-                  </p>
-                </div>
+              {!isMentor && (
+                <TabsTrigger value="practical-assessments" className="gap-2 px-5 text-xs font-semibold cursor-pointer">
+                  <ClipboardCheck className="w-3.5 h-3.5" />
+                  <span>Practical Assessment</span>
+                  <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-rose-100 text-rose-800 font-semibold">
+                    {practicalTabBadgeCount}
+                  </span>
+                </TabsTrigger>
               )}
 
-              {/* Mentee Sequential Clinical Learning Track */}
-              {isMentee && (
-                <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs space-y-5">
-                  <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-                    <div>
-                      <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
-                        <Layers className="w-4 h-4 text-[#194611]" />
-                        Sequential Clinical Learning Track
-                      </h3>
-                      <p className="text-xs text-gray-500 mt-0.5">
-                        Follow the 4-stage progression from baseline pre-exam to supervised theoretical sign-off.
-                      </p>
-                    </div>
-                    <Badge
-                      className={cn(
-                        "text-[10px] font-bold px-2 py-0.5",
-                        menteeStage === 1 && "bg-amber-100 text-amber-900 border-amber-300",
-                        menteeStage === 2 && "bg-blue-100 text-blue-900 border-blue-300",
-                        menteeStage === 3 && "bg-purple-100 text-purple-900 border-purple-300",
-                        menteeStage === 4 && "bg-emerald-100 text-[#194611] border-emerald-300"
-                      )}
-                    >
-                      Stage {menteeStage} of 4 Active
-                    </Badge>
-                  </div>
-
-                  {/* 1. Pre-Exam Quick Status Card */}
-                  <div
-                    className={cn(
-                      "p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition",
-                      menteeStage === 1
-                        ? "bg-amber-50/80 border-amber-300 ring-2 ring-amber-400/20"
-                        : "bg-emerald-50/50 border-emerald-200"
-                    )}
-                  >
-                    <div className="flex items-start gap-3">
-                      <div
-                        className={cn(
-                          "w-9 h-9 rounded-lg flex items-center justify-center shrink-0",
-                          menteeStage === 1 ? "bg-amber-200 text-amber-900" : "bg-emerald-100 text-[#194611]"
-                        )}
-                      >
-                        <ClipboardCheck className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h4 className="text-xs font-bold text-gray-900">Baseline Theoretical Pre-Exam</h4>
-                          {menteeStage > 1 ? (
-                            <Badge className="bg-emerald-100 text-[#194611] border-emerald-200 text-[10px] font-bold">
-                              {pretestScore !== null ? `Completed (${pretestScore}%)` : "Completed"}
-                            </Badge>
-                          ) : (
-                            <Badge className="bg-amber-200 text-amber-900 border-amber-400 text-[10px] font-bold animate-pulse">
-                              Active / Required
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-gray-600 mt-0.5">
-                          {menteeStage === 1
-                            ? "Complete this baseline assessment to unlock all study manuals and presentations."
-                            : pretestScore !== null
-                            ? `Baseline score: ${pretestScore}%. Clinical materials successfully unlocked.`
-                            : "Baseline assessment completed. Clinical materials successfully unlocked."}
-                        </p>
-                      </div>
-                    </div>
-                    {menteeStage === 1 ? (
-                      <Button
-                        size="sm"
-                        onClick={() => handleStartExam("PRETEST")}
-                        className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold shrink-0 cursor-pointer shadow-2xs"
-                      >
-                        Take Pre-Exam
-                      </Button>
-                    ) : (
-                      <span className="text-xs font-semibold text-emerald-800 flex items-center gap-1 shrink-0">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Passed
-                      </span>
-                    )}
-                  </div>
-
-                  {/* 2. Assigned Materials with Sequential Locking */}
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h4 className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
-                        <BookOpen className="w-4 h-4 text-[#194611]" />
-                        Assigned Study Materials ({visibleContents.length})
-                      </h4>
-                      {menteeStage === 1 && (
-                        <Badge variant="outline" className="text-[10px] text-amber-800 bg-amber-50 border-amber-200 flex items-center gap-1">
-                          <Lock className="w-2.5 h-2.5" /> Participant Manual Open • Others Locked
-                        </Badge>
-                      )}
-                      {menteeStage === 2 && !trainingConfirmed && (
-                        <Button
-                          size="sm"
-                          disabled={isConfirmingCompletion}
-                          onClick={handleConfirmTrainingComplete}
-                          className="bg-[#194611] hover:bg-[#13360d] text-white text-[11px] font-semibold h-7 px-3 cursor-pointer"
-                        >
-                          {isConfirmingCompletion ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : null}
-                          Complete Training & Notify Mentor
-                        </Button>
-                      )}
-                    </div>
-
-                    {visibleContents.length > 0 ? (
-                      <div className="divide-y divide-gray-100 border border-gray-100 rounded-xl overflow-hidden">
-                        {visibleContents.map((item: ModuleContent, idx: number) => {
-                          const gating = isItemGated(item);
-                          const stageType = getItemStageType(item);
-                          const isCompleted = completedContentIds.has(String(item.id));
-                          const isExternal =
-                            item.type === "link" ||
-                            Boolean(item.url && /^https?:\/\//i.test(item.url) && !item.url.includes("/api/v1/"));
-
-                          return (
-                            <div
-                              key={item.id || idx}
-                              className={cn(
-                                "p-3.5 flex items-center justify-between gap-3 transition",
-                                gating.isLocked
-                                  ? "bg-gray-50/70 opacity-70"
-                                  : "hover:bg-gray-50/50 bg-white"
-                              )}
-                            >
-                              <div className="min-w-0 space-y-0.5">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <p
-                                    className={cn(
-                                      "text-xs font-bold truncate",
-                                      gating.isLocked ? "text-gray-500" : "text-gray-900"
-                                    )}
-                                  >
-                                    {item.title}
-                                  </p>
-                                  {gating.badgeText && (
-                                    <Badge
-                                      variant="outline"
-                                      className={cn(
-                                        "text-[9px] font-semibold px-1.5 py-0",
-                                        gating.isLocked
-                                          ? "text-amber-800 bg-amber-50 border-amber-200"
-                                          : "text-[#194611] bg-emerald-50 border-emerald-200"
-                                      )}
-                                    >
-                                      {gating.badgeText}
-                                    </Badge>
-                                  )}
-                                  {isCompleted && (
-                                    <Badge className="bg-emerald-100 text-[#194611] text-[9px] border-emerald-200">
-                                      Completed
-                                    </Badge>
-                                  )}
-                                </div>
-                                <p className="text-[11px] text-gray-500 capitalize">
-                                  {item.type} {item.durationLabel ? `• ${item.durationLabel}` : item.fileSizeMb ? `• ${item.fileSizeMb} MB` : ""}
-                                </p>
-                              </div>
-
-                              <div className="flex items-center gap-2 shrink-0">
-                                {gating.isLocked ? (
-                                  <span
-                                    title={gating.reason || "Locked"}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-gray-500 bg-gray-100 rounded-lg border border-gray-200 cursor-not-allowed"
-                                  >
-                                    <Lock className="w-3 h-3 text-gray-400" />
-                                    <span>Locked</span>
-                                  </span>
-                                ) : stageType === "PRETEST" ? (
-                                  <Button
-                                    size="sm"
-                                    onClick={() => handleStartExam("PRETEST")}
-                                    className="bg-[#194611] text-white hover:bg-[#13360d] text-xs font-semibold h-7 px-3 cursor-pointer"
-                                  >
-                                    Take Pre-Exam
-                                  </Button>
-                                ) : stageType === "POST_TEST" ? (
-                                  <Button
-                                    size="sm"
-                                    onClick={() => handleStartExam("POST_TEST")}
-                                    className="bg-[#194611] text-white hover:bg-[#13360d] text-xs font-semibold h-7 px-3 cursor-pointer"
-                                  >
-                                    Take Post-Exam
-                                  </Button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => openMaterial(item, isExternal)}
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#194611] text-white hover:bg-[#13360d] transition shadow-2xs cursor-pointer"
-                                  >
-                                    <Download className="w-3.5 h-3.5" />
-                                    <span>Study</span>
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="border border-dashed border-gray-200 rounded-xl p-4 text-center">
-                        <p className="text-xs text-gray-500">No training materials attached yet.</p>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 3. Post-Exam Quick Status Card */}
-                  <div
-                    className={cn(
-                      "p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition",
-                      menteeStage === 3
-                        ? "bg-amber-50/80 border-amber-300 ring-2 ring-amber-400/20"
-                        : menteeStage === 4
-                        ? "bg-emerald-50/50 border-emerald-200"
-                        : "bg-gray-50 border-gray-200 opacity-60"
-                    )}
-                  >
-                    <div className="flex items-start gap-3">
-                      <div
-                        className={cn(
-                          "w-9 h-9 rounded-lg flex items-center justify-center shrink-0",
-                          menteeStage === 3
-                            ? "bg-amber-200 text-amber-900"
-                            : menteeStage === 4
-                            ? "bg-emerald-100 text-[#194611]"
-                            : "bg-gray-200 text-gray-500"
-                        )}
-                      >
-                        <Award className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h4 className="text-xs font-bold text-gray-900">Comprehensive Theoretical Post-Exam</h4>
-                          {menteeStage === 1 && (
-                            <Badge variant="outline" className="text-[10px] text-gray-500 border-gray-300">
-                              Locked (Pre-Exam Required)
-                            </Badge>
-                          )}
-                          {menteeStage === 2 && (
-                            <Badge variant="outline" className="text-[10px] text-amber-800 bg-amber-50 border-amber-200">
-                              Waiting for Mentor to Unlock
-                            </Badge>
-                          )}
-                          {menteeStage === 3 && (
-                            <Badge className="bg-[#194611] text-white text-[10px] font-bold">
-                              Ready to Take
-                            </Badge>
-                          )}
-                          {menteeStage === 4 && (
-                            <Badge className="bg-emerald-100 text-[#194611] border-emerald-200 text-[10px] font-bold">
-                              {postTestScore !== null
-                                ? `Course Theory Completed & Locked (${postTestScore}%)`
-                                : "Course Theory Completed & Locked"}
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-gray-600 mt-0.5">
-                          {menteeStage < 3
-                            ? "Your clinical preceptor will unlock this exam after observing your bedside preparation."
-                            : menteeStage === 3
-                            ? "Your preceptor has unlocked this exam. Submit now to finalize course theoretical requirements."
-                            : "Examination finalized and submitted. Retakes disabled. Official Answer Key unlocked."}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="shrink-0">
-                      {menteeStage === 3 ? (
-                        <Button
-                          size="sm"
-                          onClick={() => handleStartExam("POST_TEST")}
-                          className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold cursor-pointer shadow-2xs"
-                        >
-                          Take Post-Exam
-                        </Button>
-                      ) : menteeStage === 4 ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-gray-500 bg-gray-100 rounded-lg border border-gray-200">
-                          <Lock className="w-3.5 h-3.5" /> Retakes Disabled
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-gray-400 bg-gray-100 rounded-lg border border-gray-200">
-                          <Lock className="w-3.5 h-3.5" /> Locked
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 4. Official Answer Key Reveal & Practical Readiness Cards (Stage 4 Only) */}
-                  {menteeStage === 4 && (
-                    <div className="space-y-3">
-                      <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in-50">
-                        <div className="flex items-start gap-3">
-                          <div className="w-9 h-9 rounded-lg bg-emerald-200 text-[#194611] flex items-center justify-center shrink-0">
-                            <KeyRound className="w-5 h-5" />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <h4 className="text-xs font-bold text-[#194611]">Official Theoretical Answer Key</h4>
-                              <Badge className="bg-emerald-100 text-[#194611] border-emerald-300 text-[10px] font-bold">
-                                Revealed
-                              </Badge>
-                            </div>
-                            <p className="text-[11px] text-emerald-900 mt-0.5">
-                              Unlocked following Post-Exam submission. Course theory is locked (is_locked: true) with retakes disabled.
-                            </p>
-                          </div>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setIsAnswerKeyModalOpen(true)}
-                          className="border-[#194611] text-[#194611] hover:bg-emerald-100 text-xs font-semibold shrink-0 cursor-pointer"
-                        >
-                          <FileText className="w-3.5 h-3.5 mr-1" />
-                          Review Answer Key
-                        </Button>
-                      </div>
-
-                      {readyForPractical && (
-                        <div className="p-4 rounded-xl border border-amber-300 bg-[#FDD028]/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <div className="flex items-start gap-3">
-                            <div className="w-9 h-9 rounded-lg bg-[#FDD028] text-[#194611] flex items-center justify-center shrink-0">
-                              <Stethoscope className="w-5 h-5" />
-                            </div>
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <h4 className="text-xs font-bold text-[#194611]">Ready for Practical Assessment</h4>
-                                <Badge className="bg-[#FDD028] text-[#194611] border-amber-300 text-[10px] font-bold">
-                                  Unlocked
-                                </Badge>
-                              </div>
-                              <p className="text-[11px] text-gray-700 mt-0.5">
-                                Theoretical Post-Exam is complete. You are now marked ready for bedside Practical Assessment with your clinical mentor.
-                              </p>
-                            </div>
-                          </div>
-                          <Link
-                            href="/sessions"
-                            className={cn(
-                              buttonVariants({ size: "sm", variant: "outline" }),
-                              "border-[#194611] text-[#194611] hover:bg-amber-100/60 text-xs font-semibold shrink-0"
-                            )}
-                          >
-                            View Mentoring Sessions
-                          </Link>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {isMentor && (
-                <div className="bg-amber-50/60 rounded-2xl border border-amber-200/80 p-6 shadow-xs space-y-3">
-                  <h3 className="text-sm font-bold text-amber-950 flex items-center gap-2">
-                    <Stethoscope className="w-4 h-4 text-amber-900" />
-                    Preceptor Mentoring Guidance
-                  </h3>
-                  <p className="text-xs text-amber-900 leading-relaxed">
-                    As an authorized preceptor for this module, verify that junior midwives have reviewed procedural checklists prior to patient interventions. Monitor bedside delivery and evaluate mentees using standardized observation rubrics.
-                  </p>
-                </div>
-              )}
-
+              {/* Mentor visibility is derived from active thematic-area assignments. */}
               {isFacilityAdmin && (
-                <div className="bg-blue-50/60 rounded-2xl border border-blue-200/80 p-6 shadow-xs space-y-3">
-                  <h3 className="text-sm font-bold text-blue-950 flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-blue-900" />
-                    Facility Content Distribution
-                  </h3>
-                  <p className="text-xs text-blue-900 leading-relaxed">
-                    You are in Content Distribution mode for your facility. Review the standardized curriculum materials in the <strong>Resources</strong> tab. Mentors assigned to this module's thematic area receive it automatically after authorization and publication.
-                  </p>
-                </div>
+                <TabsTrigger value="thematic-visibility" className="gap-2 px-5 text-xs font-semibold cursor-pointer">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Mentor Visibility</span>
+                  <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-100 text-[#194611] font-bold">
+                    Thematic Area
+                  </span>
+                </TabsTrigger>
               )}
 
-              {isSuperAdmin && (
-                <div className="bg-purple-50/60 rounded-2xl border border-purple-200/80 p-6 shadow-xs space-y-3">
-                  <h3 className="text-sm font-bold text-purple-950 flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-purple-900" />
-                    Curriculum Master Administration
-                  </h3>
-                  <p className="text-xs text-purple-900 leading-relaxed">
-                    As Super Admin, you have full curriculum governance. Use the actions above and within the <strong>Resources</strong> tab to edit or delete this module, attach new materials, and maintain nationwide clinical learning standards.
-                  </p>
-                </div>
+              {isMentee && (
+                <TabsTrigger value="competencies" className="gap-2 px-5 text-xs font-semibold cursor-pointer">
+                  <Award className="w-3.5 h-3.5" />
+                  <span>Clinical Competencies</span>
+                </TabsTrigger>
               )}
-            </div>
+            </TabsList>
 
-            {/* Right Column: Metadata Card */}
-            <div className="space-y-6">
-              <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs space-y-4">
-                <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider text-gray-500">
-                  Module Specifications
-                </h3>
-
-                <div className="space-y-3.5 text-xs">
-                  <div className="flex items-center justify-between py-2 border-b border-gray-100">
-                    <span className="text-gray-500">Module ID</span>
-                    <span className="font-semibold text-gray-900">#{currentModule.id}</span>
-                  </div>
-
-                  <div className="flex items-start justify-between py-2 border-b border-gray-100 gap-4">
-                    <span className="text-gray-500 shrink-0">Thematic Area</span>
-                    <div className="text-right">
-                      <span className="font-semibold text-gray-900 block">
-                        {currentModule.thematicAreaName || "General Midwifery"}
-                      </span>
-                      {currentModule.thematicAreaId && (
-                        <span className="text-[11px] text-gray-400 font-medium">
-                          Domain Code / Area #{currentModule.thematicAreaId}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between py-2 border-b border-gray-100">
-                    <span className="text-gray-500">Publication Status</span>
-                    <Badge
-                      variant="outline"
-                      className={cn(
-                        "text-[10px] capitalize font-bold",
-                        isPublished
-                          ? "text-emerald-800 bg-emerald-50 border-emerald-200"
-                          : "text-amber-800 bg-amber-50 border-amber-200"
-                      )}
-                    >
-                      {currentModule.status
-                        ? currentModule.status.charAt(0).toUpperCase() + currentModule.status.slice(1).toLowerCase()
-                        : "Draft"}
-                    </Badge>
-                  </div>
-
-                  <div className="flex items-center justify-between py-2 border-b border-gray-100">
-                    <span className="text-gray-500">Clinical QA Status</span>
-                    <Badge
-                      variant="outline"
-                      className={cn(
-                        "text-[10px] font-semibold flex items-center gap-1",
-                        currentModule.isAuthorized
-                          ? "text-emerald-800 bg-emerald-50 border-emerald-200"
-                          : "text-amber-800 bg-amber-50 border-amber-200"
-                      )}
-                    >
-                      {currentModule.isAuthorized ? (
-                        <>
-                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                          Authorized QA
-                        </>
-                      ) : (
-                        <>
-                          <AlertTriangle className="w-3 h-3 text-amber-600" />
-                          Pending Approval
-                        </>
-                      )}
-                    </Badge>
-                  </div>
-
-                  <div className="flex items-center justify-between py-2 border-b border-gray-100">
-                    <span className="text-gray-500">Total Materials</span>
-                    <span className="font-semibold text-gray-900">{contents.length} Items</span>
-                  </div>
-
-                  {isFacilityAdmin && (
-                    <div className="flex items-center justify-between py-2 border-b border-gray-100">
-                      <span className="text-gray-500">Local Facility Preceptors</span>
-                      <span className="font-bold text-[#194611]">
-                        Automatic thematic-area access
-                      </span>
-                    </div>
-                  )}
-
-                  {isMentee && (
-                    <div className="flex items-center justify-between py-2">
-                      <span className="text-gray-500">Review Completion</span>
-                      <span className="font-bold text-[#194611]">{menteeProgressPercent}% Done</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </TabsContent>
-
-        {/* 2. RESOURCES TAB */}
+            {/* 1. RESOURCES TAB (SHOWN FIRST) */}
         <TabsContent value="resources" className="space-y-6">
           <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
@@ -2801,55 +2337,17 @@ export function ModuleDetailClient({
               {/* Conditionally Render "+ Add Learning Material" ONLY for Super Admins */}
               {isSuperAdmin && (
                 <Button
-                  onClick={() => setIsAddMaterialOpen(true)}
+                  onClick={() => {
+                    handleModalCategoryChange("POWERPOINT_PRESENTATION");
+                    setIsAddMaterialOpen(true);
+                  }}
                   className="bg-[#194611] hover:bg-[#13360d] text-white shadow-2xs font-semibold h-8 px-3 text-xs cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5 mr-1" />
-                  + Add Learning Material
+                  Add Training Material
                 </Button>
               )}
             </div>
-
-            {isSuperAdmin && moduleChecklists.some((c) => String(c.status).toLowerCase() === "draft") && (
-              <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-bold text-amber-900">
-                      Unpublished Practical OSCE Checklists (Drafts)
-                    </p>
-                    <p className="text-[11px] text-amber-800">
-                      Mentors only see published practical checklists in assessments. Publish any draft below so it appears for mentors.
-                    </p>
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  {moduleChecklists
-                    .filter((c) => String(c.status).toLowerCase() === "draft")
-                    .map((draft) => (
-                      <div
-                        key={draft.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-semibold text-gray-900">{draft.title}</span>
-                          {draft.procedure && (
-                            <span className="ml-2 text-gray-500">({draft.procedure})</span>
-                          )}
-                        </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={publishingChecklistId === draft.id}
-                          onClick={() => handlePublishDraftChecklist(draft.id)}
-                          className="h-7 bg-[#194611] hover:bg-[#13360d] text-white text-[11px] font-semibold cursor-pointer"
-                        >
-                          {publishingChecklistId === draft.id ? "Publishing..." : "Publish for Mentors"}
-                        </Button>
-                      </div>
-                    ))}
-                </div>
-              </div>
-            )}
 
             {isMentor && !isModuleAuthorized ? (
               <div className="text-center py-12 border-2 border-dashed border-amber-200 bg-amber-50/50 rounded-xl space-y-3 p-6">
@@ -2859,28 +2357,31 @@ export function ModuleDetailClient({
                   Only resources linked to an authorized learning module are available to mentors. Once this module is authorized by the national quality assurance team, its attached clinical guides, videos, and protocols will be accessible for preceptors to review and assign to junior midwives.
                 </p>
               </div>
-            ) : displayedContents.length === 0 ? (
+            ) : resourceOnlyContents.length === 0 ? (
               <div className="text-center py-12 border-2 border-dashed border-gray-200 rounded-xl space-y-3">
                 <BookOpen className="w-8 h-8 text-gray-300 mx-auto" />
                 <h4 className="text-sm font-semibold text-gray-700">
-                  {isMentee ? "No Clinical Materials Assigned Yet" : "No Learning Materials Attached"}
+                  {isMentee ? "No Clinical Materials Assigned Yet" : "No Learning Resources Attached"}
                 </h4>
                 <p className="text-xs text-gray-400 max-w-sm mx-auto">
                   {isMentee
-                    ? "Your clinical preceptor has not yet assigned any materials for this module. Assigned materials, surgical videos, and checklists will appear here once dispatched by your mentor."
+                    ? "Your clinical preceptor has not yet assigned any materials for this module. Assigned materials, surgical videos, and manuals will appear here once dispatched by your mentor."
                     : isSuperAdmin
-                    ? "Click '+ Add Learning Material' above to upload your first PDF, instructional video, or external guide."
+                    ? "Click 'Add Training Material' above to upload slides, videos, audio, or external guides for this module."
                     : "Curriculum materials are currently being prepared by the national clinical team."}
                 </p>
                 {isSuperAdmin && (
                   <Button
-                    onClick={() => setIsAddMaterialOpen(true)}
+                    onClick={() => {
+                      handleModalCategoryChange("POWERPOINT_PRESENTATION");
+                      setIsAddMaterialOpen(true);
+                    }}
                     variant="outline"
                     size="sm"
                     className="border-[#194611] text-[#194611] hover:bg-emerald-50 text-xs"
                   >
                     <Plus className="w-3.5 h-3.5 mr-1" />
-                    Attach First Material
+                    Attach First Training Material
                   </Button>
                 )}
               </div>
@@ -2954,294 +2455,10 @@ export function ModuleDetailClient({
                   </div>
                 )}
 
-                {/* Primary Resource Content Items */}
-                {isMentor && contents.some(isAssessmentMaterial) && (
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="text-emerald-900 font-medium">
-                      Theoretical Exams (Pre/Post) and Practical OSCE Assessments for this module are managed under{" "}
-                      <strong className="text-[#194611]">Assessments</strong>.
-                    </span>
-                    <Link
-                      href="/my-assessments"
-                      className="font-semibold text-[#194611] hover:underline shrink-0"
-                    >
-                      Go to Assessments →
-                    </Link>
-                  </div>
-                )}
-
                 <div className="divide-y divide-gray-100">
-                  {displayedContents.map((item: ModuleContent, index: number) => {
-                    const type = String(item.type || "document").toLowerCase();
-                    const isPdf = type.includes("doc") || type.includes("pdf") || type.includes("file");
-                    const isVid = type.includes("video") || type.includes("mp4");
-                    const isAud = type.includes("audio") || type.includes("podcast");
-                    const hasExternalUrl = Boolean(
-                      item.url && /^https?:\/\//i.test(item.url) && !item.url.includes("/api/v1/")
-                    );
-                    const isUrl = type.includes("link") || type.includes("url") || hasExternalUrl;
-                    const isCompleted = completedContentIds.has(String(item.id));
-                    const gating = isItemGated(item);
-                    const stageType = getItemStageType(item);
-                    const materialUrl =
-                      isMentee && !isUrl
-                        ? ENDPOINTS.LEARNING.MY_RESOURCE_CONTENT(item.id)
-                        : item.url;
-
-                    return (
-                      <div
-                        key={item.id || index}
-                        className={cn(
-                          "py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3 rounded-xl transition",
-                          gating.isLocked
-                            ? "bg-gray-50/70 border border-dashed border-gray-200/80 opacity-70"
-                            : "hover:bg-gray-50/60"
-                        )}
-                      >
-                        <div className="flex items-start gap-3.5 min-w-0">
-                          {/* Type Icon */}
-                          <div
-                            className={cn(
-                              "w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-2xs",
-                              gating.isLocked
-                                ? "bg-gray-100 text-gray-400"
-                                : isPdf && "bg-red-100 text-red-700",
-                              !gating.isLocked && isVid && "bg-blue-100 text-blue-700",
-                              !gating.isLocked && isAud && "bg-amber-100 text-amber-800",
-                              !gating.isLocked && isUrl && "bg-purple-100 text-purple-700"
-                            )}
-                          >
-                            {gating.isLocked ? (
-                              <Lock className="w-5 h-5 text-gray-400" />
-                            ) : isPdf ? (
-                              <FileText className="w-5 h-5" />
-                            ) : isVid ? (
-                              <Video className="w-5 h-5" />
-                            ) : isAud ? (
-                              <Headphones className="w-5 h-5" />
-                            ) : (
-                              <Globe className="w-5 h-5" />
-                            )}
-                          </div>
-
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <h4
-                                className={cn(
-                                  "text-sm font-bold truncate",
-                                  gating.isLocked ? "text-gray-500 filter blur-[0.4px]" : "text-gray-900"
-                                )}
-                              >
-                                {item.title}
-                              </h4>
-                              <Badge
-                                variant="outline"
-                                className="text-[10px] uppercase font-bold px-1.5 py-0 rounded text-gray-600 bg-gray-50 border-gray-200"
-                              >
-                                {item.type}
-                              </Badge>
-
-                              {/* Gating Status Badge for Mentees */}
-                              {isMentee && gating.badgeText && (
-                                <Badge
-                                  variant="outline"
-                                  className={cn(
-                                    "text-[10px] font-bold px-1.5 py-0 rounded flex items-center gap-1",
-                                    gating.isLocked
-                                      ? "text-amber-800 bg-amber-50 border-amber-200"
-                                      : "text-[#194611] bg-emerald-50 border-emerald-200"
-                                  )}
-                                >
-                                  {gating.isLocked ? <Lock className="w-2.5 h-2.5" /> : null}
-                                  {gating.badgeText}
-                                </Badge>
-                              )}
-
-                              {/* Super Admin Publication & Authorization Badges */}
-                              {isSuperAdmin && (
-                                <div className="flex items-center gap-1.5">
-                                  <Badge
-                                    variant="outline"
-                                    className={cn(
-                                      "text-[9px] uppercase px-1.5 py-0 rounded font-semibold",
-                                      item.isPublished !== false
-                                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                        : "bg-gray-100 text-gray-600 border-gray-200"
-                                    )}
-                                  >
-                                    {item.isPublished !== false ? "Published" : "Draft"}
-                                  </Badge>
-                                  <Badge
-                                    variant="outline"
-                                    className={cn(
-                                      "text-[9px] uppercase px-1.5 py-0 rounded font-semibold",
-                                      item.isAuthorized !== false
-                                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                        : "bg-amber-50 text-amber-800 border-amber-200"
-                                    )}
-                                  >
-                                    {item.isAuthorized !== false ? "Authorized" : "Pending QA"}
-                                  </Badge>
-                                </div>
-                              )}
-                              {isCompleted && (
-                                <Badge className="bg-emerald-100 text-[#194611] text-[10px] border-emerald-200 flex items-center gap-1 font-semibold">
-                                  <Check className="w-3 h-3" /> Reviewed
-                                </Badge>
-                              )}
-                              {isMentee && (assignedResourceIds.has(String(item.id)) || Boolean((item as any).assignedBy)) && (
-                                <Badge className="bg-emerald-100 text-[#194611] text-[10px] border-emerald-200 flex items-center gap-1 font-semibold">
-                                  <Sparkles className="w-3 h-3 text-[#194611]" /> Assigned by Preceptor
-                                </Badge>
-                              )}
-                            </div>
-
-                            {item.description && (
-                              <p className="text-xs text-gray-500 line-clamp-1">{item.description}</p>
-                            )}
-
-                            <div className="flex items-center gap-3 text-[11px] text-gray-400">
-                              {item.fileSizeMb && <span>{item.fileSizeMb} MB</span>}
-                              {item.durationLabel && <span>{item.durationLabel}</span>}
-                              <span>Material #{item.order || index + 1}</span>
-                            </div>
-
-                            {resourceAssignments[String(item.id)] && resourceAssignments[String(item.id)].length > 0 && (
-                              <div className="pt-1">
-                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-50 text-[#194611] border border-emerald-200">
-                                  <Users className="w-3 h-3 text-[#194611]" />
-                                  Assigned to: {resourceAssignments[String(item.id)].join(", ")}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Action Links & Conditional Edit/Trash for Super Admin */}
-                        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                          {/* Mentee Mark Completed Toggle (only active for unlocked training materials before theory lockout) */}
-                          {isMentee &&
-                            !gating.isLocked &&
-                            !isTheoryLocked &&
-                            (stageType === "TRAINING" || stageType === "PARTICIPANT_MANUAL") && (
-                            <button
-                              type="button"
-                              onClick={() => toggleMaterialCompletion(item.id)}
-                              className={cn(
-                                "px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1 border",
-                                isCompleted
-                                  ? "bg-emerald-50 text-[#194611] border-emerald-300 hover:bg-emerald-100"
-                                  : "bg-white text-gray-600 border-gray-200 hover:bg-gray-100"
-                              )}
-                            >
-                              <Check className={cn("w-3.5 h-3.5", isCompleted ? "text-[#194611]" : "text-gray-400")} />
-                              <span>{isCompleted ? "Completed" : "Mark as Done"}</span>
-                            </button>
-                          )}
-
-                          {/* Mentor Action: Assign Resource to Mentee (Only available on authorized modules and resources) */}
-                          {isMentor && (
-                            item.isAuthorized !== false && isModuleAuthorized ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                onClick={() => handleOpenAssignResource(item)}
-                                className="bg-[#194611] hover:bg-[#13360d] text-white text-xs h-8 px-3 font-semibold shadow-2xs cursor-pointer flex items-center gap-1.5"
-                              >
-                                <UserPlus className="w-3.5 h-3.5" />
-                                <span>Assign to Mentee</span>
-                              </Button>
-                            ) : (
-                              <span
-                                title="Only resources linked to an authorized learning module are available to mentors."
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-amber-800 bg-amber-50 rounded-lg border border-amber-200"
-                              >
-                                <Lock className="w-3 h-3 text-amber-700" />
-                                <span>Requires QA Approval</span>
-                              </span>
-                            )
-                          )}
-
-                          {/* Gated Mentee Action vs Standard View/Download */}
-                          {isMentee && gating.isLocked ? (
-                            <span
-                              title={gating.reason || "Locked"}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed"
-                            >
-                              <Lock className="w-3.5 h-3.5" />
-                              <span>Locked</span>
-                            </span>
-                          ) : isMentee && stageType === "PRETEST" && menteeStage === 1 ? (
-                            <Button
-                              size="sm"
-                              onClick={() => handleStartExam("PRETEST")}
-                              className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-8 px-3 cursor-pointer shadow-2xs"
-                            >
-                              Take Pre-Exam
-                            </Button>
-                          ) : isMentee && stageType === "POST_TEST" && menteeStage === 3 ? (
-                            <Button
-                              size="sm"
-                              onClick={() => handleStartExam("POST_TEST")}
-                              className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-8 px-3 cursor-pointer shadow-2xs"
-                            >
-                              Take Post-Exam
-                            </Button>
-                          ) : isMentee && stageType === "POST_TEST" && menteeStage === 4 ? (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-100 text-gray-500 border border-gray-200">
-                              <Lock className="w-3.5 h-3.5" />
-                              <span>Retakes Disabled</span>
-                            </span>
-                          ) : materialUrl && materialUrl !== "#" ? (
-                            <button
-                              type="button"
-                              onClick={() => openMaterial(item, isUrl)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#194611] text-white hover:bg-[#13360d] transition shadow-2xs"
-                            >
-                              {isUrl ? (
-                                <>
-                                  <span>Open Link</span>
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                </>
-                              ) : (
-                                <>
-                                  <Download className="w-3.5 h-3.5" />
-                                  <span>View Material</span>
-                                </>
-                              )}
-                            </button>
-                          ) : (
-                            <span className="text-xs text-gray-400 italic">Attached file</span>
-                          )}
-
-                          {/* Super Admin Individual Resource CRUD: Edit & Trash */}
-                          {isSuperAdmin && (
-                            <div className="flex items-center gap-1 ml-1 pl-1 border-l border-gray-200">
-                              <Button
-                                onClick={() => handleOpenEditContent(item)}
-                                variant="ghost"
-                                size="icon"
-                                title="Edit Resource"
-                                className="h-8 w-8 text-gray-500 hover:text-gray-900 hover:bg-gray-100 cursor-pointer"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </Button>
-
-                              <Button
-                                onClick={() => setDeletingContent(item)}
-                                variant="ghost"
-                                size="icon"
-                                title="Delete Resource"
-                                className="h-8 w-8 text-gray-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {resourceOnlyContents.map((item: ModuleContent, index: number) =>
+                    renderContentItemRow(item, index)
+                  )}
                 </div>
 
                 {/* Mentee Stage 3 & 4 Milestone: Theoretical Post-Exam Card */}
@@ -3378,6 +2595,115 @@ export function ModuleDetailClient({
           </div>
         </TabsContent>
 
+        {/* 2B. PRACTICAL ASSESSMENTS TAB (Hidden for Mentor — Mentors manage Practical Assessment in Assessments) */}
+        {!isMentor && (
+          <TabsContent value="practical-assessments" className="space-y-6">
+          <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
+              <div>
+                <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                  <ClipboardCheck className="w-4 h-4 text-rose-700" />
+                  Practical Assessments &amp; OSCE Checklists
+                </h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {isSuperAdmin
+                    ? "Create, publish, and manage clinical OSCE observation checklists attached to topics in this module."
+                    : "Bedside OSCE clinical competency checklists evaluated by your mentor once course theory is complete."}
+                </p>
+              </div>
+
+              {isSuperAdmin && (
+                <Button
+                  type="button"
+                  onClick={() => {
+                    handleModalCategoryChange("PRACTICAL_ASSESSMENT");
+                    setIsAddMaterialOpen(true);
+                  }}
+                  className="bg-[#194611] hover:bg-[#13360d] text-white shadow-2xs font-semibold h-8 px-3 text-xs cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 mr-1" />
+                  Add Practical Assessment
+                </Button>
+              )}
+            </div>
+
+            {isSuperAdmin && moduleChecklists.some((c) => String(c.status).toLowerCase() === "draft") && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-2.5">
+                <div>
+                  <p className="text-xs font-bold text-amber-900">
+                    Unpublished Practical OSCE Checklists (Drafts)
+                  </p>
+                  <p className="text-[11px] text-amber-800">
+                    Mentors only see published practical checklists in assessments. Publish any draft below so it appears for mentors.
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  {moduleChecklists
+                    .filter((c) => String(c.status).toLowerCase() === "draft")
+                    .map((draft) => (
+                      <div
+                        key={draft.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-semibold text-gray-900">{draft.title}</span>
+                          {draft.procedure && (
+                            <span className="ml-2 text-gray-500">({draft.procedure})</span>
+                          )}
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={publishingChecklistId === draft.id}
+                          onClick={() => handlePublishDraftChecklist(draft.id)}
+                          className="h-7 bg-[#194611] hover:bg-[#13360d] text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          {publishingChecklistId === draft.id ? "Publishing..." : "Publish for Mentors"}
+                        </Button>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
+
+            {practicalAssessmentContents.length > 0 ? (
+              <div className="divide-y divide-gray-100">
+                {practicalAssessmentContents.map((item: ModuleContent, index: number) =>
+                  renderContentItemRow(item, index)
+                )}
+              </div>
+            ) : (
+              <div className="text-center py-12 border-2 border-dashed border-gray-200 rounded-xl space-y-3">
+                <ClipboardCheck className="w-8 h-8 text-rose-300 mx-auto" />
+                <h4 className="text-sm font-semibold text-gray-700">
+                  No Practical Assessments Attached Yet
+                </h4>
+                <p className="text-xs text-gray-400 max-w-sm mx-auto">
+                  {isSuperAdmin
+                    ? "Add a Practical OSCE Assessment linked to a topic under this module so mentors can schedule and grade clinical skill observations."
+                    : "Your mentor will schedule a bedside Practical Assessment once you complete the module training and Post-Exam."}
+                </p>
+                {isSuperAdmin && (
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      handleModalCategoryChange("PRACTICAL_ASSESSMENT");
+                      setIsAddMaterialOpen(true);
+                    }}
+                    variant="outline"
+                    size="sm"
+                    className="border-rose-300 text-rose-800 hover:bg-rose-50 text-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5 mr-1" />
+                    Add First Practical Assessment
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        </TabsContent>
+        )}
+
         {/* 3. MENTOR VISIBILITY TAB */}
         {isFacilityAdmin && (
           <TabsContent value="thematic-visibility" className="space-y-6">
@@ -3466,7 +2792,198 @@ export function ModuleDetailClient({
             </div>
           </TabsContent>
         )}
-      </Tabs>
+          </Tabs>
+        </div>
+
+        {/* Right Sidebar: Module Overview & Role Guidance */}
+        <aside className="lg:col-span-4 space-y-5">
+          <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-xs space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-gray-100">
+              <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                <Info className="w-4 h-4 text-[#194611]" />
+                Module Overview
+              </h3>
+              {isSuperAdmin && (
+                <Button
+                  onClick={() => setIsEditModuleOpen(true)}
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs text-gray-500 hover:text-gray-900"
+                >
+                  <Pencil className="w-3 h-3 mr-1" />
+                  Edit
+                </Button>
+              )}
+            </div>
+
+            <p className="text-xs text-gray-600 leading-relaxed whitespace-pre-line">
+              {currentModule.description ||
+                "This clinical learning module provides evidence-based directives, anatomical guidance, and supervised preceptor rubrics."}
+            </p>
+
+            <div className="space-y-2.5 pt-2 border-t border-gray-100 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-gray-500">Module ID</span>
+                <span className="font-semibold text-gray-900">#{currentModule.id}</span>
+              </div>
+
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-gray-500 shrink-0">Course / Thematic Area</span>
+                <span className="font-semibold text-gray-900 text-right">
+                  {currentModule.thematicAreaName || "General Midwifery"}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-gray-500">Status</span>
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    "text-[10px] capitalize font-bold",
+                    isPublished
+                      ? "text-emerald-800 bg-emerald-50 border-emerald-200"
+                      : "text-amber-800 bg-amber-50 border-amber-200"
+                  )}
+                >
+                  {currentModule.status
+                    ? currentModule.status.charAt(0).toUpperCase() + currentModule.status.slice(1).toLowerCase()
+                    : "Draft"}
+                </Badge>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-gray-500">Clinical QA</span>
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    "text-[10px] font-semibold flex items-center gap-1",
+                    currentModule.isAuthorized
+                      ? "text-emerald-800 bg-emerald-50 border-emerald-200"
+                      : "text-amber-800 bg-amber-50 border-amber-200"
+                  )}
+                >
+                  {currentModule.isAuthorized ? (
+                    <>
+                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                      Authorized QA
+                    </>
+                  ) : (
+                    <>
+                      <AlertTriangle className="w-3 h-3 text-amber-600" />
+                      Pending Approval
+                    </>
+                  )}
+                </Badge>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-gray-500">Training Resources</span>
+                <span className="font-semibold text-gray-900">{resourceOnlyContents.length} Items</span>
+              </div>
+
+              {isMentee && (
+                <div className="flex items-center justify-between">
+                  <span className="text-gray-500">Review Completion</span>
+                  <span className="font-bold text-[#194611]">{menteeProgressPercent}% Done</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {isMentee && (
+            <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-xs space-y-3.5">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-gray-100">
+                <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-[#194611]" />
+                  Learning Track
+                </h3>
+                <Badge className="text-[10px] font-bold px-2 py-0.5 bg-emerald-100 text-[#194611] border-emerald-200">
+                  Stage {menteeStage} of 4
+                </Badge>
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-gray-600">Pre-Exam</span>
+                  <span className="font-semibold text-[#194611]">
+                    {menteeStage > 1
+                      ? pretestScore !== null
+                        ? `Passed (${pretestScore}%)`
+                        : "Completed"
+                      : "Pending"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-gray-600">Post-Exam</span>
+                  <span className="font-semibold text-gray-800">
+                    {menteeStage === 4
+                      ? postTestScore !== null
+                        ? `Completed (${postTestScore}%)`
+                        : "Completed"
+                      : menteeStage === 3
+                      ? "Unlocked"
+                      : "Locked"}
+                  </span>
+                </div>
+              </div>
+
+              {menteeStage === 2 && !trainingConfirmed && (
+                <Button
+                  size="sm"
+                  disabled={isConfirmingCompletion}
+                  onClick={handleConfirmTrainingComplete}
+                  className="w-full bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-8 cursor-pointer"
+                >
+                  {isConfirmingCompletion ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : null}
+                  Complete Training &amp; Notify Mentor
+                </Button>
+              )}
+
+              {menteeStage === 3 && (
+                <Button
+                  size="sm"
+                  onClick={() => handleStartExam("POST_TEST")}
+                  className="w-full bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-8 cursor-pointer"
+                >
+                  Take Post-Exam
+                </Button>
+              )}
+
+              {menteeStage === 4 && (
+                <div className="space-y-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setIsAnswerKeyModalOpen(true)}
+                    className="w-full border-[#194611] text-[#194611] hover:bg-emerald-50 text-xs font-semibold h-8 cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 mr-1.5" />
+                    Review Official Answer Key
+                  </Button>
+                  {readyForPractical && (
+                    <div className="p-2.5 rounded-lg bg-[#FDD028]/15 border border-amber-300 text-[11px] font-semibold text-[#194611] flex items-center gap-1.5">
+                      <Stethoscope className="w-3.5 h-3.5 shrink-0" />
+                      <span>Ready for Practical Assessment</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {isMentor && (
+            <div className="bg-amber-50/60 rounded-2xl border border-amber-200/80 p-5 shadow-xs space-y-2">
+              <h3 className="text-xs font-bold text-amber-950 flex items-center gap-2 uppercase tracking-wider">
+                <ShieldCheck className="w-4 h-4 text-amber-800" />
+                Preceptor Workflow
+              </h3>
+              <p className="text-xs text-amber-900 leading-relaxed">
+                Assign this whole module to mentees using <strong>Assign to Mentee</strong> above, and manage Pre/Post-Exam access and Practical Assessments from the <strong>Assessments</strong> page.
+              </p>
+            </div>
+          )}
+        </aside>
+      </div>
       )}
 
       {/* ---------------------------------------------------- */}
@@ -3478,10 +2995,10 @@ export function ModuleDetailClient({
             <DialogHeader className="pb-3 border-b border-gray-100">
               <DialogTitle className="text-lg font-bold text-[#194611] flex items-center gap-2">
                 <UserPlus className="w-5 h-5 text-[#194611]" />
-                Give Mentee Access to Module
+                Assign Module to Mentee
               </DialogTitle>
               <DialogDescription className="text-xs text-gray-500">
-                Grant assigned mentees access to &ldquo;{currentModule.title}&rdquo;. They will see the module Pre-Exam and Participant Manual first, then unlock materials upon submission.
+                Assign &ldquo;{currentModule.title}&rdquo; to your mentees. They will see the module Pre-Exam first and unlock materials upon submission.
               </DialogDescription>
             </DialogHeader>
 
@@ -3601,140 +3118,6 @@ export function ModuleDetailClient({
                   <>
                     <UserPlus className="w-3.5 h-3.5" />
                     Grant Access ({selectedAccessMenteeIds.length})
-                  </>
-                )}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
-
-      {/* ---------------------------------------------------- */}
-      {/* MENTOR MODAL: ASSIGN RESOURCE TO MENTEE */}
-      {/* ---------------------------------------------------- */}
-      {isMentor && (
-        <Dialog open={!!assigningResource} onOpenChange={(open) => !open && setAssigningResource(null)}>
-          <DialogContent className="max-w-md bg-white p-6 rounded-2xl shadow-xl">
-            <DialogHeader className="pb-3 border-b border-gray-100">
-              <DialogTitle className="text-lg font-bold text-[#194611] flex items-center gap-2">
-                <UserPlus className="w-5 h-5 text-[#194611]" />
-                Assign Resource to Mentee
-              </DialogTitle>
-              <DialogDescription className="text-xs text-gray-500">
-                Grant your assigned junior midwives direct access to study this material.
-              </DialogDescription>
-            </DialogHeader>
-
-            {assigningResource && (
-              <div className="space-y-4 py-2">
-                {/* Resource summary banner */}
-                <div className="p-3 bg-gray-50 rounded-xl border border-gray-200 flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-100 text-[#194611] flex items-center justify-center shrink-0">
-                    <BookOpen className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold text-gray-900 truncate">{assigningResource.title}</p>
-                    <p className="text-[11px] text-gray-500 capitalize">
-                      {assigningResource.type || "Document"} • Module #{currentModule.id}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Mentees checklist */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-gray-700">
-                      Select Mentees ({selectedMenteeIds.length} of {myMentees.length} selected)
-                    </label>
-                    {myMentees.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleToggleSelectAllMentees}
-                        className="text-xs font-semibold text-[#194611] hover:underline cursor-pointer"
-                      >
-                        {selectedMenteeIds.length === myMentees.length ? "Deselect All" : "Select All"}
-                      </button>
-                    )}
-                  </div>
-
-                  {isLoadingMentees ? (
-                    <div className="py-8 text-center text-xs text-gray-500 flex items-center justify-center gap-2">
-                      <Loader2 className="w-4 h-4 animate-spin text-[#194611]" />
-                      Loading your assigned mentees...
-                    </div>
-                  ) : myMentees.length === 0 ? (
-                    <div className="py-6 text-center text-xs text-gray-500 bg-gray-50 rounded-xl border border-gray-200 p-4">
-                      <Users className="w-6 h-6 text-gray-400 mx-auto mb-1.5" />
-                      <p className="font-semibold text-gray-700">No Active Mentees Found</p>
-                      <p className="text-[11px] text-gray-400 mt-1">
-                        You do not currently have any junior midwives assigned to you in this mentorship cycle.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="max-h-60 overflow-y-auto divide-y divide-gray-100 border border-gray-200 rounded-xl">
-                      {myMentees.map((mentee) => {
-                        const isSelected = selectedMenteeIds.includes(mentee.id);
-                        return (
-                          <div
-                            key={mentee.id}
-                            onClick={() => handleToggleMentee(mentee.id)}
-                            className={cn(
-                              "p-3 flex items-center justify-between cursor-pointer transition select-none",
-                              isSelected ? "bg-emerald-50/70" : "hover:bg-gray-50"
-                            )}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <div className="w-8 h-8 rounded-full bg-emerald-100 text-[#194611] flex items-center justify-center text-xs font-bold shrink-0">
-                                {mentee.name ? mentee.name.charAt(0).toUpperCase() : "M"}
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-xs font-bold text-gray-900 truncate">{mentee.name}</p>
-                                <p className="text-[11px] text-gray-500 truncate">
-                                  {mentee.title || mentee.code || "Resident Midwife"}{" "}
-                                  {mentee.facility ? `• ${mentee.facility}` : ""}
-                                </p>
-                              </div>
-                            </div>
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => {}}
-                              className="size-4 rounded text-[#194611] focus:ring-[#194611] border-gray-300"
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <DialogFooter className="pt-3 border-t border-gray-100 flex items-center justify-between">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setAssigningResource(null)}
-                disabled={isSubmittingAssignment}
-                className="text-xs text-gray-600 hover:text-gray-900"
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                onClick={handleConfirmAssignResource}
-                disabled={isSubmittingAssignment || selectedMenteeIds.length === 0}
-                className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold gap-1.5 shadow-2xs"
-              >
-                {isSubmittingAssignment ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Assigning...
-                  </>
-                ) : (
-                  <>
-                    <UserPlus className="w-3.5 h-3.5" />
-                    Assign to {selectedMenteeIds.length} Mentee{selectedMenteeIds.length === 1 ? "" : "s"}
                   </>
                 )}
               </Button>
@@ -3905,13 +3288,13 @@ export function ModuleDetailClient({
             <DialogHeader className="pb-3 border-b border-gray-100">
               <DialogTitle className="text-lg font-bold text-[#194611]">
                 {newMaterialCategory === "PRACTICAL_ASSESSMENT"
-                  ? "Add Practical Assessment & OSCE Checklist"
-                  : "Add Learning Material to Module"}
+                  ? "Add Practical Assessment"
+                  : "Add Training Material"}
               </DialogTitle>
               <DialogDescription className="text-xs text-gray-500 mt-1">
                 {newMaterialCategory === "PRACTICAL_ASSESSMENT"
-                  ? `Configure clinical procedure checklist for a topic under #${currentModule.id} - ${currentModule.title}.`
-                  : `Attach a PDF guide, procedural video, audio debrief, or PowerPoint presentation to #${currentModule.id} - ${currentModule.title}.`}
+                  ? `Configure clinical OSCE checklist for a topic under #${currentModule.id} - ${currentModule.title}.`
+                  : `Attach slides, procedural video, audio debrief, PDF guide, or external link to #${currentModule.id} - ${currentModule.title}.`}
               </DialogDescription>
             </DialogHeader>
 
@@ -3923,94 +3306,60 @@ export function ModuleDetailClient({
                 </div>
               )}
 
-              {/* Category Selector Cards Placed Right At Top (Same as Module Wizard & Resource Library) */}
-              <div className="space-y-1.5">
+              {/* Category Selector Cards Placed Right At Top (Module-Level Materials Only) */}
+              <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-gray-800 uppercase tracking-wider">
-                    Resource Category <span className="text-red-500">*</span>
+                    Module Category <span className="text-red-500">*</span>
                   </label>
                   <span className="text-[11px] text-gray-500">
-                    Controls title & upload options
+                    Controls upload &amp; checklist options
                   </span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                  {/* 1. PARTICIPANT_MANUAL */}
-                  <div
-                    onClick={() => handleModalCategoryChange("PARTICIPANT_MANUAL")}
-                    className={cn(
-                      "p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[88px]",
-                      newMaterialCategory === "PARTICIPANT_MANUAL"
-                        ? "border-[#194611] bg-emerald-50/60 shadow-2xs"
-                        : "border-gray-200 hover:border-gray-300 bg-white"
-                    )}
-                  >
-                    <BookOpen className="w-4 h-4 text-[#194611]" />
-                    <div className="mt-1.5">
-                      <p className="text-[11px] font-bold text-gray-900 leading-tight">Participant Manual</p>
-                      <p className="text-[9px] text-gray-500 mt-0.5 leading-none">Reference</p>
-                    </div>
-                  </div>
-
-                  {/* 2. POWERPOINT_PRESENTATION */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* 1. POWERPOINT_PRESENTATION */}
                   <div
                     onClick={() => handleModalCategoryChange("POWERPOINT_PRESENTATION")}
                     className={cn(
-                      "p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[88px]",
+                      "p-3 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[92px]",
                       newMaterialCategory === "POWERPOINT_PRESENTATION"
                         ? "border-purple-600 bg-purple-50/60 shadow-2xs"
                         : "border-gray-200 hover:border-gray-300 bg-white"
                     )}
                   >
                     <FileText className="w-4 h-4 text-purple-700" />
-                    <div className="mt-1.5">
-                      <p className="text-[11px] font-bold text-gray-900 leading-tight">Training Materials</p>
-                      <p className="text-[9px] text-purple-700 font-semibold mt-0.5 leading-none">Course Training</p>
+                    <div className="mt-2">
+                      <p className="text-xs font-bold text-gray-900 leading-tight">Training Material</p>
+                      <p className="text-[10px] text-purple-700 font-semibold mt-0.5 leading-none">
+                        Module • Slides, Video, Audio, PDF, or Link
+                      </p>
                     </div>
                   </div>
 
-                  {/* 3. FACILITATOR_GUIDE */}
-                  <div
-                    onClick={() => handleModalCategoryChange("FACILITATOR_GUIDE")}
-                    className={cn(
-                      "p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[88px]",
-                      newMaterialCategory === "FACILITATOR_GUIDE"
-                        ? "border-amber-600 bg-amber-50/60 shadow-2xs"
-                        : "border-gray-200 hover:border-gray-300 bg-white"
-                    )}
-                  >
-                    <ShieldAlert className="w-4 h-4 text-amber-700" />
-                    <div className="mt-1.5">
-                      <p className="text-[11px] font-bold text-gray-900 leading-tight">Facilitator Guide</p>
-                      <p className="text-[9px] text-amber-800 font-bold mt-0.5 leading-none">Mentor Only</p>
-                    </div>
-                  </div>
-
-                  {/* 4. PRACTICAL_ASSESSMENT */}
+                  {/* 2. PRACTICAL_ASSESSMENT */}
                   <div
                     onClick={() => handleModalCategoryChange("PRACTICAL_ASSESSMENT")}
                     className={cn(
-                      "p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[88px]",
+                      "p-3 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between select-none text-left min-h-[92px]",
                       newMaterialCategory === "PRACTICAL_ASSESSMENT"
                         ? "border-rose-600 bg-rose-50/60 shadow-2xs"
                         : "border-gray-200 hover:border-gray-300 bg-white"
                     )}
                   >
                     <ClipboardCheck className="w-4 h-4 text-rose-700" />
-                    <div className="mt-1.5">
-                      <p className="text-[11px] font-bold text-gray-900 leading-tight">Practical OSCE</p>
-                      <p className="text-[9px] text-rose-700 font-bold mt-0.5 leading-none">Skill Checklist</p>
+                    <div className="mt-2">
+                      <p className="text-xs font-bold text-gray-900 leading-tight">Practical Assessment</p>
+                      <p className="text-[10px] text-rose-700 font-bold mt-0.5 leading-none">
+                        Module • Skill Checklist (OSCE)
+                      </p>
                     </div>
                   </div>
                 </div>
+                <p className="text-[11px] text-gray-500">
+                  Participant Manual, Facilitator Guide, and Theoretical Exam attach directly at the{" "}
+                  <span className="font-semibold text-gray-700">Thematic Area</span> level in Learning Materials or Manage Exams.
+                </p>
               </div>
-
-              {/* Warning badge for FACILITATOR_GUIDE */}
-              {newMaterialCategory === "FACILITATOR_GUIDE" && (
-                <div className="flex items-center gap-2 p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 text-xs">
-                  <ShieldAlert className="w-4 h-4 shrink-0 text-amber-700" />
-                  <span>Mentor Only — Hidden from Mentees</span>
-                </div>
-              )}
 
               {/* PRACTICAL ASSESSMENT: Topic Selection & OSCE Checklist Builder */}
               {newMaterialCategory === "PRACTICAL_ASSESSMENT" ? (
@@ -4040,11 +3389,16 @@ export function ModuleDetailClient({
                       className="h-9 w-full rounded-md border border-gray-200 bg-white px-3 text-xs focus:outline-none focus:ring-2 focus:ring-[#194611]"
                     >
                       <option value="">Select topic/resource under this module...</option>
-                      {contents.map((topic) => (
-                        <option key={topic.id} value={topic.title}>
-                          Topic: {topic.title}
-                        </option>
-                      ))}
+                      {contents
+                        .filter(
+                          (topic) =>
+                            !isFacilitatorGuide(topic) && getItemStageType(topic) === "TRAINING"
+                        )
+                        .map((topic) => (
+                          <option key={topic.id} value={topic.title}>
+                            Topic: {topic.title}
+                          </option>
+                        ))}
                       <option value="__custom__">+ Custom Clinical Topic / Procedure...</option>
                     </select>
 
@@ -4367,7 +3721,7 @@ export function ModuleDetailClient({
                       <label className="text-xs font-bold text-gray-800">
                         Upload{" "}
                         {newMaterialCategory === "POWERPOINT_PRESENTATION"
-                          ? "Training Materials (Slides, Video, or Audio)"
+                          ? "Training Material (Slides, Video, or Audio)"
                           : "Document File"}{" "}
                         <span className="text-red-500">*</span>
                       </label>
@@ -4644,14 +3998,7 @@ export function ModuleDetailClient({
               </div>
             </DialogHeader>
 
-            <div className="py-4 space-y-4 max-h-[60vh] overflow-y-auto pr-1 text-xs">
-              {examError && (
-                <div className="p-3 rounded-xl border border-red-200 bg-red-50 text-red-800 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                  <span>{examError}</span>
-                </div>
-              )}
-
+            <div className="py-4 space-y-4 max-h-[65vh] overflow-y-auto pr-1 text-xs">
               {!activeExamBank || activeExamBank.questions.length === 0 ? (
                 <div className="p-6 rounded-xl border border-dashed border-gray-200 bg-gray-50 text-center space-y-2">
                   <AlertCircle className="w-6 h-6 text-amber-600 mx-auto" />
@@ -4664,112 +4011,36 @@ export function ModuleDetailClient({
                   </p>
                 </div>
               ) : (
-                <>
-                  {examSubmitResult ? (
-                    <div className="p-4 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-950 space-y-1">
-                      <p className="font-bold text-sm flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4 text-[#194611]" />
-                        Examination Submitted ({examSubmitResult.stage})
-                      </p>
-                      <p className="text-xs">
-                        Score: <strong>{Math.round(examSubmitResult.percentage)}%</strong> ({examSubmitResult.earnedMarks} / {examSubmitResult.totalMarks} marks)
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/50 text-emerald-950 flex items-start gap-2">
-                      <Info className="w-4 h-4 text-[#194611] shrink-0 mt-0.5" />
-                      <span>
-                        Loaded v{activeExamBank.version} ({activeExamBank.totalQuestions} questions · {activeExamBank.totalMarks} marks). Select one answer per question and submit.
-                      </span>
-                    </div>
-                  )}
-                  {activeExamBank.questions.map((question, qIndex) => {
-                    const selectedId = selectedExamAnswers[question.id];
-                    return (
-                      <div
-                        key={question.id}
-                        className="p-4 rounded-xl border border-gray-200 bg-gray-50/50 space-y-3"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <p className="font-bold text-gray-900">
-                            {qIndex + 1}. {question.prompt}
-                          </p>
-                          <Badge variant="outline" className="text-[10px] shrink-0 text-gray-600 bg-white">
-                            {question.marks} {question.marks === 1 ? "mark" : "marks"}
-                          </Badge>
-                        </div>
-                        <div className="space-y-2">
-                          {question.options.map((option) => {
-                            const isChecked = selectedId === option.id;
-                            return (
-                              <label
-                                key={option.id}
-                                className={cn(
-                                  "flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer transition",
-                                  isChecked
-                                    ? "border-emerald-300 bg-emerald-50/60"
-                                    : "border-gray-200 bg-white hover:bg-gray-50"
-                                )}
-                              >
-                                <input
-                                  type="radio"
-                                  name={`exam_q_${question.id}`}
-                                  checked={isChecked}
-                                  onChange={() => {
-                                    setExamError(null);
-                                    setSelectedExamAnswers((prev) => ({
-                                      ...prev,
-                                      [question.id]: option.id,
-                                    }));
-                                  }}
-                                  className="accent-[#194611]"
-                                />
-                                <span
-                                  className={cn(
-                                    isChecked ? "font-semibold text-emerald-950" : "text-gray-700"
-                                  )}
-                                >
-                                  {option.label}) {option.text}
-                                </span>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </>
+                <TimedExamRunner
+                  key={`${activeExamBank.id}-${activeExamType}`}
+                  bank={activeExamBank}
+                  submitResult={examSubmitResult}
+                  submitLabel={
+                    activeExamType === "PRETEST"
+                      ? "Submit Pre-Exam"
+                      : "Submit Post-Exam"
+                  }
+                  onSubmitAnswers={(answers) =>
+                    handleSubmitExamAnswers(
+                      activeExamBank,
+                      activeExamType === "PRETEST" ? "PRE_TEST" : "POST_TEST",
+                      answers
+                    )
+                  }
+                />
               )}
             </div>
 
-            <DialogFooter className="pt-3 border-t border-gray-100 flex items-center justify-between">
-              <span className="text-[11px] text-gray-500 font-medium">
-                {activeExamBank && activeExamBank.questions.length > 0
-                  ? `${Object.keys(selectedExamAnswers).length} of ${activeExamBank.questions.length} selected`
-                  : "Awaiting published & authorized exam"}
-              </span>
-              <div className="flex items-center gap-2">
-                {activeExamBank && activeExamBank.questions.length > 0 && !examSubmitResult && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={isSubmittingExam}
-                    onClick={handleSubmitExam}
-                    className="h-8 text-xs bg-[#194611] hover:bg-[#13360d] text-white cursor-pointer"
-                  >
-                    {isSubmittingExam ? "Submitting..." : "Submit Examination"}
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsExamModalOpen(false)}
-                  className="h-8 text-xs border-gray-200 cursor-pointer"
-                >
-                  Close
-                </Button>
-              </div>
+            <DialogFooter className="pt-3 border-t border-gray-100 flex items-center justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsExamModalOpen(false)}
+                className="h-8 text-xs border-gray-200 cursor-pointer"
+              >
+                Close
+              </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

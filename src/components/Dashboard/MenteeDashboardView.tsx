@@ -46,7 +46,7 @@ export async function MenteeDashboardView({ displayName }: MenteeDashboardViewPr
         </p>
         <div className="flex gap-4">
           <Link href="/learning/modules" className="hover:text-gray-800">
-            Learning Modules
+            Learning Materials
           </Link>
           <Link href="/mentee/resources" className="hover:text-gray-800">
             Resources

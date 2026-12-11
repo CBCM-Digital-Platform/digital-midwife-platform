@@ -60,7 +60,7 @@ export interface CreateResourceInput {
   file?: File;
   fileId?: number | string;
   thematicAreaId?: number | string;
-  moduleId?: number | string;
+  moduleId?: number | string | null;
   category?: LearningMaterialCategory;
   examinationStage?: LearningExaminationStage;
   isRequired?: boolean;
@@ -74,7 +74,7 @@ export interface UpdateResourceInput {
   file?: File;
   fileId?: number | string;
   thematicAreaId?: number | string;
-  moduleId?: number | string;
+  moduleId?: number | string | null;
   category?: LearningMaterialCategory;
   examinationStage?: LearningExaminationStage;
   isRequired?: boolean;

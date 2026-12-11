@@ -6,7 +6,7 @@ import {
   type ExamQuestion,
   type ExamStage,
 } from "@/services/exams.service";
-import { parsePositiveInt } from "@/services/learning.service";
+import { normalizeModuleContent, parsePositiveInt } from "@/services/learning.service";
 import type { ModuleContent } from "@/types/learning";
 
 export type MenteeModuleStage = 1 | 2 | 3 | 4;
@@ -58,6 +58,7 @@ export interface MenteeModuleFlowContext {
   practicalScore: number | null;
   completedContentIds: string[];
   assignedResourceIds: string[];
+  progressResources: ModuleContent[];
   completionPercentage: number;
   examsNotice: string | null;
 }
@@ -357,6 +358,7 @@ export async function getMenteeModuleFlowContext(
   options?: {
     thematicAreaId?: string | number | null;
     contentItems?: ModuleContent[];
+    knownExamIds?: number[];
   }
 ): Promise<MenteeModuleFlowContext> {
   const moduleId = parsePositiveInt(moduleIdInput) ?? 0;
@@ -419,10 +421,14 @@ export async function getMenteeModuleFlowContext(
 
   const completedIdsSet = new Set<string>();
   const progressResources = asArray(progressData.resources);
+  const normalizedProgressResources: ModuleContent[] = [];
   for (const res of progressResources) {
     const resId = parsePositiveInt(res.id ?? res.resourceId ?? res.resource_id);
     if (resId && asBoolean(res.completed) === true) {
       completedIdsSet.add(String(resId));
+    }
+    if (resId) {
+      normalizedProgressResources.push(normalizeModuleContent(res, moduleId));
     }
   }
 
@@ -514,13 +520,52 @@ export async function getMenteeModuleFlowContext(
   let pretestCompletedAt: string | null = null;
   let postTestCompletedAt: string | null = null;
 
+  const preExamError =
+    preExamOutcome.status === "fulfilled"
+      ? preExamOutcome.value?.lastError
+      : preExamOutcome.reason;
+  if (
+    !pretestExam &&
+    preExamError instanceof ApiError &&
+    /(already|submitted|completed)/i.test(preExamError.message)
+  ) {
+    pretestCompletedAt = "submitted";
+  }
+
+  let matchedAssessment: RawRecord | undefined;
+  if (assessmentsOutcome.status === "fulfilled") {
+    const assessmentsList = extractList(assessmentsOutcome.value);
+    matchedAssessment =
+      assessmentsList.find((a) => {
+        const aCycle = parsePositiveInt(a.cycleId ?? a.cycle_id);
+        const aArea = parsePositiveInt(a.thematicAreaId ?? a.thematic_area_id);
+        if (cycleId && thematicAreaId) return aCycle === cycleId && aArea === thematicAreaId;
+        if (thematicAreaId) return aArea === thematicAreaId;
+        if (cycleId) return aCycle === cycleId;
+        return true;
+      }) ?? assessmentsList[0];
+  }
+
   // Check official /api/v1/exams/{examId}/my-results first so Pre-Exam / Post-Exam
   // submissions immediately unlock module materials even before OSCE scheduling.
+  const matchedExamId = matchedAssessment
+    ? parsePositiveInt(matchedAssessment.examId ?? matchedAssessment.exam_id)
+    : null;
+  const progressExamId = parsePositiveInt(
+    progressData.examId ??
+      progressData.exam_id ??
+      progressData.preTestExamId ??
+      progressData.pre_test_exam_id
+  );
   const examIdsToCheck = Array.from(
     new Set(
-      [pretestExam?.id, postTestExam?.id].filter(
-        (id): id is number => typeof id === "number" && id > 0
-      )
+      [
+        pretestExam?.id,
+        postTestExam?.id,
+        matchedExamId,
+        progressExamId,
+        ...(options?.knownExamIds ?? []),
+      ].filter((id): id is number => typeof id === "number" && id > 0)
     )
   );
   if (examIdsToCheck.length > 0) {
@@ -541,49 +586,49 @@ export async function getMenteeModuleFlowContext(
     }
   }
 
-  if (assessmentsOutcome.status === "fulfilled") {
-    const assessmentsList = extractList(assessmentsOutcome.value);
-    const matched =
-      assessmentsList.find((a) => {
-        const aCycle = parsePositiveInt(a.cycleId ?? a.cycle_id);
-        const aArea = parsePositiveInt(a.thematicAreaId ?? a.thematic_area_id);
-        if (cycleId && thematicAreaId) return aCycle === cycleId && aArea === thematicAreaId;
-        if (thematicAreaId) return aArea === thematicAreaId;
-        if (cycleId) return aCycle === cycleId;
-        return true;
-      }) ?? assessmentsList[0];
+  if (matchedAssessment) {
+    assessmentId = parsePositiveInt(matchedAssessment.id);
+    pretestScore =
+      asNumber(matchedAssessment.preTestScore ?? matchedAssessment.pre_test_score) ??
+      pretestScore;
+    postTestScore =
+      asNumber(
+        matchedAssessment.postTestScore ??
+          matchedAssessment.post_test_score ??
+          matchedAssessment.theoryScore ??
+          matchedAssessment.theory_score
+      ) ?? postTestScore;
+    practicalScore =
+      asNumber(matchedAssessment.practicalScore ?? matchedAssessment.practical_score) ??
+      practicalScore;
+    assessmentLifecycle =
+      asString(matchedAssessment.status ?? matchedAssessment.lifecycle_state) ??
+      assessmentLifecycle;
+    pretestCompletedAt =
+      asString(
+        matchedAssessment.preTestCompletedAt ?? matchedAssessment.pre_test_completed_at
+      ) ?? pretestCompletedAt;
+    postTestCompletedAt =
+      asString(
+        matchedAssessment.postTestCompletedAt ?? matchedAssessment.post_test_completed_at
+      ) ?? postTestCompletedAt;
 
-    if (matched) {
-      assessmentId = parsePositiveInt(matched.id);
-      pretestScore = asNumber(matched.preTestScore ?? matched.pre_test_score);
-      postTestScore = asNumber(
-        matched.postTestScore ??
-          matched.post_test_score ??
-          matched.theoryScore ??
-          matched.theory_score
-      );
-      practicalScore = asNumber(matched.practicalScore ?? matched.practical_score);
-      assessmentLifecycle = asString(matched.status ?? matched.lifecycle_state);
-      pretestCompletedAt = asString(matched.preTestCompletedAt ?? matched.pre_test_completed_at);
-      postTestCompletedAt = asString(matched.postTestCompletedAt ?? matched.post_test_completed_at);
-
-      if (assessmentId) {
-        try {
-          const eligRes = await apiClient.get<unknown>(
-            ENDPOINTS.ASSESSMENTS.CERTIFICATE_ELIGIBILITY(assessmentId)
-          );
-          const eligData = asRecord(unwrapData(eligRes));
-          const comps = asRecord(eligData.components);
-          const preComp = asRecord(comps.pre_test);
-          const postComp = asRecord(comps.post_test);
-          const pracComp = asRecord(comps.practical);
-          pretestScore = asNumber(preComp.score) ?? pretestScore;
-          postTestScore = asNumber(postComp.score) ?? postTestScore;
-          practicalScore = asNumber(pracComp.score) ?? practicalScore;
-          assessmentLifecycle = asString(eligData.lifecycle_state) ?? assessmentLifecycle;
-        } catch {
-          // Certificate eligibility optional
-        }
+    if (assessmentId) {
+      try {
+        const eligRes = await apiClient.get<unknown>(
+          ENDPOINTS.ASSESSMENTS.CERTIFICATE_ELIGIBILITY(assessmentId)
+        );
+        const eligData = asRecord(unwrapData(eligRes));
+        const comps = asRecord(eligData.components);
+        const preComp = asRecord(comps.pre_test);
+        const postComp = asRecord(comps.post_test);
+        const pracComp = asRecord(comps.practical);
+        pretestScore = asNumber(preComp.score) ?? pretestScore;
+        postTestScore = asNumber(postComp.score) ?? postTestScore;
+        practicalScore = asNumber(pracComp.score) ?? practicalScore;
+        assessmentLifecycle = asString(eligData.lifecycle_state) ?? assessmentLifecycle;
+      } catch {
+        // Certificate eligibility optional
       }
     }
   }
@@ -651,6 +696,7 @@ export async function getMenteeModuleFlowContext(
     practicalScore,
     completedContentIds: Array.from(completedIdsSet),
     assignedResourceIds: Array.from(assignedResourceIdsSet),
+    progressResources: normalizedProgressResources,
     completionPercentage,
     examsNotice,
   };

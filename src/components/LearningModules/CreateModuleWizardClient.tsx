@@ -49,7 +49,6 @@ import {
   Sparkles,
   Layers,
   Lock,
-  BookOpen,
   Info,
   ExternalLink,
   Plus,
@@ -86,6 +85,7 @@ export interface AddedWizardMaterial {
 
 interface CreateModuleWizardClientProps {
   thematicAreas: ThematicArea[];
+  initialThematicAreaId?: string;
 }
 
 const DEFAULT_OSCE_PRESETS: ChecklistRowItem[] = [
@@ -126,7 +126,10 @@ const DEFAULT_OSCE_PRESETS: ChecklistRowItem[] = [
   },
 ];
 
-export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardClientProps) {
+export function CreateModuleWizardClient({
+  thematicAreas,
+  initialThematicAreaId = "",
+}: CreateModuleWizardClientProps) {
   const router = useRouter();
 
   // Wizard Navigation State
@@ -139,7 +142,7 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
   // Step 1 Form State
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [thematicAreaId, setThematicAreaId] = useState("");
+  const [thematicAreaId, setThematicAreaId] = useState(initialThematicAreaId);
   const [step1Errors, setStep1Errors] = useState<{
     title?: string;
     description?: string;
@@ -153,7 +156,7 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
 
   // Step 2 Category Selector (Placed right at the very top of form 2)
   const [materialCategory, setMaterialCategory] =
-    useState<WizardMaterialCategory>("PARTICIPANT_MANUAL");
+    useState<WizardMaterialCategory>("POWERPOINT_PRESENTATION");
   const [step2SubmitError, setStep2SubmitError] = useState<string | null>(null);
 
   // Practical Assessment Fields
@@ -163,7 +166,7 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
   const [checklistItems, setChecklistItems] = useState<ChecklistRowItem[]>(DEFAULT_OSCE_PRESETS);
 
   // General Metadata Fields
-  const [materialType, setMaterialType] = useState<MaterialTypeOption>("pdf");
+  const [materialType, setMaterialType] = useState<MaterialTypeOption>("presentation");
   const [materialTitle, setMaterialTitle] = useState("");
   const [isMaterialTitleCustomized, setIsMaterialTitleCustomized] = useState(false);
   const [materialDescription, setMaterialDescription] = useState("");
@@ -211,11 +214,11 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
     const base = moduleTitleStr.trim() || "Clinical Module";
     switch (cat) {
       case "POWERPOINT_PRESENTATION":
-        return `${base} - Training Materials`;
+        return `${base} - Training Material`;
       case "FACILITATOR_GUIDE":
         return `${base} - Facilitator Guide (Mentor Only)`;
       case "PRACTICAL_ASSESSMENT":
-        return `${base} - OSCE Practical Competency Checklist`;
+        return `${base} - Practical Assessment Checklist`;
       case "PARTICIPANT_MANUAL":
       default:
         return `${base} - Participant Manual`;
@@ -648,20 +651,8 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
 
   return (
     <div className="max-w-5xl mx-auto space-y-8 pb-16">
-      {/* Top Breadcrumb & Header */}
+      {/* Top Header */}
       <div>
-        <div className="flex items-center gap-2 text-xs text-gray-500 mb-2">
-          <Link href="/dashboard" className="hover:text-gray-900 transition">
-            Dashboard
-          </Link>
-          <span>/</span>
-          <Link href="/learning/modules" className="hover:text-gray-900 transition">
-            Learning Modules
-          </Link>
-          <span>/</span>
-          <span className="font-semibold text-[#194611]">Create Module</span>
-        </div>
-
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
           <div>
             <div className="flex items-center gap-2 mb-1">
@@ -775,7 +766,7 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
                 Category & Curriculum Content
               </h3>
               <p className="text-[11px] text-gray-500 truncate">
-                Manuals, slides, guides, exams, or practical OSCE
+                Training materials and practical OSCE checklists
               </p>
             </div>
           </div>
@@ -1040,40 +1031,12 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-1">
-                      {/* 1. PARTICIPANT_MANUAL */}
-                      <div
-                        onClick={() => handleCategoryChange("PARTICIPANT_MANUAL")}
-                        className={cn(
-                          "p-3.5 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between min-h-[120px] select-none",
-                          materialCategory === "PARTICIPANT_MANUAL"
-                            ? "border-[#194611] bg-emerald-50/60 shadow-xs ring-1 ring-[#194611]/20"
-                            : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50/50"
-                        )}
-                      >
-                        <div className="flex items-center justify-between w-full">
-                          <div className="w-8 h-8 rounded-lg bg-emerald-100 text-[#194611] flex items-center justify-center">
-                            <BookOpen className="w-4 h-4" />
-                          </div>
-                          {materialCategory === "PARTICIPANT_MANUAL" && (
-                            <CheckCircle2 className="w-4 h-4 text-[#194611]" />
-                          )}
-                        </div>
-                        <div className="mt-2.5">
-                          <h4 className="text-xs font-bold text-gray-900 leading-snug">
-                            Participant Manual
-                          </h4>
-                          <p className="text-[10px] text-gray-500 mt-0.5 leading-tight">
-                            Clinical reference & student guide
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* 2. POWERPOINT_PRESENTATION */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      {/* 1. POWERPOINT_PRESENTATION */}
                       <div
                         onClick={() => handleCategoryChange("POWERPOINT_PRESENTATION")}
                         className={cn(
-                          "p-3.5 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between min-h-[120px] select-none",
+                          "p-3.5 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between min-h-[112px] select-none",
                           materialCategory === "POWERPOINT_PRESENTATION"
                             ? "border-[#194611] bg-purple-50/60 shadow-xs ring-1 ring-[#194611]/20"
                             : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50/50"
@@ -1083,53 +1046,25 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
                           <div className="w-8 h-8 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center">
                             <FileText className="w-4 h-4" />
                           </div>
-                          <Badge variant="outline" className="text-[9px] px-1 py-0 bg-purple-50 text-purple-700 border-purple-200">
-                            Course Training
+                          <Badge variant="outline" className="text-[9px] px-1.5 py-0 bg-purple-50 text-purple-700 border-purple-200">
+                            Module • Course Training
                           </Badge>
                         </div>
                         <div className="mt-2.5">
                           <h4 className="text-xs font-bold text-gray-900 leading-snug">
-                            Training Materials
+                            Training Material
                           </h4>
                           <p className="text-[10px] text-gray-500 mt-0.5 leading-tight">
-                            Course Training & Presentations
+                            Slides, PDF, instructional video, audio, or external link
                           </p>
                         </div>
                       </div>
 
-                      {/* 3. FACILITATOR_GUIDE */}
-                      <div
-                        onClick={() => handleCategoryChange("FACILITATOR_GUIDE")}
-                        className={cn(
-                          "p-3.5 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between min-h-[120px] select-none",
-                          materialCategory === "FACILITATOR_GUIDE"
-                            ? "border-amber-600 bg-amber-50/60 shadow-xs ring-1 ring-amber-500/20"
-                            : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50/50"
-                        )}
-                      >
-                        <div className="flex items-center justify-between w-full">
-                          <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center">
-                            <ShieldAlert className="w-4 h-4" />
-                          </div>
-                          <Badge variant="outline" className="text-[9px] px-1 py-0 bg-amber-100 text-amber-900 border-amber-300 font-semibold">
-                            Mentor Only
-                          </Badge>
-                        </div>
-                        <div className="mt-2.5">
-                          <h4 className="text-xs font-bold text-gray-900 leading-snug">
-                            Facilitator Guide
-                          </h4>
-                          <p className="text-[10px] text-gray-500 mt-0.5 leading-tight">
-                            Hidden from mentees
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* 4. PRACTICAL_ASSESSMENT */}
+                      {/* 2. PRACTICAL_ASSESSMENT */}
                       <div
                         onClick={() => handleCategoryChange("PRACTICAL_ASSESSMENT")}
                         className={cn(
-                          "p-3.5 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between min-h-[120px] select-none",
+                          "p-3.5 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between min-h-[112px] select-none",
                           materialCategory === "PRACTICAL_ASSESSMENT"
                             ? "border-rose-600 bg-rose-50/60 shadow-xs ring-1 ring-rose-500/20"
                             : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50/50"
@@ -1139,20 +1074,26 @@ export function CreateModuleWizardClient({ thematicAreas }: CreateModuleWizardCl
                           <div className="w-8 h-8 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center">
                             <ClipboardCheck className="w-4 h-4" />
                           </div>
-                          <Badge className="text-[9px] px-1 py-0 bg-rose-600 text-white font-bold">
-                            New • OSCE
+                          <Badge className="text-[9px] px-1.5 py-0 bg-rose-600 text-white font-bold">
+                            Module • OSCE Checklist
                           </Badge>
                         </div>
                         <div className="mt-2.5">
                           <h4 className="text-xs font-bold text-gray-900 leading-snug">
-                            Practical OSCE
+                            Practical Assessment
                           </h4>
                           <p className="text-[10px] text-gray-500 mt-0.5 leading-tight">
-                            Dynamic skill checklist
+                            Dynamic skill observation checklist under this module
                           </p>
                         </div>
                       </div>
                     </div>
+                    <p className="text-[11px] text-gray-500 pt-1">
+                      Participant Manual, Facilitator Guide, and Theoretical Exam attach at the{" "}
+                      <span className="font-semibold text-gray-700">Thematic Area</span> level via{" "}
+                      <span className="font-semibold text-gray-700">Learning Materials</span> or{" "}
+                      <span className="font-semibold text-gray-700">Manage Exams</span>.
+                    </p>
                   </div>
 
                   {/* DYNAMIC FIELDS CONDITIONALLY RENDERED BASED ON SELECTED CATEGORY */}

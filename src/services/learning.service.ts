@@ -354,15 +354,91 @@ export async function getModuleDetails(id: string | number): Promise<LearningMod
 }
 
 /**
+ * Fetches Thematic-Area-level Participant Manuals and Facilitator Guides
+ * (`PARTICIPANT_MANUAL` & `FACILITATOR_GUIDE`) so they appear inside modules
+ * under the same Thematic Area even when uploaded without a module_id.
+ */
+export async function getThematicAreaGuidesAndManuals(
+  thematicAreaId: string | number
+): Promise<ModuleContent[]> {
+  const numericAreaId = parsePositiveInt(thematicAreaId);
+  if (!numericAreaId) return [];
+
+  const collected: ModuleContent[] = [];
+  const seenIds = new Set<string>();
+  const targetCategories = new Set(["PARTICIPANT_MANUAL", "FACILITATOR_GUIDE"]);
+
+  const ingest = (rawList: Array<Record<string, unknown>>) => {
+    for (const item of rawList) {
+      const cat = String(item?.category || "").toUpperCase();
+      const title = String(item?.title || item?.name || "").toLowerCase();
+      const isTarget =
+        targetCategories.has(cat) ||
+        title.includes("participant manual") ||
+        title.includes("facilitator guide");
+      if (!isTarget) continue;
+
+      const thematicObj = item?.thematicArea as Record<string, unknown> | undefined;
+      const itemAreaId = parsePositiveInt(
+        item?.thematic_area_id ?? item?.thematicAreaId ?? thematicObj?.id
+      );
+      if (itemAreaId && itemAreaId !== numericAreaId) continue;
+
+      const norm = normalizeModuleContent(item);
+      const key = String(norm.id || norm.title).toLowerCase().trim();
+      if (key && !seenIds.has(key)) {
+        seenIds.add(key);
+        collected.push(norm);
+      }
+    }
+  };
+
+  const extractList = (res: unknown): Array<Record<string, unknown>> => {
+    const r = res as Record<string, unknown> | undefined;
+    const dataObj = r?.data as Record<string, unknown> | undefined;
+    const raw =
+      dataObj?.resources ||
+      dataObj?.items ||
+      dataObj?.data ||
+      r?.data ||
+      r?.resources ||
+      r?.items ||
+      res;
+    return Array.isArray(raw) ? (raw as Array<Record<string, unknown>>) : [];
+  };
+
+  try {
+    const res = await apiClient.get<unknown>(
+      `${ENDPOINTS.RESOURCES.BASE}?thematic_area_id=${numericAreaId}&limit=100`
+    );
+    ingest(extractList(res));
+  } catch {
+    // Mentees or restricted roles may rely on /learning/my/resources below
+  }
+
+  try {
+    const myRes = await apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_RESOURCES);
+    ingest(extractList(myRes));
+  } catch {
+    // Only applicable to authenticated mentees
+  }
+
+  return collected;
+}
+
+/**
  * GET /api/v1/learning/modules/{moduleId}/contents
  * Fetches the materials/contents attached to a specific module.
  */
-export async function getModuleContents(moduleId: string | number): Promise<ModuleContent[]> {
+export async function getModuleContents(
+  moduleId: string | number,
+  thematicAreaId?: string | number
+): Promise<ModuleContent[]> {
   const numericModuleId = parsePositiveInt(moduleId) ?? moduleId;
   const collectedContents: ModuleContent[] = [];
   const seenKeys = new Set<string>();
 
-  // Fetch only resources explicitly linked to this module in the database.
+  // Fetch resources explicitly linked to this module in the database.
   try {
     const resRes = await apiClient.get<any>(ENDPOINTS.LEARNING.RESOURCES_BY_MODULE(numericModuleId));
     const rawRes = resRes?.data?.data || resRes?.data?.items || resRes?.data || resRes?.items || resRes;
@@ -379,7 +455,18 @@ export async function getModuleContents(moduleId: string | number): Promise<Modu
     // An unavailable endpoint produces an empty database-backed material list.
   }
 
-  // Never synthesize materials or merge resources from unrelated endpoints.
+  // Merge thematic-area Participant Manuals & Facilitator Guides when thematicAreaId is provided.
+  if (thematicAreaId) {
+    const thematicMaterials = await getThematicAreaGuidesAndManuals(thematicAreaId);
+    for (const item of thematicMaterials) {
+      const key = String(item.id || item.title).toLowerCase().trim();
+      if (key && !seenKeys.has(key)) {
+        seenKeys.add(key);
+        collectedContents.push(item);
+      }
+    }
+  }
+
   return collectedContents;
 }
 

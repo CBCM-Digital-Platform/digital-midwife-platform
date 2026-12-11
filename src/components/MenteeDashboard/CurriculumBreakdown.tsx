@@ -42,7 +42,7 @@ export function CurriculumBreakdown({
             href="/learning/modules"
             className="inline-block rounded-lg bg-[#194611] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0f2f0b]"
           >
-            Browse Learning Modules
+            Browse Learning Materials
           </Link>
         </div>
       ) : (

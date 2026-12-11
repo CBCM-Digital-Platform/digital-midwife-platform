@@ -151,20 +151,8 @@ export default function CreateCycleForm({
 
     return (
         <div className="max-w-4xl mx-auto space-y-8 pb-16">
-            {/* Top Breadcrumb & Header matching platform wizards */}
+            {/* Top Header */}
             <div>
-                <div className="flex items-center gap-2 text-xs text-gray-500 mb-2">
-                    <Link href="/dashboard" className="hover:text-gray-900 transition">
-                        Dashboard
-                    </Link>
-                    <span>/</span>
-                    <Link href="/cycles" className="hover:text-gray-900 transition">
-                        Mentorship Cycles
-                    </Link>
-                    <span>/</span>
-                    <span className="font-semibold text-[#194611]">Create Cycle</span>
-                </div>
-
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
                     <div>
                         <div className="flex items-center gap-2 mb-1">
