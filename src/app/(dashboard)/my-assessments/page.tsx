@@ -16,6 +16,16 @@ export default async function MyAssessmentsPage({
   const params = searchParams ? await searchParams : {};
   const scheduled = firstParam(params.scheduled);
   const assessmentId = firstParam(params.assessmentId);
+  const tabParam = firstParam(params.tab);
+  const thematicAreaIdParam = firstParam(params.thematicAreaId);
+  const moduleIdParam = firstParam(params.moduleId);
+
+  const initialSection =
+    tabParam === "theory" || tabParam === "theoretical"
+      ? "theoretical"
+      : tabParam === "practical"
+      ? "practical"
+      : "overview";
 
   let assessments: MentorAssessment[] = [];
   let loadError: string | null = null;
@@ -36,10 +46,13 @@ export default async function MyAssessmentsPage({
 
   return (
     <AssessmentsView
-      key={assessments.map((a) => a.id).join(",")}
+      key={`${assessments.map((a) => a.id).join(",")}-${initialSection}-${thematicAreaIdParam ?? ""}-${moduleIdParam ?? ""}`}
       assessments={assessments}
       loadError={loadError}
       initialNotice={initialNotice}
+      initialSection={initialSection}
+      initialThematicAreaId={thematicAreaIdParam}
+      initialModuleId={moduleIdParam}
     />
   );
 }

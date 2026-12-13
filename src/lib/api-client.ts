@@ -228,11 +228,17 @@ export async function apiClient<T = any>(
     headers.set("Accept", "application/json");
   }
 
-  // 4. Execute fetch with safe timeout
+  // 4. Execute fetch with safe timeout (extended for multipart video/document uploads)
   const method = (fetchOptions.method || "GET").toUpperCase();
   const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
-  const defaultTimeout = isMutation ? 60000 : 45000;
-  const timeoutMs = options.timeout || defaultTimeout;
+  const isMultipartUpload =
+    resolvedBody instanceof FormData || resolvedBody instanceof Blob;
+  const defaultTimeout = isMultipartUpload
+    ? 300_000
+    : isMutation
+      ? 60_000
+      : 45_000;
+  const timeoutMs = options.timeout ?? defaultTimeout;
   const signal = fetchOptions.signal || AbortSignal.timeout(timeoutMs);
 
   let response: Response;
@@ -250,7 +256,9 @@ export async function apiClient<T = any>(
       String(fetchErr?.message || "").toLowerCase().includes("signal")
     ) {
       throw new ApiError(
-        "The server took too long to respond. The backend may be cold-starting or busy. Please try submitting again.",
+        isMultipartUpload
+          ? "The file upload timed out before completing. Large video files may exceed backend upload limits or take longer over slow connections — try a smaller/compressed video or paste an external video URL."
+          : "The server took too long to respond. The backend may be cold-starting or busy. Please try submitting again.",
         504,
         { code: "TIMEOUT", message: fetchErr?.message }
       );
@@ -377,7 +385,7 @@ apiClient.getBlob = async (endpoint: string, options: Omit<ApiRequestOptions, "m
     ...fetchOptions,
     method: "GET",
     headers,
-    signal: fetchOptions.signal || AbortSignal.timeout(options.timeout || 45000),
+    signal: fetchOptions.signal || AbortSignal.timeout(options.timeout || 180000),
   });
 
   if (!response.ok) {

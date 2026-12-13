@@ -49,6 +49,42 @@ export function saveMentorResourceAssignment(assignment: StoredMentorAssignment)
   }
 }
 
+export function isPracticalAssessmentResource(item: {
+  category?: string | null;
+  title?: string | null;
+  description?: string | null;
+  examinationStage?: string | null;
+}): boolean {
+  const cat = String(item?.category ?? "").toUpperCase();
+  const stage = String(item?.examinationStage ?? "").toUpperCase();
+  const title = String(item?.title ?? "").toLowerCase();
+  const desc = String(item?.description ?? "").toLowerCase();
+
+  if (
+    cat === "EXAMINATION" ||
+    cat === "PRETEST" ||
+    cat === "POST_TEST" ||
+    stage === "PRETEST" ||
+    stage === "PRE_TEST" ||
+    stage === "POST_TEST" ||
+    title.includes("pre-test") ||
+    title.includes("post-test") ||
+    title.includes("course examination")
+  ) {
+    return false;
+  }
+
+  return (
+    cat === "PRACTICAL_ASSESSMENT" ||
+    title.startsWith("[osce]") ||
+    title.includes("practical assessment") ||
+    /\bosce\b/.test(title) ||
+    desc.startsWith("osce practical checklist:") ||
+    desc.includes("topic/skill:") ||
+    desc.includes("clinical observation steps")
+  );
+}
+
 /**
  * Normalizes backend raw API object from /api/v1/resources to a standard AdminResource.
  */
@@ -90,6 +126,16 @@ export function normalizeAdminResource(raw: any): AdminResource {
   const createdAt = raw?.created_at || raw?.createdAt || new Date().toISOString();
   const updatedAt = raw?.updated_at || raw?.updatedAt || createdAt;
 
+  const rawCategory = raw?.category as LearningMaterialCategory | undefined;
+  const resolvedCategory: LearningMaterialCategory | undefined = isPracticalAssessmentResource({
+    category: rawCategory,
+    title,
+    description,
+    examinationStage: raw?.examination_stage ?? raw?.examinationStage,
+  })
+    ? "PRACTICAL_ASSESSMENT"
+    : rawCategory;
+
   return {
     id,
     title,
@@ -102,7 +148,7 @@ export function normalizeAdminResource(raw: any): AdminResource {
     thematicAreaId: raw?.thematic_area_id || raw?.thematicAreaId,
     thematicAreaName: raw?.thematicArea?.name || raw?.thematic_area_name,
     moduleId: raw?.module_id ?? raw?.moduleId ?? raw?.module?.id,
-    category: raw?.category as LearningMaterialCategory | undefined,
+    category: resolvedCategory,
     examinationStage: raw?.examination_stage ?? raw?.examinationStage,
     isRequired: raw?.is_required ?? raw?.isRequired,
     createdAt,
@@ -283,6 +329,98 @@ export async function getResourcesByThematicArea(
   }
 }
 
+export const RESOURCE_ALLOWED_ERROR_MESSAGE =
+  "Only PDF, PowerPoint, audio, and video files are allowed.";
+
+export const RESOURCE_FILE_ACCEPT_STANDARD =
+  ".pdf,.ppt,.pptx,.odp,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.oasis.opendocument.presentation";
+
+export const RESOURCE_FILE_ACCEPT_TRAINING =
+  ".pdf,.ppt,.pptx,.odp,.mp4,.webm,.mov,.m4v,.avi,.mkv,.mpeg,.mpg,.ogv,.3gp,.wmv,.mp3,.wav,.m4a,.ogg,.oga,.aac,.flac,.weba,.wma,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.oasis.opendocument.presentation,video/*,audio/*";
+
+export const RESOURCE_FILE_ACCEPT_ALL = RESOURCE_FILE_ACCEPT_TRAINING;
+
+const RESOURCE_EXTENSION_MIME_MAP: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".odp": "application/vnd.oasis.opendocument.presentation",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".m4v": "video/mp4",
+  ".avi": "video/x-msvideo",
+  ".mkv": "video/x-matroska",
+  ".mpeg": "video/mpeg",
+  ".mpg": "video/mpeg",
+  ".ogv": "video/ogg",
+  ".3gp": "video/3gpp",
+  ".wmv": "video/x-ms-wmv",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
+  ".weba": "audio/webm",
+  ".wma": "audio/x-ms-wma",
+};
+
+function getFileExtensionLower(fileName?: string): string {
+  const name = (fileName || "").trim().toLowerCase();
+  const lastDot = name.lastIndexOf(".");
+  return lastDot >= 0 ? name.slice(lastDot) : "";
+}
+
+/**
+ * Checks whether a File is one of the backend-accepted resource types:
+ * PDF, PowerPoint, audio, or video.
+ */
+export function isAllowedResourceFile(file?: File | null): boolean {
+  if (!file) return false;
+  const ext = getFileExtensionLower(file.name);
+  const mime = (file.type || "").toLowerCase();
+
+  if (ext && ext in RESOURCE_EXTENSION_MIME_MAP) {
+    return true;
+  }
+
+  return (
+    mime === "application/pdf" ||
+    mime === "application/vnd.ms-powerpoint" ||
+    mime === "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
+    mime === "application/vnd.oasis.opendocument.presentation" ||
+    mime.includes("presentation") ||
+    mime.includes("powerpoint") ||
+    mime.startsWith("video/") ||
+    mime.startsWith("audio/")
+  );
+}
+
+/**
+ * Validates that an uploadable resource file is PDF, PowerPoint, audio, or video,
+ * and repairs empty/generic `application/octet-stream` MIME types from browser pickers.
+ */
+export function validateAndNormalizeResourceFile(file: File): File {
+  if (!isAllowedResourceFile(file)) {
+    throw new Error(RESOURCE_ALLOWED_ERROR_MESSAGE);
+  }
+
+  const ext = getFileExtensionLower(file.name);
+  const mime = (file.type || "").toLowerCase();
+  const mappedMime = ext ? RESOURCE_EXTENSION_MIME_MAP[ext] : undefined;
+
+  if (mappedMime && (!mime || mime === "application/octet-stream")) {
+    return new File([file], file.name, {
+      type: mappedMime,
+      lastModified: file.lastModified,
+    });
+  }
+
+  return file;
+}
+
 /**
  * Detects the correct backend resource type based on uploaded file extension and MIME type.
  * Ensures that presentation slides uploaded as PDF are sent as type 'pdf' to satisfy
@@ -313,6 +451,14 @@ export function detectBackendResourceType(
     name.endsWith(".mp4") ||
     name.endsWith(".webm") ||
     name.endsWith(".mov") ||
+    name.endsWith(".m4v") ||
+    name.endsWith(".avi") ||
+    name.endsWith(".mkv") ||
+    name.endsWith(".mpeg") ||
+    name.endsWith(".mpg") ||
+    name.endsWith(".ogv") ||
+    name.endsWith(".3gp") ||
+    name.endsWith(".wmv") ||
     mime.startsWith("video/")
   ) {
     return "video";
@@ -322,6 +468,11 @@ export function detectBackendResourceType(
     name.endsWith(".wav") ||
     name.endsWith(".m4a") ||
     name.endsWith(".ogg") ||
+    name.endsWith(".oga") ||
+    name.endsWith(".aac") ||
+    name.endsWith(".flac") ||
+    name.endsWith(".weba") ||
+    name.endsWith(".wma") ||
     mime.startsWith("audio/")
   ) {
     return "audio";
@@ -421,6 +572,7 @@ export async function createResource(
   }
 
   if (fileToUpload) {
+    fileToUpload = validateAndNormalizeResourceFile(fileToUpload);
     fileName = fileToUpload.name;
     fileSizeMb = Number((fileToUpload.size / (1024 * 1024)).toFixed(2)) || 0.01;
 
@@ -429,7 +581,9 @@ export async function createResource(
       formData.append("file", fileToUpload);
       formData.append("context", "resource");
 
-      const uploadRes = await apiClient.post<any>(ENDPOINTS.UPLOADS.BASE, formData);
+      const uploadRes = await apiClient.post<any>(ENDPOINTS.UPLOADS.BASE, formData, {
+        timeout: 300_000,
+      });
       const uploaded = uploadRes?.data ?? uploadRes;
       const uploadedId = uploaded?.id ?? uploaded?.file?.id ?? uploaded?.upload?.id;
       if (uploadedId) {
@@ -552,16 +706,20 @@ export async function updateResource(
 
   const isMock = await isMockUserSession();
 
-  if (input.file) {
-    fileName = input.file.name;
-    fileSizeMb = Number((input.file.size / (1024 * 1024)).toFixed(1));
+  let fileToUpload = input.file;
+  if (fileToUpload) {
+    fileToUpload = validateAndNormalizeResourceFile(fileToUpload);
+    fileName = fileToUpload.name;
+    fileSizeMb = Number((fileToUpload.size / (1024 * 1024)).toFixed(1));
 
     if (!isMock && !idStr.startsWith("res-custom-")) {
       const formData = new FormData();
-      formData.append("file", input.file);
+      formData.append("file", fileToUpload);
       formData.append("context", "resource");
 
-      const uploadRes = await apiClient.post<any>(ENDPOINTS.UPLOADS.BASE, formData);
+      const uploadRes = await apiClient.post<any>(ENDPOINTS.UPLOADS.BASE, formData, {
+        timeout: 300_000,
+      });
       const uploaded = uploadRes?.data ?? uploadRes;
       const uploadedId = uploaded?.id ?? uploaded?.file?.id ?? uploaded?.upload?.id;
       if (uploadedId) {
@@ -574,8 +732,8 @@ export async function updateResource(
 
   const payload: Record<string, any> = {};
   if (input.title !== undefined) payload.title = input.title.trim();
-  if (input.type !== undefined || input.file !== undefined) {
-    payload.type = detectBackendResourceType(input.type, input.file, fileName);
+  if (input.type !== undefined || fileToUpload !== undefined) {
+    payload.type = detectBackendResourceType(input.type, fileToUpload, fileName);
   }
   if (fileId !== undefined) payload.file_id = Number(fileId);
   if (input.url !== undefined) {

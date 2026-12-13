@@ -354,58 +354,151 @@ function normalizeExamSummary(rawPayload: unknown): ExamSummary | null {
   };
 }
 
+function normalizeExamEntries(rawPayload: unknown): ExamSummary[] {
+  const base = normalizeExamSummary(rawPayload);
+  if (!base) return [];
+
+  const raw = asRecord(rawPayload);
+  const rawSets =
+    raw.questionSets ??
+    raw.question_sets ??
+    raw.stages ??
+    raw.stageSummaries ??
+    raw.stage_summaries;
+  const sets = asArray(rawSets);
+  if (sets.length === 0) {
+    return [base];
+  }
+
+  const byStage = new Map<ExamStage, ExamSummary>();
+  for (const s of sets) {
+    const stageVal = normalizeStage(s.stage ?? s.examStage ?? base.stage);
+    const questionsArr = Array.isArray(s.questions) ? s.questions : [];
+    const qsCount =
+      asNumber(s.totalQuestions ?? s.total_questions ?? s.questionsCount) ??
+      (questionsArr.length > 0 ? questionsArr.length : base.totalQuestions);
+    const marksCount =
+      asNumber(s.totalMarks ?? s.total_marks) ?? base.totalMarks;
+    const ver = asNumber(s.version) ?? base.version;
+    const isPub =
+      s.isPublished !== undefined || s.is_published !== undefined
+        ? asBoolean(s.isPublished ?? s.is_published)
+        : base.isPublished;
+    const isAuth =
+      s.isAuthorized !== undefined || s.is_authorized !== undefined
+        ? asBoolean(s.isAuthorized ?? s.is_authorized)
+        : base.isAuthorized;
+
+    const existing = byStage.get(stageVal);
+    if (!existing || ver >= existing.version) {
+      byStage.set(stageVal, {
+        ...base,
+        stage: stageVal,
+        version: ver,
+        totalQuestions: qsCount,
+        totalMarks: marksCount,
+        isPublished: isPub,
+        isAuthorized: isAuth,
+      });
+    }
+  }
+
+  return byStage.size > 0 ? Array.from(byStage.values()) : [base];
+}
+
 /**
  * GET /api/v1/exams
  * Lists examinations (Admin / Facility Admin scope).
  */
 export async function listExams(): Promise<ExamSummary[]> {
-  const res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.BASE);
+  const res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.BASE, {
+    params: { limit: 100 },
+  });
   const unwrapped = unwrapData(res);
+  const rec = asRecord(unwrapped);
   const list = Array.isArray(unwrapped)
     ? unwrapped
-    : Array.isArray(asRecord(unwrapped).items)
-      ? (asRecord(unwrapped).items as unknown[])
-      : [];
+    : Array.isArray(rec.items)
+      ? (rec.items as unknown[])
+      : Array.isArray(rec.exams)
+        ? (rec.exams as unknown[])
+        : Array.isArray(rec.results)
+          ? (rec.results as unknown[])
+          : [];
 
-  return list
-    .map((item) => normalizeExamSummary(item))
-    .filter((item): item is ExamSummary => item !== null);
+  const results: ExamSummary[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    for (const entry of normalizeExamEntries(item)) {
+      const key = `${entry.id}:${entry.stage}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        results.push(entry);
+      }
+    }
+  }
+  return results;
 }
 
 /**
  * GET /api/v1/exams/{examId}
  * Retrieves examination metadata, ordered questions, and ordered options by ID.
  */
-export async function getExam(examId: string | number): Promise<ExamDetail> {
+export async function getExam(
+  examId: string | number,
+  stage?: ExamStage
+): Promise<ExamDetail> {
   const numericId = parsePositiveInt(examId);
   if (!numericId) {
     throw new Error("Invalid examination ID.");
   }
-  const res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.DETAIL(numericId));
+  const res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.DETAIL(numericId), {
+    params: stage ? { stage } : undefined,
+  });
   const data = unwrapData(res);
   const summary = normalizeExamSummary(data);
   if (!summary) {
     throw new Error("Examination record not found.");
   }
+  const targetStage = stage ?? summary.stage;
   const rec = asRecord(data);
   const questionSet = asRecord(rec.questionSet ?? rec.question_set);
   const questionSetsArr = asArray(rec.questionSets ?? rec.question_sets);
   const matchingStageSet =
-    questionSetsArr.find((s) => normalizeStage(s.stage) === summary.stage) ??
-    questionSetsArr[0];
-  const rawQuestions = Array.isArray(rec.questions)
-    ? rec.questions
-    : Array.isArray(questionSet.questions)
-      ? questionSet.questions
-      : Array.isArray(matchingStageSet?.questions)
-        ? matchingStageSet.questions
-        : Array.isArray(rec.items)
-          ? rec.items
-          : [];
+    questionSetsArr.find((s) => normalizeStage(s.stage) === targetStage) ??
+    (!stage ? questionSetsArr[0] : undefined);
+  const questionSetMatchesStage =
+    Object.keys(questionSet).length > 0 &&
+    (!stage || !questionSet.stage || normalizeStage(questionSet.stage) === targetStage);
+  const topLevelMatchesStage =
+    !stage ||
+    (rec.stage !== undefined && normalizeStage(rec.stage) === targetStage);
+
+  const rawQuestions =
+    matchingStageSet && Array.isArray(matchingStageSet.questions)
+      ? matchingStageSet.questions
+      : questionSetMatchesStage && Array.isArray(questionSet.questions)
+        ? questionSet.questions
+        : topLevelMatchesStage && Array.isArray(rec.questions)
+          ? rec.questions
+          : topLevelMatchesStage && Array.isArray(rec.items)
+            ? rec.items
+            : [];
   const questions = normalizeQuestions(rawQuestions);
+  const stageVersion = asNumber(matchingStageSet?.version ?? questionSet.version) ?? summary.version;
+  const stageMarks =
+    asNumber(
+      matchingStageSet?.totalMarks ??
+        matchingStageSet?.total_marks ??
+        questionSet.totalMarks ??
+        questionSet.total_marks
+    ) ?? summary.totalMarks;
   return {
     ...summary,
-    totalQuestions: summary.totalQuestions || questions.length,
+    stage: targetStage,
+    version: stageVersion,
+    totalMarks: stageMarks,
+    totalQuestions: questions.length > 0 ? questions.length : summary.totalQuestions,
     questions,
   };
 }
@@ -535,14 +628,38 @@ export async function importExamFromCsv(input: ImportExamCsvInput): Promise<Impo
 
   const res = await apiClient.post<unknown>(ENDPOINTS.EXAMS.IMPORT, formData);
   const data = unwrapData(res);
-  const summary = normalizeExamSummary(data);
+  const rec = asRecord(data);
+  const examRec = asRecord(rec.exam);
+  const qSetRec = asRecord(rec.questionSet ?? rec.question_set);
+  const importSummary = asRecord(rec.importSummary);
+
+  const summary = normalizeExamSummary(Object.keys(examRec).length > 0 ? examRec : data);
   if (!summary) {
     throw new Error("Failed to parse imported examination response.");
   }
-  const importSummary = asRecord(asRecord(data).importSummary);
+
+  const importedStage = qSetRec.stage
+    ? normalizeStage(qSetRec.stage)
+    : input.stage;
+  const questionsCreated =
+    asNumber(importSummary.questionsCreated ?? qSetRec.totalQuestions ?? qSetRec.total_questions) ??
+    summary.totalQuestions;
+
   return {
     ...summary,
-    questionsCreated: asNumber(importSummary.questionsCreated) ?? summary.totalQuestions,
+    stage: importedStage,
+    version: asNumber(qSetRec.version) ?? summary.version,
+    totalQuestions: questionsCreated || summary.totalQuestions,
+    totalMarks: asNumber(qSetRec.totalMarks ?? qSetRec.total_marks) ?? summary.totalMarks,
+    isPublished:
+      qSetRec.isPublished !== undefined || qSetRec.is_published !== undefined
+        ? asBoolean(qSetRec.isPublished ?? qSetRec.is_published)
+        : summary.isPublished,
+    isAuthorized:
+      qSetRec.isAuthorized !== undefined || qSetRec.is_authorized !== undefined
+        ? asBoolean(qSetRec.isAuthorized ?? qSetRec.is_authorized)
+        : summary.isAuthorized,
+    questionsCreated,
     optionsPerQuestion: asNumber(importSummary.optionsPerQuestion) ?? 4,
   };
 }

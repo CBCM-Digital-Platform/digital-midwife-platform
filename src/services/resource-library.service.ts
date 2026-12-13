@@ -1,7 +1,10 @@
 import { apiClient } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
 import type { Resource, ResourceCategory, ResourceKind } from "@/types/resource";
-import { detectBackendResourceType } from "@/services/resources.service";
+import {
+    detectBackendResourceType,
+    validateAndNormalizeResourceFile,
+} from "@/services/resources.service";
 
 const STORAGE_STARRED_KEY = "cbcm_starred_resources";
 
@@ -293,19 +296,23 @@ export async function createResource(input: {
 }): Promise<any> {
     let fileId: number | null = null;
 
+    let normalizedFile: File | undefined;
     if (input.file) {
+        normalizedFile = validateAndNormalizeResourceFile(input.file);
         const formData = new FormData();
-        formData.append("file", input.file);
+        formData.append("file", normalizedFile);
         formData.append("context", "resource");
 
-        const uploadRes = await apiClient.post<any>(ENDPOINTS.UPLOADS.BASE, formData);
+        const uploadRes = await apiClient.post<any>(ENDPOINTS.UPLOADS.BASE, formData, {
+        timeout: 300_000,
+      });
         const uploaded = uploadRes?.data ?? uploadRes;
         if (uploaded?.id) {
             fileId = Number(uploaded.id);
         }
     }
 
-    const backendType = detectBackendResourceType(input.type, input.file);
+    const backendType = detectBackendResourceType(input.type, normalizedFile);
     const payload = {
         title: input.title,
         type: backendType,

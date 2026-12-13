@@ -27,13 +27,19 @@ export function AssessmentsView({
     assessments: initialAssessments,
     loadError = null,
     initialNotice = null,
+    initialSection = "overview",
+    initialThematicAreaId,
+    initialModuleId,
 }: {
     assessments: MentorAssessment[];
     loadError?: string | null;
     initialNotice?: { text: string; assessmentId: string } | null;
+    initialSection?: "overview" | "theoretical" | "practical";
+    initialThematicAreaId?: string;
+    initialModuleId?: string;
 }) {
     const [assessments, setAssessments] = useState<MentorAssessment[]>(initialAssessments);
-    const [activeSection, setActiveSection] = useState<"overview" | "theoretical" | "practical">("overview");
+    const [activeSection, setActiveSection] = useState<"overview" | "theoretical" | "practical">(initialSection);
     const [tab, setTab] = useState<Tab>("ALL");
     const [search, setSearch] = useState("");
     const [sort, setSort] = useState<SortState>(null);
@@ -117,7 +123,10 @@ export function AssessmentsView({
     if (activeSection === "theoretical") {
         return (
             <div className="mx-auto max-w-6xl">
-                <TheoreticalExamsPanel onBack={() => setActiveSection("overview")} />
+                <TheoreticalExamsPanel
+                    initialThematicAreaId={initialThematicAreaId}
+                    onBack={() => setActiveSection("overview")}
+                />
             </div>
         );
     }
@@ -126,6 +135,8 @@ export function AssessmentsView({
         return (
             <div className="mx-auto max-w-6xl">
                 <PracticalAssessmentFlow
+                    initialThematicAreaId={initialThematicAreaId}
+                    initialModuleId={initialModuleId}
                     onBack={() => setActiveSection("overview")}
                     onAssessmentCreated={handleAssessmentCreated}
                 />
@@ -163,7 +174,7 @@ export function AssessmentsView({
                 <div>
                     <h1 className="text-3xl font-bold tracking-tight text-[#194611]">Assessments</h1>
                     <p className="mt-1 max-w-md text-sm text-gray-600">
-                        Choose Theoretical Exams (Pre &amp; Post) or Practical OSCE Assessments under your thematic areas.
+                        Choose Theoretical Exams (Pre &amp; Post) or Practical Assessments under your thematic areas.
                     </p>
                 </div>
 
@@ -205,7 +216,7 @@ export function AssessmentsView({
                                 Theoretical Exam
                             </h2>
                             <p className="mt-1 text-xs text-gray-600 leading-relaxed">
-                                View Pre-Exams &amp; Post-Exams under your thematic areas and grant mentee access once they finish the module resources.
+                                Select a Thematic Area (Course) to manage Pre-Exam entry and unlock Post-Exams once mentees complete its modules.
                             </p>
                         </div>
                         <span className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-[#194611]">
@@ -229,7 +240,7 @@ export function AssessmentsView({
                                 Practical Assessment
                             </h2>
                             <p className="mt-1 text-xs text-gray-600 leading-relaxed">
-                                Open modules by thematic area, choose a clinical topic, and evaluate mentees using the Super Admin OSCE checklist.
+                                Select a Thematic Area (Course), open a module and topic, and evaluate mentees using Super Admin assessment checklists.
                             </p>
                         </div>
                         <span className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-[#194611]">

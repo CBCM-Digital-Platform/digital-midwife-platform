@@ -63,6 +63,35 @@ export interface MenteeModuleFlowContext {
   examsNotice: string | null;
 }
 
+export interface MenteeCourseModuleProgress {
+  moduleId: number;
+  status: string;
+  completionPercentage: number;
+  completed: boolean;
+}
+
+export interface MenteeCourseFlowContext {
+  thematicAreaId: number;
+  cycleId: number | null;
+  menteeId: number | null;
+  stage: MenteeModuleStage;
+  pretestExam: StageExamBank | null;
+  postTestExam: StageExamBank | null;
+  pretestScore: number | null;
+  postTestScore: number | null;
+  pretestCompletedAt: string | null;
+  postTestCompletedAt: string | null;
+  totalModules: number;
+  completedModuleIds: number[];
+  allModulesCompleted: boolean;
+  postTestUnlocked: boolean;
+  isTheoryLocked: boolean;
+  readyForPractical: boolean;
+  practicalScore: number | null;
+  moduleProgressMap: Record<string, MenteeCourseModuleProgress>;
+  examsNotice: string | null;
+}
+
 type RawRecord = Record<string, unknown>;
 
 function asRecord(value: unknown): RawRecord {
@@ -166,7 +195,14 @@ async function resolveMenteeContextScope(
       const matchedMod = myModulesList.find((row) => {
         const modObj = asRecord(row.module);
         const rModId = parsePositiveInt(row.moduleId ?? row.module_id ?? modObj.id ?? row.id);
-        return rModId === moduleId;
+        if (moduleId > 0) return rModId === moduleId;
+        const rAreaId = parsePositiveInt(
+          row.thematicAreaId ??
+            row.thematic_area_id ??
+            modObj.thematicAreaId ??
+            modObj.thematic_area_id
+        );
+        return Boolean(initialThematicAreaId && rAreaId === initialThematicAreaId);
       });
       if (matchedMod) {
         const modObj = asRecord(matchedMod.module);
@@ -744,5 +780,292 @@ export async function confirmModuleTrainingCompletion(
     message:
       asString(rec.message) ??
       "Module training completion confirmed. Your mentor has been notified.",
+  };
+}
+
+/**
+ * Resolves Thematic-Area (Course) progression for a Mentee:
+ * Stage 1: Baseline Pre-Exam (Course-Wide) + Participant Manual unlocked
+ * Stage 2: Pre-Exam done -> Complete ALL modules in this Thematic Area (Participant Manual stays unlocked)
+ * Stage 3: All modules completed + Mentor unlocked -> Post-Exam
+ * Stage 4: Post-Exam submitted -> Answer Key unlocked & Practical OSCEs ready
+ */
+export async function getMenteeCourseFlowContext(
+  thematicAreaIdInput: string | number,
+  areaModuleIdsInput: Array<string | number>,
+  options?: {
+    knownExamIds?: number[];
+  }
+): Promise<MenteeCourseFlowContext> {
+  const thematicAreaId = parsePositiveInt(thematicAreaIdInput) ?? 0;
+  const moduleIds = areaModuleIdsInput
+    .map((id) => parsePositiveInt(id))
+    .filter((id): id is number => id !== null && id > 0);
+  const anchorModuleId = moduleIds[0] ?? 0;
+
+  const {
+    menteeId,
+    cycleId: initialCycleId,
+    candidateCycleIds,
+  } = await resolveMenteeContextScope(anchorModuleId, thematicAreaId || null);
+  let cycleId = initialCycleId;
+  const cycleParams = cycleId ? { cycleId } : undefined;
+  const canQueryExams = Boolean(candidateCycleIds.length > 0 && thematicAreaId > 0);
+
+  const [
+    myModulesOutcome,
+    assessmentsOutcome,
+    preExamOutcome,
+    postExamOutcome,
+    ...moduleProgressOutcomes
+  ] = await Promise.allSettled([
+    apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_MODULES),
+    apiClient.get<unknown>(ENDPOINTS.ASSESSMENTS.BASE),
+    canQueryExams
+      ? fetchStageExamAcrossCycles("PRE_TEST", candidateCycleIds, thematicAreaId)
+      : Promise.resolve(null),
+    canQueryExams
+      ? fetchStageExamAcrossCycles("POST_TEST", candidateCycleIds, thematicAreaId)
+      : Promise.resolve(null),
+    ...moduleIds.map((mId) =>
+      apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_MODULE_PROGRESS(mId), {
+        params: cycleParams,
+      })
+    ),
+  ]);
+
+  const moduleProgressMap: Record<string, MenteeCourseModuleProgress> = {};
+  for (const mId of moduleIds) {
+    moduleProgressMap[String(mId)] = {
+      moduleId: mId,
+      status: "not_started",
+      completionPercentage: 0,
+      completed: false,
+    };
+  }
+
+  if (myModulesOutcome.status === "fulfilled") {
+    for (const row of extractList(myModulesOutcome.value)) {
+      const modObj = asRecord(row.module);
+      const rModId = parsePositiveInt(row.moduleId ?? row.module_id ?? modObj.id ?? row.id);
+      if (!rModId || !moduleProgressMap[String(rModId)]) continue;
+      const pct = asNumber(row.completionPercentage ?? row.completion_percentage) ?? 0;
+      const status = String(row.status ?? "").toLowerCase();
+      const completed =
+        status === "completed" ||
+        asString(row.completedAt ?? row.completed_at) !== null ||
+        pct >= 100;
+      moduleProgressMap[String(rModId)] = {
+        moduleId: rModId,
+        status: completed ? "completed" : status || "active",
+        completionPercentage: completed ? 100 : pct,
+        completed,
+      };
+    }
+  }
+
+  moduleIds.forEach((mId, idx) => {
+    const outcome = moduleProgressOutcomes[idx];
+    if (!outcome || outcome.status !== "fulfilled") return;
+    const pData = asRecord(unwrapData(outcome.value));
+    const pct = asNumber(pData.completionPercentage ?? pData.completion_percentage) ?? 0;
+    const status = String(pData.status ?? "").toLowerCase();
+    const completed =
+      status === "completed" ||
+      asString(pData.completedAt ?? pData.completed_at) !== null ||
+      pct >= 100;
+    const existing = moduleProgressMap[String(mId)];
+    moduleProgressMap[String(mId)] = {
+      moduleId: mId,
+      status: completed ? "completed" : status || existing?.status || "active",
+      completionPercentage: Math.max(existing?.completionPercentage ?? 0, completed ? 100 : pct),
+      completed: Boolean(existing?.completed || completed),
+    };
+  });
+
+  let pretestExam: StageExamBank | null = null;
+  let postTestExam: StageExamBank | null = null;
+  let examsNotice: string | null = null;
+
+  if (preExamOutcome.status === "fulfilled" && preExamOutcome.value?.bank) {
+    const bank = preExamOutcome.value.bank;
+    cycleId = preExamOutcome.value.matchedCycleId ?? cycleId;
+    pretestExam = {
+      id: bank.id,
+      stage: "PRE_TEST",
+      title: bank.title,
+      cycleId: bank.cycleId,
+      thematicAreaId: bank.thematicAreaId,
+      version: bank.version,
+      totalQuestions: bank.totalQuestions,
+      totalMarks: bank.totalMarks,
+      canSubmit: false,
+      questions: mapExamQuestions(bank.questions),
+    };
+  } else {
+    const reason =
+      preExamOutcome.status === "fulfilled"
+        ? preExamOutcome.value?.lastError
+        : preExamOutcome.reason;
+    if (reason instanceof ApiError && reason.status !== 404) {
+      examsNotice = reason.message;
+    } else if (canQueryExams) {
+      examsNotice = `No published & authorized PRE_TEST exam matched Cycle ${candidateCycleIds.join(", ")} and Thematic Area #${thematicAreaId}.`;
+    }
+  }
+
+  if (postExamOutcome.status === "fulfilled" && postExamOutcome.value?.bank) {
+    const bank = postExamOutcome.value.bank;
+    postTestExam = {
+      id: bank.id,
+      stage: "POST_TEST",
+      title: bank.title,
+      cycleId: bank.cycleId,
+      thematicAreaId: bank.thematicAreaId,
+      version: bank.version,
+      totalQuestions: bank.totalQuestions,
+      totalMarks: bank.totalMarks,
+      canSubmit: false,
+      questions: mapExamQuestions(bank.questions),
+    };
+  }
+
+  let pretestScore: number | null = null;
+  let postTestScore: number | null = null;
+  let practicalScore: number | null = null;
+  let assessmentLifecycle: string | null = null;
+  let pretestCompletedAt: string | null = null;
+  let postTestCompletedAt: string | null = null;
+
+  const preExamError =
+    preExamOutcome.status === "fulfilled"
+      ? preExamOutcome.value?.lastError
+      : preExamOutcome.reason;
+  if (
+    !pretestExam &&
+    preExamError instanceof ApiError &&
+    /(already|submitted|completed)/i.test(preExamError.message)
+  ) {
+    pretestCompletedAt = "submitted";
+  }
+
+  let matchedAssessment: RawRecord | undefined;
+  if (assessmentsOutcome.status === "fulfilled") {
+    const assessmentsList = extractList(assessmentsOutcome.value);
+    matchedAssessment = assessmentsList.find((a) => {
+      const aArea = parsePositiveInt(a.thematicAreaId ?? a.thematic_area_id);
+      const aCycle = parsePositiveInt(a.cycleId ?? a.cycle_id);
+      if (cycleId && thematicAreaId) return aCycle === cycleId && aArea === thematicAreaId;
+      return thematicAreaId ? aArea === thematicAreaId : true;
+    });
+  }
+
+  const matchedExamId = matchedAssessment
+    ? parsePositiveInt(matchedAssessment.examId ?? matchedAssessment.exam_id)
+    : null;
+  const examIdsToCheck = Array.from(
+    new Set(
+      [
+        pretestExam?.id,
+        postTestExam?.id,
+        matchedExamId,
+        ...(options?.knownExamIds ?? []),
+      ].filter((id): id is number => typeof id === "number" && id > 0)
+    )
+  );
+  if (examIdsToCheck.length > 0) {
+    const myResultsOutcomes = await Promise.allSettled(
+      examIdsToCheck.map((id) => getMyExamResults(id))
+    );
+    for (const outcome of myResultsOutcomes) {
+      if (outcome.status !== "fulfilled") continue;
+      for (const r of outcome.value) {
+        if (r.stage === "PRE_TEST") {
+          pretestScore = pretestScore ?? Math.round(r.percentage);
+          pretestCompletedAt = pretestCompletedAt ?? (r.submittedAt || "submitted");
+        } else if (r.stage === "POST_TEST") {
+          postTestScore = postTestScore ?? Math.round(r.percentage);
+          postTestCompletedAt = postTestCompletedAt ?? (r.submittedAt || "submitted");
+        }
+      }
+    }
+  }
+
+  if (matchedAssessment) {
+    pretestScore =
+      asNumber(matchedAssessment.preTestScore ?? matchedAssessment.pre_test_score) ??
+      pretestScore;
+    postTestScore =
+      asNumber(
+        matchedAssessment.postTestScore ??
+          matchedAssessment.post_test_score ??
+          matchedAssessment.theoryScore ??
+          matchedAssessment.theory_score
+      ) ?? postTestScore;
+    practicalScore =
+      asNumber(matchedAssessment.practicalScore ?? matchedAssessment.practical_score) ??
+      practicalScore;
+    assessmentLifecycle =
+      asString(matchedAssessment.status ?? matchedAssessment.lifecycle_state) ??
+      assessmentLifecycle;
+    pretestCompletedAt =
+      asString(
+        matchedAssessment.preTestCompletedAt ?? matchedAssessment.pre_test_completed_at
+      ) ?? pretestCompletedAt;
+    postTestCompletedAt =
+      asString(
+        matchedAssessment.postTestCompletedAt ?? matchedAssessment.post_test_completed_at
+      ) ?? postTestCompletedAt;
+  }
+
+  const completedModuleIds = Object.values(moduleProgressMap)
+    .filter((m) => m.completed)
+    .map((m) => m.moduleId);
+  const totalModules = moduleIds.length;
+  const allModulesCompleted = totalModules > 0 ? completedModuleIds.length >= totalModules : false;
+
+  const hasPretestDone = pretestScore !== null || pretestCompletedAt !== null;
+  const hasPostTestDone = postTestScore !== null || postTestCompletedAt !== null;
+
+  // Course-wide rule: Post-Exam ONLY unlocks after Pre-Exam AND ALL modules in this Thematic Area are completed
+  const postTestUnlocked = hasPostTestDone
+    ? true
+    : hasPretestDone && allModulesCompleted && postTestExam !== null;
+  const isTheoryLocked = hasPostTestDone;
+  const readyForPractical =
+    hasPostTestDone ||
+    practicalScore !== null ||
+    assessmentLifecycle === "finalized" ||
+    assessmentLifecycle === "reviewed";
+
+  let stage: MenteeModuleStage = 1;
+  if (hasPostTestDone) {
+    stage = 4;
+  } else if (postTestUnlocked) {
+    stage = 3;
+  } else if (hasPretestDone) {
+    stage = 2;
+  }
+
+  return {
+    thematicAreaId,
+    cycleId,
+    menteeId,
+    stage,
+    pretestExam,
+    postTestExam,
+    pretestScore,
+    postTestScore,
+    pretestCompletedAt,
+    postTestCompletedAt,
+    totalModules,
+    completedModuleIds,
+    allModulesCompleted,
+    postTestUnlocked,
+    isTheoryLocked,
+    readyForPractical,
+    practicalScore,
+    moduleProgressMap,
+    examsNotice,
   };
 }

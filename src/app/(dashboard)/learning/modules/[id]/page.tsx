@@ -38,7 +38,7 @@ export default async function LearningModuleDetailPage({ params }: ModuleDetailP
   const rawRole = String(user?.role || "mentee").toLowerCase().replace(/[-_\s]/g, "");
 
   // Route guard: Facility Admin cannot access Learning Modules
-  if (rawRole.includes("facilityadmin") || user?.role === "facility_admin") {
+  if (rawRole.includes("facilityadmin") || rawRole === "facility" || user?.role === "facility_admin") {
     redirect("/dashboard");
   }
 

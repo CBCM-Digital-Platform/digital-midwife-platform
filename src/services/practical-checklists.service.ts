@@ -46,6 +46,7 @@ export interface PracticalEvaluationSummary {
 export interface PracticalChecklist {
   id: number;
   thematic_area_id: number;
+  module_id?: number | null;
   procedure: string;
   title: string;
   description?: string;
@@ -241,9 +242,16 @@ function normalizeChecklist(
       ? Number(rec.reference_file_id)
       : fallback?.reference_file_id ?? null;
 
+  const modNumRaw = rec.module_id ?? rec.moduleId ?? asRecord(rec.module).id ?? fallback?.module_id;
+  const modNum =
+    modNumRaw !== undefined && modNumRaw !== null && Number.isFinite(Number(modNumRaw)) && Number(modNumRaw) > 0
+      ? Number(modNumRaw)
+      : null;
+
   return {
     id: idNum,
     thematic_area_id: areaNum,
+    module_id: modNum,
     procedure: String(rec.procedure ?? fallback?.procedure ?? ""),
     title: String(rec.title ?? fallback?.title ?? "Practical OSCE Checklist"),
     description: rec.description
@@ -274,6 +282,20 @@ export async function publishPracticalChecklist(
     ENDPOINTS.PRACTICAL_CHECKLISTS.PUBLISH(numericId)
   );
   return normalizeChecklist(unwrap(response), { id: numericId, status: "published" });
+}
+
+/**
+ * POST /api/v1/practical-checklists/{id}/archive
+ * Archives a practical checklist so it no longer appears in active Mentor Assessments.
+ */
+export async function archivePracticalChecklist(
+  id: string | number
+): Promise<void> {
+  const numericId = Number(id);
+  if (!Number.isInteger(numericId) || numericId < 1) {
+    throw new Error("A valid practical checklist ID is required to archive.");
+  }
+  await apiClient.post<unknown>(ENDPOINTS.PRACTICAL_CHECKLISTS.ARCHIVE(numericId));
 }
 
 /**

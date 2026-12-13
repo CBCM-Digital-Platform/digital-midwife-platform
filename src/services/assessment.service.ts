@@ -3,6 +3,7 @@ import {
   finalizeAssessment,
   getAssessmentById,
   getAssessments,
+  patchAssessment,
   reviewAssessment,
   setAssessmentChecklistItems,
   setAssessmentCriteriaScores,
@@ -66,10 +67,46 @@ export async function submitCriteriaScores(
   await setAssessmentCriteriaScores(id, payload.criteria_scores);
 }
 
+export interface ReviewAndFinalizeResult {
+  finalized: boolean;
+  pendingAdminReview: boolean;
+}
+
 export async function reviewAndFinalize(
   id: string | number,
-  payload: ReviewPayload
-): Promise<void> {
-  await reviewAssessment(id, payload.feedback, payload.aggregate_score);
-  await finalizeAssessment(id);
+  payload: ReviewPayload,
+  options?: { isAdmin?: boolean }
+): Promise<ReviewAndFinalizeResult> {
+  const isAdminOnlyError = (err: unknown): boolean => {
+    const status = (err as { status?: number })?.status;
+    const msg = err instanceof Error ? err.message.toLowerCase() : "";
+    return (
+      status === 403 ||
+      msg.includes("only administrators") ||
+      msg.includes("admin") ||
+      msg.includes("must be reviewed")
+    );
+  };
+
+  if (options?.isAdmin) {
+    await reviewAssessment(id, payload.feedback, payload.aggregate_score);
+    await finalizeAssessment(id);
+    return { finalized: true, pendingAdminReview: false };
+  }
+
+  // Mentors cannot call POST /assessments/{id}/review ("Only administrators can review assessments.").
+  // Persist mentor feedback via PATCH /assessments/{id} first, then attempt POST /finalize.
+  if (payload.feedback && payload.feedback.trim()) {
+    await patchAssessment(id, { feedback: payload.feedback.trim() });
+  }
+
+  try {
+    await finalizeAssessment(id);
+    return { finalized: true, pendingAdminReview: false };
+  } catch (err) {
+    if (isAdminOnlyError(err)) {
+      return { finalized: false, pendingAdminReview: true };
+    }
+    throw err;
+  }
 }

@@ -488,17 +488,37 @@ export async function updateAssessmentStatus(
     feedback?: string
 ): Promise<MentorAssessment | null> {
     const id = requireAssessmentId(assessmentId);
-    if (status === "PASS" || status === "FINALIZED") {
-        await reviewAssessment(
-            id,
-            feedback ?? "",
-            scorePct ?? undefined
+    const isAdminOnlyError = (err: unknown): boolean => {
+        const httpStatus = (err as { status?: number })?.status;
+        const msg = err instanceof Error ? err.message.toLowerCase() : "";
+        return (
+            httpStatus === 403 ||
+            msg.includes("only administrators") ||
+            msg.includes("must be reviewed")
         );
-        await finalizeAssessment(id);
+    };
+
+    if (feedback !== undefined && feedback.trim()) {
+        await patchAssessment(id, { feedback: feedback.trim() }).catch(() => undefined);
+    }
+
+    if (status === "PASS" || status === "FINALIZED") {
+        try {
+            await reviewAssessment(id, feedback ?? "", scorePct ?? undefined);
+        } catch (err) {
+            if (!isAdminOnlyError(err)) throw err;
+        }
+        try {
+            await finalizeAssessment(id);
+        } catch (err) {
+            if (!isAdminOnlyError(err)) throw err;
+        }
     } else if (status === "NEEDS_REVIEW" || status === "IN_REVIEW" || status === "REVIEWED") {
-        await reviewAssessment(id, feedback ?? "", scorePct ?? undefined);
-    } else if (feedback !== undefined && feedback.trim()) {
-        await patchAssessment(id, { feedback });
+        try {
+            await reviewAssessment(id, feedback ?? "", scorePct ?? undefined);
+        } catch (err) {
+            if (!isAdminOnlyError(err)) throw err;
+        }
     }
 
     const updated = await getAssessmentById(id);

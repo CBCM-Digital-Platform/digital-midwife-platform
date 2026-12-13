@@ -99,6 +99,81 @@ function extractItems(raw: unknown): Array<Record<string, unknown>> {
   return [];
 }
 
+const KNOWN_STAGE_EXAMS_KEY = "cbcm_known_exam_stage_entries";
+
+function readKnownStageEntries(): ExamSummary[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.sessionStorage.getItem(KNOWN_STAGE_EXAMS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? (parsed as ExamSummary[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeKnownStageEntry(entry: ExamSummary): void {
+  if (typeof window === "undefined") return;
+  try {
+    const existing = readKnownStageEntries();
+    const filtered = existing.filter(
+      (e) => !(e.id === entry.id && e.stage === entry.stage)
+    );
+    window.sessionStorage.setItem(
+      KNOWN_STAGE_EXAMS_KEY,
+      JSON.stringify([entry, ...filtered].slice(0, 40))
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function removeKnownStageEntriesForId(examId: number): void {
+  if (typeof window === "undefined") return;
+  try {
+    const existing = readKnownStageEntries();
+    window.sessionStorage.setItem(
+      KNOWN_STAGE_EXAMS_KEY,
+      JSON.stringify(existing.filter((e) => e.id !== examId))
+    );
+  } catch {
+    // ignore
+  }
+}
+
+function mergeStageExamEntries(
+  backendList: ExamSummary[],
+  recentlyImported?: ExamSummary
+): ExamSummary[] {
+  const merged = new Map<string, ExamSummary>();
+  for (const ex of backendList) {
+    merged.set(`${ex.id}:${ex.stage}`, ex);
+  }
+
+  const backendIds = new Set(backendList.map((ex) => ex.id));
+  for (const cached of readKnownStageEntries()) {
+    const key = `${cached.id}:${cached.stage}`;
+    // Only keep cached stage entries if the exam ID exists on the backend (or matches recentlyImported)
+    if (
+      !merged.has(key) &&
+      (backendIds.has(cached.id) || recentlyImported?.id === cached.id)
+    ) {
+      merged.set(key, cached);
+    }
+  }
+
+  if (recentlyImported) {
+    const key = `${recentlyImported.id}:${recentlyImported.stage}`;
+    const existing = merged.get(key);
+    merged.set(key, {
+      ...(existing ?? recentlyImported),
+      ...recentlyImported,
+    });
+  }
+
+  return Array.from(merged.values());
+}
+
 function formatStageLabel(stage: ExamStage): string {
   return stage === "PRE_TEST" ? "Pre-Test" : "Post-Test";
 }
@@ -119,7 +194,10 @@ export function ExamsManagerModal({
   const [searchQuery, setSearchQuery] = useState("");
 
   // Master-detail inspector state
-  const [inspectedExamId, setInspectedExamId] = useState<number | null>(null);
+  const [inspectedTarget, setInspectedTarget] = useState<{
+    id: number;
+    stage: ExamStage;
+  } | null>(null);
   const [inspectedExamFallback, setInspectedExamFallback] = useState<ExamSummary | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("questions");
   const [selectedExamDetail, setSelectedExamDetail] = useState<ExamDetail | null>(null);
@@ -210,11 +288,16 @@ export function ExamsManagerModal({
   }, [exams, areaFilterId, stageFilter, searchQuery, areaNameMap, cycleNameMap]);
 
   const inspectedExam = useMemo(
-    () => exams.find((e) => e.id === inspectedExamId) ?? inspectedExamFallback,
-    [exams, inspectedExamId, inspectedExamFallback]
+    () =>
+      inspectedTarget
+        ? exams.find(
+            (e) => e.id === inspectedTarget.id && e.stage === inspectedTarget.stage
+          ) ?? inspectedExamFallback
+        : null,
+    [exams, inspectedTarget, inspectedExamFallback]
   );
 
-  const loadData = async () => {
+  const loadData = async (recentlyImported?: ExamSummary) => {
     setIsLoading(true);
     try {
       const [examListRes, areasRes, cyclesRes] = await Promise.allSettled([
@@ -224,8 +307,59 @@ export function ExamsManagerModal({
       ]);
 
       if (examListRes.status === "fulfilled") {
-        setExams(examListRes.value);
+        let baseList = mergeStageExamEntries(examListRes.value, recentlyImported);
+
+        // If GET /api/v1/exams returns only one stage row per exam ID, check whether any
+        // single-stage exam also has a complementary stage (e.g. POST_TEST) saved on the server.
+        const stagesByExamId = new Map<number, Set<ExamStage>>();
+        for (const item of baseList) {
+          const set = stagesByExamId.get(item.id) ?? new Set<ExamStage>();
+          set.add(item.stage);
+          stagesByExamId.set(item.id, set);
+        }
+
+        const singleStageExams = Array.from(stagesByExamId.entries())
+          .filter(([, stageSet]) => stageSet.size === 1)
+          .map(([id]) => baseList.find((item) => item.id === id)!)
+          .filter(Boolean);
+
+        if (singleStageExams.length > 0) {
+          const discovered = await Promise.allSettled(
+            singleStageExams.map(async (ex) => {
+              const otherStage: ExamStage = ex.stage === "PRE_TEST" ? "POST_TEST" : "PRE_TEST";
+              const keyRes = await getExamAnswerKey(ex.id, otherStage);
+              if (!keyRes.questions || keyRes.questions.length === 0) return null;
+              const otherMarks = keyRes.questions.reduce(
+                (sum, q) => sum + (Number(q.marks) || 1),
+                0
+              );
+              const discoveredEntry: ExamSummary = {
+                ...ex,
+                stage: otherStage,
+                totalQuestions: keyRes.questions.length,
+                totalMarks: otherMarks || ex.totalMarks,
+              };
+              return discoveredEntry;
+            })
+          );
+
+          const extraEntries: ExamSummary[] = [];
+          for (const outcome of discovered) {
+            if (outcome.status === "fulfilled" && outcome.value) {
+              writeKnownStageEntry(outcome.value);
+              extraEntries.push(outcome.value);
+            }
+          }
+          if (extraEntries.length > 0) {
+            baseList = mergeStageExamEntries([...baseList, ...extraEntries], recentlyImported);
+          }
+        }
+
+        setExams(baseList);
       } else {
+        if (recentlyImported) {
+          setExams((prev) => mergeStageExamEntries(prev, recentlyImported));
+        }
         setFeedback({
           type: "error",
           text:
@@ -287,14 +421,15 @@ export function ExamsManagerModal({
     tab: InspectorTab,
     forceReload = false
   ) => {
-    setInspectedExamId(exam.id);
+    setInspectedTarget({ id: exam.id, stage: exam.stage });
     setInspectedExamFallback(exam);
     setInspectorTab(tab);
     setFeedback(null);
 
     const alreadyLoadedForExam =
       !forceReload &&
-      inspectedExamId === exam.id &&
+      inspectedTarget?.id === exam.id &&
+      inspectedTarget?.stage === exam.stage &&
       (selectedExamDetail?.id === exam.id || selectedAnswerKey?.examId === exam.id);
 
     if (alreadyLoadedForExam) {
@@ -305,7 +440,7 @@ export function ExamsManagerModal({
     setInspectorWarnings([]);
     try {
       const [detailRes, keyRes] = await Promise.allSettled([
-        getExam(exam.id),
+        getExam(exam.id, exam.stage),
         getExamAnswerKey(exam.id, exam.stage),
       ]);
 
@@ -374,7 +509,7 @@ export function ExamsManagerModal({
   };
 
   const closeInspector = () => {
-    setInspectedExamId(null);
+    setInspectedTarget(null);
     setInspectedExamFallback(null);
     setSelectedExamDetail(null);
     setSelectedAnswerKey(null);
@@ -390,45 +525,37 @@ export function ExamsManagerModal({
       return [];
     }
 
-    const keyById = new Map(keyQuestions.map((kq) => [kq.questionId, kq]));
-    const keyByOrder = new Map(keyQuestions.map((kq) => [kq.order, kq]));
-
-    if (detailQuestions.length > 0) {
-      return detailQuestions.map((dq) => {
-        const kq = keyById.get(dq.id) ?? keyByOrder.get(dq.order);
-        const options = dq.options.length > 0 ? dq.options : kq?.options ?? [];
-        const correctOptionId =
-          kq?.correctOptionId ??
-          (kq?.correctAnswerLabel
-            ? options.find((opt) => opt.label === kq.correctAnswerLabel)?.id ?? null
-            : null) ??
-          (kq?.correctAnswerText
-            ? options.find(
-                (opt) => opt.text.toLowerCase() === kq.correctAnswerText?.toLowerCase()
-              )?.id ?? null
-            : null);
-        return {
-          questionId: kq?.questionId ?? dq.id,
-          order: dq.order,
-          text: dq.text,
-          marks: dq.marks,
-          options,
-          correctOptionId,
-          correctAnswerLabel: kq?.correctAnswerLabel ?? null,
-          correctAnswerText: kq?.correctAnswerText ?? null,
-        };
-      });
+    // Prefer the stage-specific Answer Key endpoint questions when available, because
+    // GET /api/v1/exams/{examId}/{stage}/answer-key is guaranteed to match the inspected stage.
+    if (keyQuestions.length > 0) {
+      const detailById = new Map(detailQuestions.map((dq) => [dq.id, dq]));
+      return keyQuestions
+        .map((kq) => {
+          const dq = detailById.get(kq.questionId);
+          const options = kq.options.length > 0 ? kq.options : dq?.options ?? [];
+          return {
+            questionId: kq.questionId,
+            order: kq.order || dq?.order || 0,
+            text: kq.text && !/^Question #\d+$/i.test(kq.text) ? kq.text : dq?.text ?? kq.text,
+            marks: kq.marks ?? dq?.marks ?? 1,
+            options,
+            correctOptionId: kq.correctOptionId,
+            correctAnswerLabel: kq.correctAnswerLabel ?? null,
+            correctAnswerText: kq.correctAnswerText ?? null,
+          };
+        })
+        .sort((a, b) => a.order - b.order);
     }
 
-    return keyQuestions.map((kq) => ({
-      questionId: kq.questionId,
-      order: kq.order,
-      text: kq.text,
-      marks: kq.marks,
-      options: kq.options,
-      correctOptionId: kq.correctOptionId,
-      correctAnswerLabel: kq.correctAnswerLabel ?? null,
-      correctAnswerText: kq.correctAnswerText ?? null,
+    return detailQuestions.map((dq) => ({
+      questionId: dq.id,
+      order: dq.order,
+      text: dq.text,
+      marks: dq.marks,
+      options: dq.options,
+      correctOptionId: null,
+      correctAnswerLabel: null,
+      correctAnswerText: null,
     }));
   }, [selectedExamDetail, selectedAnswerKey]);
 
@@ -481,16 +608,26 @@ export function ExamsManagerModal({
   };
 
   const handleActivateExam = async (exam: ExamSummary) => {
-    setBusyActionId(`act-${exam.id}`);
+    const actionKey = `${exam.id}-${exam.stage}`;
+    setBusyActionId(`act-${actionKey}`);
     setFeedback(null);
     try {
+      let updated: ExamSummary = exam;
       if (!exam.isPublished) {
-        await publishExam(exam.id, exam.stage);
+        updated = await publishExam(exam.id, exam.stage);
       }
-      if (!exam.isAuthorized) {
-        await authorizeExam(exam.id, exam.stage);
+      if (!updated.isAuthorized && !exam.isAuthorized) {
+        updated = await authorizeExam(exam.id, exam.stage);
       }
-      await loadData();
+      const nextEntry: ExamSummary = {
+        ...exam,
+        ...updated,
+        stage: exam.stage,
+        isPublished: true,
+        isAuthorized: true,
+      };
+      writeKnownStageEntry(nextEntry);
+      await loadData(nextEntry);
       setFeedback({
         type: "success",
         text: `"${exam.title}" (${formatStageLabel(exam.stage)}) published and authorized for mentees.`,
@@ -510,11 +647,19 @@ export function ExamsManagerModal({
   };
 
   const handlePublish = async (exam: ExamSummary) => {
-    setBusyActionId(`pub-${exam.id}`);
+    const actionKey = `${exam.id}-${exam.stage}`;
+    setBusyActionId(`pub-${actionKey}`);
     setFeedback(null);
     try {
-      await publishExam(exam.id, exam.stage);
-      await loadData();
+      const updated = await publishExam(exam.id, exam.stage);
+      const nextEntry: ExamSummary = {
+        ...exam,
+        ...updated,
+        stage: exam.stage,
+        isPublished: true,
+      };
+      writeKnownStageEntry(nextEntry);
+      await loadData(nextEntry);
       setFeedback({
         type: "success",
         text: `"${exam.title}" (${formatStageLabel(exam.stage)}) published.`,
@@ -530,11 +675,19 @@ export function ExamsManagerModal({
   };
 
   const handleAuthorize = async (exam: ExamSummary) => {
-    setBusyActionId(`auth-${exam.id}`);
+    const actionKey = `${exam.id}-${exam.stage}`;
+    setBusyActionId(`auth-${actionKey}`);
     setFeedback(null);
     try {
-      await authorizeExam(exam.id, exam.stage);
-      await loadData();
+      const updated = await authorizeExam(exam.id, exam.stage);
+      const nextEntry: ExamSummary = {
+        ...exam,
+        ...updated,
+        stage: exam.stage,
+        isAuthorized: true,
+      };
+      writeKnownStageEntry(nextEntry);
+      await loadData(nextEntry);
       setFeedback({
         type: "success",
         text: `"${exam.title}" (${formatStageLabel(exam.stage)}) authorized.`,
@@ -550,12 +703,14 @@ export function ExamsManagerModal({
   };
 
   const handleDelete = async (exam: ExamSummary) => {
-    setBusyActionId(`del-${exam.id}`);
+    const actionKey = `${exam.id}-${exam.stage}`;
+    setBusyActionId(`del-${actionKey}`);
     setConfirmDeleteId(null);
     setFeedback(null);
     try {
       await deleteExam(exam.id);
-      if (inspectedExamId === exam.id) {
+      removeKnownStageEntriesForId(exam.id);
+      if (inspectedTarget?.id === exam.id) {
         closeInspector();
       }
       await loadData();
@@ -564,9 +719,13 @@ export function ExamsManagerModal({
         text: `Deleted examination "${exam.title}".`,
       });
     } catch (err: unknown) {
+      const rawMsg = err instanceof Error ? err.message : "Failed to delete examination.";
+      const isHistoryBlocked = rawMsg.toLowerCase().includes("submission history");
       setFeedback({
         type: "error",
-        text: err instanceof Error ? err.message : "Failed to delete examination.",
+        text: isHistoryBlocked
+          ? `Cannot delete "${exam.title}" because mentees already have submission history on this exam. Use Edit Answer Key to fix answers, or Import CSV as v${(exam.version || 1) + 1} and Publish & Authorize it instead.`
+          : rawMsg,
       });
     } finally {
       setBusyActionId(null);
@@ -631,13 +790,29 @@ export function ExamsManagerModal({
         throw lastErr instanceof Error ? lastErr : new Error("CSV import failed.");
       }
 
+      const importedEntry: ExamSummary = {
+        ...result,
+        stage,
+        thematicAreaId: result.thematicAreaId ?? numericAreaId,
+        cycleId: result.cycleId ?? numericCycleId,
+        totalQuestions: result.totalQuestions || result.questionsCreated || 0,
+      };
+      writeKnownStageEntry(importedEntry);
+
       setTitle("");
       setDescription("");
       setIsVersionManual(false);
       setCsvFile(null);
+      setSearchQuery("");
+      setStageFilter("ALL");
+      setAreaFilterId((prev) =>
+        prev === "ALL" || prev === String(importedEntry.thematicAreaId ?? "")
+          ? prev
+          : String(importedEntry.thematicAreaId ?? "ALL")
+      );
       setActiveView("exams");
-      await loadData();
-      await openInspector(result, "questions", true);
+      await loadData(importedEntry);
+      await openInspector(importedEntry, "questions", true);
       setFeedback({
         type: "success",
         text: `Imported "${result.title}" (v${result.version}, ${result.questionsCreated} questions). Review questions and answers on the right, then Publish & Authorize.`,
@@ -740,7 +915,7 @@ export function ExamsManagerModal({
               ) : (
                 <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
               )}
-              <span className="truncate">{feedback.text}</span>
+              <span className="leading-relaxed break-words">{feedback.text}</span>
             </div>
             <button
               type="button"
@@ -1107,12 +1282,14 @@ export function ExamsManagerModal({
                     const cycleLabel = exam.cycleId
                       ? cycleNameMap.get(exam.cycleId) ?? `Cycle #${exam.cycleId}`
                       : null;
-                    const isSelected = inspectedExam?.id === exam.id;
+                    const rowKey = `${exam.id}-${exam.stage}`;
+                    const isSelected =
+                      inspectedExam?.id === exam.id && inspectedExam?.stage === exam.stage;
                     const isConfirmingDelete = confirmDeleteId === exam.id;
 
                     return (
                       <div
-                        key={exam.id}
+                        key={rowKey}
                         className={cn(
                           "rounded-xl border p-4 transition-all",
                           isSelected
@@ -1237,11 +1414,11 @@ export function ExamsManagerModal({
                               <Button
                                 type="button"
                                 size="sm"
-                                disabled={busyActionId === `act-${exam.id}`}
+                                disabled={busyActionId === `act-${rowKey}`}
                                 onClick={() => void handleActivateExam(exam)}
                                 className="h-8 px-2.5 text-xs rounded-lg bg-[#194611] hover:bg-[#194611]/90 text-white"
                               >
-                                {busyActionId === `act-${exam.id}` ? (
+                                {busyActionId === `act-${rowKey}` ? (
                                   <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
                                 ) : (
                                   <ShieldCheck className="w-3.5 h-3.5 mr-1" />
@@ -1254,14 +1431,14 @@ export function ExamsManagerModal({
                               type="button"
                               variant="outline"
                               size="sm"
-                              disabled={exam.isPublished || busyActionId === `pub-${exam.id}` || busyActionId === `act-${exam.id}`}
+                              disabled={exam.isPublished || busyActionId === `pub-${rowKey}` || busyActionId === `act-${rowKey}`}
                               onClick={() => void handlePublish(exam)}
                               className={cn(
                                 "h-8 px-2.5 text-xs rounded-lg",
                                 exam.isPublished && "opacity-60 cursor-default"
                               )}
                             >
-                              {busyActionId === `pub-${exam.id}` ? (
+                              {busyActionId === `pub-${rowKey}` ? (
                                 <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
                               ) : (
                                 <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-600" />
@@ -1273,14 +1450,14 @@ export function ExamsManagerModal({
                               type="button"
                               variant="outline"
                               size="sm"
-                              disabled={exam.isAuthorized || busyActionId === `auth-${exam.id}` || busyActionId === `act-${exam.id}`}
+                              disabled={exam.isAuthorized || busyActionId === `auth-${rowKey}` || busyActionId === `act-${rowKey}`}
                               onClick={() => void handleAuthorize(exam)}
                               className={cn(
                                 "h-8 px-2.5 text-xs rounded-lg",
                                 exam.isAuthorized && "opacity-60 cursor-default"
                               )}
                             >
-                              {busyActionId === `auth-${exam.id}` ? (
+                              {busyActionId === `auth-${rowKey}` ? (
                                 <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
                               ) : (
                                 <ShieldCheck className="w-3.5 h-3.5 mr-1 text-[#194611]" />
@@ -1293,11 +1470,11 @@ export function ExamsManagerModal({
                                 <Button
                                   type="button"
                                   size="sm"
-                                  disabled={busyActionId === `del-${exam.id}`}
+                                  disabled={busyActionId === `del-${rowKey}`}
                                   onClick={() => void handleDelete(exam)}
                                   className="h-8 px-2.5 text-xs rounded-lg bg-red-600 hover:bg-red-700 text-white"
                                 >
-                                  {busyActionId === `del-${exam.id}` ? (
+                                  {busyActionId === `del-${rowKey}` ? (
                                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                   ) : (
                                     "Confirm"

@@ -18,6 +18,10 @@ import {
   updateResource,
   createDocumentPdfFile,
   detectBackendResourceType,
+  isAllowedResourceFile,
+  RESOURCE_ALLOWED_ERROR_MESSAGE,
+  RESOURCE_FILE_ACCEPT_STANDARD,
+  RESOURCE_FILE_ACCEPT_TRAINING,
 } from "@/services/resources.service";
 import { getModules, getModuleContents } from "@/services/learning.service";
 import { getThematicAreas } from "@/services/thematic-areas.service";
@@ -506,6 +510,15 @@ export function ResourceFormDialog({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      if (!isAllowedResourceFile(file)) {
+        e.target.value = "";
+        setSelectedFile(null);
+        setErrors((prev) => ({
+          ...prev,
+          fileOrUrl: RESOURCE_ALLOWED_ERROR_MESSAGE,
+        }));
+        return;
+      }
       setSelectedFile(file);
       setExistingFileName(null);
       setErrors((prev) => ({ ...prev, fileOrUrl: undefined }));
@@ -531,6 +544,14 @@ export function ResourceFormDialog({
 
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       const file = e.dataTransfer.files[0];
+      if (!isAllowedResourceFile(file)) {
+        setSelectedFile(null);
+        setErrors((prev) => ({
+          ...prev,
+          fileOrUrl: RESOURCE_ALLOWED_ERROR_MESSAGE,
+        }));
+        return;
+      }
       setSelectedFile(file);
       setExistingFileName(null);
       setErrors((prev) => ({ ...prev, fileOrUrl: undefined }));
@@ -540,9 +561,9 @@ export function ResourceFormDialog({
   const getAcceptedExtensions = (): string => {
     switch (materialCategory) {
       case "POWERPOINT_PRESENTATION":
-        return ".ppt,.pptx,.pdf,.mp4,.webm,.mov,.mp3,.wav,.m4a,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/pdf,video/*,audio/*";
+        return RESOURCE_FILE_ACCEPT_TRAINING;
       default:
-        return ".pdf,.doc,.docx,.ppt,.pptx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        return RESOURCE_FILE_ACCEPT_STANDARD;
     }
   };
 
@@ -737,9 +758,26 @@ export function ResourceFormDialog({
               </div>
             </div>
 
-            <Badge variant="outline" className="text-[10px] bg-white text-gray-700 border-gray-200">
-              Page {page} of 2
-            </Badge>
+            <div className="flex items-center gap-2 shrink-0">
+              <Badge
+                variant="outline"
+                className={cn(
+                  "text-[10px] font-semibold",
+                  materialCategory === "PRACTICAL_ASSESSMENT" ||
+                    materialCategory === "POWERPOINT_PRESENTATION"
+                    ? "bg-purple-50 text-purple-800 border-purple-200"
+                    : "bg-emerald-50 text-[#194611] border-emerald-200"
+                )}
+              >
+                {materialCategory === "PRACTICAL_ASSESSMENT" ||
+                materialCategory === "POWERPOINT_PRESENTATION"
+                  ? "Module-Specific Scope"
+                  : "Course-Wide Scope"}
+              </Badge>
+              <Badge variant="outline" className="text-[10px] bg-white text-gray-700 border-gray-200">
+                Page {page} of 2
+              </Badge>
+            </div>
           </div>
         </DialogHeader>
 
@@ -984,7 +1022,7 @@ export function ResourceFormDialog({
                       <ClipboardCheck className="w-4 h-4 text-rose-700" />
                       <span>Topic / Resource Practical Skill Scope</span>
                     </div>
-                    <Badge className="bg-rose-600 text-white text-[9px]">OSCE Checklist</Badge>
+                    <Badge className="bg-rose-600 text-white text-[9px]">Assessment Checklist</Badge>
                   </div>
 
                   {/* Topic / Resource under the Module */}
@@ -1212,18 +1250,28 @@ export function ResourceFormDialog({
                 </div>
 
                 {/* Summary Metrics */}
-                <div className="grid grid-cols-3 gap-2 p-2.5 bg-gray-50 rounded-lg border text-center text-xs">
-                  <div>
-                    <span className="text-[10px] text-gray-500">Steps:</span>{" "}
-                    <strong>{checklistItems.length}</strong>
+                <div className="space-y-2">
+                  <div className="grid grid-cols-3 gap-2 p-2.5 bg-gray-50 rounded-lg border text-center text-xs">
+                    <div>
+                      <span className="text-[10px] text-gray-500">Steps:</span>{" "}
+                      <strong>{checklistItems.length}</strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-gray-500">Total Points:</span>{" "}
+                      <strong className="text-emerald-800">{totalPoints} pts</strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-gray-500">Critical:</span>{" "}
+                      <strong className="text-amber-800">{totalCritical}</strong>
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-[10px] text-gray-500">Total Points:</span>{" "}
-                    <strong className="text-emerald-800">{totalPoints} pts</strong>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-gray-500">Critical:</span>{" "}
-                    <strong className="text-amber-800">{totalCritical}</strong>
+                  <div className="flex justify-end">
+                    <Badge
+                      variant="outline"
+                      className="bg-white text-[10px] font-semibold text-[#194611] border-emerald-200"
+                    >
+                      Composite Score Breakdown: Theory Weight + Practical Weight = 100%
+                    </Badge>
                   </div>
                 </div>
 
@@ -1459,8 +1507,8 @@ export function ResourceFormDialog({
                         </p>
                         <p className="text-[10px] text-gray-500 mt-0.5">
                           {materialCategory === "POWERPOINT_PRESENTATION"
-                            ? "PPT, PPTX, PDF, MP4/Video, or Audio files"
-                            : "PDF or Word documents"}
+                            ? "PPT, PPTX, PDF, Video, or Audio files"
+                            : "PDF or PowerPoint (.ppt, .pptx) files"}
                         </p>
                       </div>
                     </div>

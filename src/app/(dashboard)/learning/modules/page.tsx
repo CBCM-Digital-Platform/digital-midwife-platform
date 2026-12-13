@@ -12,7 +12,11 @@ export const metadata = {
     "Browse clinical learning materials organized by thematic area, including theoretical exams, manuals, training modules, and practical assessments.",
 };
 
-export default async function LearningModulesPage() {
+export default async function LearningModulesPage({
+  searchParams,
+}: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const session = await getServerSession(authOptions);
   const user = session?.user as {
     role?: string;
@@ -26,9 +30,12 @@ export default async function LearningModulesPage() {
   const rawRole = String(user?.role || "mentee").toLowerCase().replace(/[-_\s]/g, "");
 
   // Route guard: Facility Admin cannot access Learning Materials
-  if (rawRole.includes("facilityadmin") || user?.role === "facility_admin") {
+  if (rawRole.includes("facilityadmin") || rawRole === "facility" || user?.role === "facility_admin") {
     redirect("/dashboard");
   }
+
+  const params = searchParams ? await searchParams : {};
+  const areaIdParam = Array.isArray(params.areaId) ? params.areaId[0] : params.areaId;
 
   const [modules, thematicAreas] = await Promise.all([
     getModules(),
@@ -39,6 +46,7 @@ export default async function LearningModulesPage() {
     <LearningModulesListClient
       initialModules={modules}
       initialThematicAreas={thematicAreas}
+      initialSelectedAreaId={areaIdParam}
       userRole={user?.role || "mentee"}
       currentUserId={user?.id || user?.userId}
       currentUserEmail={user?.email}

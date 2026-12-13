@@ -8,7 +8,20 @@ export type SortKey = "name" | "date" | "type";
 export type SortState = { key: SortKey; dir: "asc" | "desc" } | null;
 
 function StatusBadge({ a }: { a: MentorAssessment }) {
+    const hasPracticalResult =
+        a.practicalScore !== null &&
+        a.practicalScore !== undefined &&
+        Number(a.practicalScore) > 0;
+
     if (["PENDING", "DRAFT", "IN_REVIEW"].includes(a.status)) {
+        if (hasPracticalResult) {
+            return (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-semibold uppercase text-[#194611]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#194611]" />
+                    Evaluated ({a.practicalScore}/5)
+                </span>
+            );
+        }
         return (
             <span className="inline-flex items-center gap-1 rounded-full bg-yellow-100 px-2.5 py-1 text-[11px] font-semibold uppercase text-amber-800">
                 <Clock className="h-3 w-3" />

@@ -29,6 +29,10 @@ import {
 import {
   detectBackendResourceType,
   createDocumentPdfFile,
+  isAllowedResourceFile,
+  RESOURCE_ALLOWED_ERROR_MESSAGE,
+  RESOURCE_FILE_ACCEPT_STANDARD,
+  RESOURCE_FILE_ACCEPT_TRAINING,
 } from "@/services/resources.service";
 import type { ThematicArea } from "@/types/thematic-area";
 import type { LearningMaterialCategory } from "@/types/resource";
@@ -406,6 +410,14 @@ export function CreateModuleWizardClient({
 
       if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
         const file = e.dataTransfer.files[0];
+        if (!isAllowedResourceFile(file)) {
+          setSelectedFile(null);
+          setStep2Errors((prev) => ({
+            ...prev,
+            fileOrUrl: RESOURCE_ALLOWED_ERROR_MESSAGE,
+          }));
+          return;
+        }
         setSelectedFile(file);
         setStep2Errors((prev) => ({ ...prev, fileOrUrl: undefined }));
       }
@@ -416,6 +428,15 @@ export function CreateModuleWizardClient({
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       const file = e.target.files[0];
+      if (!isAllowedResourceFile(file)) {
+        e.target.value = "";
+        setSelectedFile(null);
+        setStep2Errors((prev) => ({
+          ...prev,
+          fileOrUrl: RESOURCE_ALLOWED_ERROR_MESSAGE,
+        }));
+        return;
+      }
       setSelectedFile(file);
       setStep2Errors((prev) => ({ ...prev, fileOrUrl: undefined }));
     }
@@ -425,12 +446,12 @@ export function CreateModuleWizardClient({
   const getAcceptedExtensions = (): string => {
     switch (materialCategory) {
       case "POWERPOINT_PRESENTATION":
-        return ".ppt,.pptx,.pdf,.mp4,.webm,.mov,.mp3,.wav,.m4a,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/pdf,video/*,audio/*";
+        return RESOURCE_FILE_ACCEPT_TRAINING;
       case "FACILITATOR_GUIDE":
       case "PARTICIPANT_MANUAL":
       case "PRACTICAL_ASSESSMENT":
       default:
-        return ".pdf,.doc,.docx,.ppt,.pptx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        return RESOURCE_FILE_ACCEPT_STANDARD;
     }
   };
 
@@ -1424,18 +1445,28 @@ export function CreateModuleWizardClient({
                       </div>
 
                       {/* Score Summary Metrics */}
-                      <div className="grid grid-cols-3 gap-3 p-3 bg-gray-50 rounded-xl border border-gray-200 text-center">
-                        <div>
-                          <p className="text-[10px] text-gray-500 uppercase font-semibold">Total Steps</p>
-                          <p className="text-lg font-bold text-gray-900">{checklistItems.length}</p>
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-3 gap-3 p-3 bg-gray-50 rounded-xl border border-gray-200 text-center">
+                          <div>
+                            <p className="text-[10px] text-gray-500 uppercase font-semibold">Total Steps</p>
+                            <p className="text-lg font-bold text-gray-900">{checklistItems.length}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-gray-500 uppercase font-semibold">Total Weight Points</p>
+                            <p className="text-lg font-bold text-emerald-800">{totalChecklistPoints} pts</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-gray-500 uppercase font-semibold">Critical Steps</p>
+                            <p className="text-lg font-bold text-amber-800">{totalCriticalSteps}</p>
+                          </div>
                         </div>
-                        <div>
-                          <p className="text-[10px] text-gray-500 uppercase font-semibold">Total Weight Points</p>
-                          <p className="text-lg font-bold text-emerald-800">{totalChecklistPoints} pts</p>
-                        </div>
-                        <div>
-                          <p className="text-[10px] text-gray-500 uppercase font-semibold">Critical Steps</p>
-                          <p className="text-lg font-bold text-amber-800">{totalCriticalSteps}</p>
+                        <div className="flex justify-end">
+                          <Badge
+                            variant="outline"
+                            className="bg-white text-[10px] font-semibold text-[#194611] border-emerald-200"
+                          >
+                            Composite Score Breakdown: Theory Weight + Practical Weight = 100%
+                          </Badge>
                         </div>
                       </div>
 
@@ -1571,7 +1602,7 @@ export function CreateModuleWizardClient({
                         </label>
                         <Input
                           type="file"
-                          accept=".pdf,.doc,.docx"
+                          accept={RESOURCE_FILE_ACCEPT_STANDARD}
                           onChange={handleFileSelect}
                           className="text-xs bg-white h-9"
                         />
@@ -1754,8 +1785,8 @@ export function CreateModuleWizardClient({
                               </p>
                               <p className="text-xs text-gray-500 mt-1">
                                 {materialCategory === "POWERPOINT_PRESENTATION"
-                                  ? "PPT, PPTX, PDF, MP4/Video or Audio files up to 100MB"
-                                  : "PDF guidelines or Word documents up to 50MB"}
+                                  ? "PPT, PPTX, PDF, Video, or Audio files up to 100MB"
+                                  : "PDF or PowerPoint (.ppt, .pptx) files up to 50MB"}
                               </p>
                             </div>
                           </div>

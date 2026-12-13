@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -26,12 +26,17 @@ import {
 } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import type { LearningModule } from "@/types/learning";
+import type { LearningModule, ModuleContent } from "@/types/learning";
 import type { MentorAssessment } from "@/types/mentor-assessment";
 import type { MyMentee } from "@/types/my-mentee";
-import { getModules } from "@/services/learning.service";
+import type { ThematicArea } from "@/types/thematic-area";
+import { getModuleContents, getModules } from "@/services/learning.service";
 import { getMyMentees } from "@/services/my-mentees.service";
 import { createAssessment } from "@/services/mentor-assessments.service";
+import {
+  getThematicAreas,
+  resolveThematicAreaName,
+} from "@/services/thematic-areas.service";
 import {
   getPracticalChecklistById,
   getPracticalChecklists,
@@ -52,24 +57,71 @@ interface ModuleChecklistGroup {
   totalChecklists: number;
 }
 
+interface ThematicPracticalGroup {
+  thematicAreaId: number;
+  code?: string;
+  name: string;
+  description?: string;
+  modules: ModuleChecklistGroup[];
+  totalChecklists: number;
+}
+
 interface PracticalAssessmentFlowProps {
   onBack: () => void;
   onAssessmentCreated: (assessment: MentorAssessment, message: string) => void;
+  initialThematicAreaId?: string;
+  initialModuleId?: string;
+}
+
+function normalizePracticalTitle(value?: string | null): string {
+  return String(value ?? "")
+    .replace(/^\s*\[osce\]\s*/i, "")
+    .trim()
+    .toLowerCase();
+}
+
+function isPracticalContentItem(item: ModuleContent): boolean {
+  const cat = String(item.category ?? "").toUpperCase();
+  const title = String(item.title ?? "").toLowerCase();
+  const desc = String(item.description ?? "").toLowerCase();
+  const isExam =
+    cat === "EXAMINATION" ||
+    cat === "PRETEST" ||
+    cat === "POST_TEST" ||
+    title.includes("pre-test") ||
+    title.includes("post-test") ||
+    title.includes("course examination");
+  if (isExam) return false;
+  return (
+    cat === "PRACTICAL_ASSESSMENT" ||
+    title.startsWith("[osce]") ||
+    title.includes("practical assessment") ||
+    title.includes("osce") ||
+    desc.startsWith("osce practical checklist:") ||
+    desc.includes("clinical observation steps") ||
+    desc.includes("topic/skill:")
+  );
 }
 
 export function PracticalAssessmentFlow({
   onBack,
   onAssessmentCreated,
+  initialThematicAreaId,
+  initialModuleId,
 }: PracticalAssessmentFlowProps) {
   const router = useRouter();
+  const didApplyDeepLinkRef = useRef(false);
 
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [modules, setModules] = useState<LearningModule[]>([]);
+  const [moduleContentsMap, setModuleContentsMap] = useState<Record<string, ModuleContent[]>>({});
+  const [thematicAreas, setThematicAreas] = useState<ThematicArea[]>([]);
   const [checklists, setChecklists] = useState<PracticalChecklist[]>([]);
   const [mentees, setMentees] = useState<MyMentee[]>([]);
 
-  // Step navigation: Module -> Topic & Specific Assessment -> Schedule & Assign Mentee
+  // Step navigation: Thematic Area -> Module -> Topic & Specific Assessment -> Schedule & Assign Mentee
+  const [selectedAreaId, setSelectedAreaId] = useState<number | null>(null);
   const [selectedModuleKey, setSelectedModuleKey] = useState<string | null>(null);
   const [selectedTopicName, setSelectedTopicName] = useState<string | null>(null);
   const [selectedChecklist, setSelectedChecklist] = useState<PracticalChecklist | null>(null);
@@ -85,13 +137,26 @@ export function PracticalAssessmentFlow({
     let isMounted = true;
     (async () => {
       try {
-        const [mods, chks, menteeList] = await Promise.all([
+        const [mods, chks, menteeList, areas] = await Promise.all([
           getModules(),
           getPracticalChecklists({ status: "published", limit: 100 }),
           getMyMentees(),
+          getThematicAreas().catch(() => [] as ThematicArea[]),
         ]);
+        const contentsPairs = await Promise.all(
+          mods.map(async (mod) => {
+            const list = await getModuleContents(mod.id).catch(() => [] as ModuleContent[]);
+            return [String(mod.id), list] as const;
+          })
+        );
         if (!isMounted) return;
+        const nextContentsMap: Record<string, ModuleContent[]> = {};
+        for (const [modId, list] of contentsPairs) {
+          nextContentsMap[modId] = list;
+        }
         setModules(mods);
+        setModuleContentsMap(nextContentsMap);
+        setThematicAreas(areas);
         setChecklists(chks);
         setMentees(menteeList);
         if (menteeList.length > 0) {
@@ -102,7 +167,7 @@ export function PracticalAssessmentFlow({
         setLoadError(
           err instanceof Error
             ? err.message
-            : "Unable to load modules and practical OSCE checklists."
+            : "Unable to load modules and practical assessment checklists."
         );
       } finally {
         if (isMounted) setIsLoading(false);
@@ -113,7 +178,15 @@ export function PracticalAssessmentFlow({
     };
   }, []);
 
-  const moduleGroups = useMemo<ModuleChecklistGroup[]>(() => {
+  const thematicGroups = useMemo<ThematicPracticalGroup[]>(() => {
+    const areaLookup = new Map<number, ThematicArea>();
+    for (const area of thematicAreas) {
+      const idNum = Number(area.id);
+      if (Number.isFinite(idNum) && idNum > 0) {
+        areaLookup.set(idNum, area);
+      }
+    }
+
     const byArea = new Map<number, PracticalChecklist[]>();
     for (const chk of checklists) {
       const areaId = Number(chk.thematic_area_id);
@@ -137,46 +210,140 @@ export function PracticalAssessmentFlow({
       }));
     };
 
-    const groups: ModuleChecklistGroup[] = [];
-    const matchedAreas = new Set<number>();
+    const resolveAreaLabel = (areaId: number, modFallback?: string) => {
+      const fromApi = areaLookup.get(areaId)?.name;
+      return (
+        fromApi ||
+        modFallback ||
+        resolveThematicAreaName(areaId) ||
+        `Thematic Area #${areaId}`
+      );
+    };
+
+    const areaMap = new Map<number, ThematicPracticalGroup>();
+
+    const getOrCreateAreaGroup = (
+      areaId: number,
+      modFallbackName?: string
+    ): ThematicPracticalGroup => {
+      const existing = areaMap.get(areaId);
+      if (existing) return existing;
+      const apiArea = areaLookup.get(areaId);
+      const created: ThematicPracticalGroup = {
+        thematicAreaId: areaId,
+        code: apiArea?.code,
+        name: resolveAreaLabel(areaId, modFallbackName),
+        description: apiArea?.description,
+        modules: [],
+        totalChecklists: 0,
+      };
+      areaMap.set(areaId, created);
+      return created;
+    };
+
+    const checklistMatchesModule = (
+      chk: PracticalChecklist,
+      mod: LearningModule
+    ): boolean => {
+      if (chk.module_id && Number(chk.module_id) > 0) {
+        return Number(chk.module_id) === Number(mod.id);
+      }
+      const contents = (moduleContentsMap[String(mod.id)] ?? []).filter(
+        isPracticalContentItem
+      );
+      if (contents.length === 0) return false;
+
+      const chkTitle = normalizePracticalTitle(chk.title);
+      const chkProc = String(chk.procedure ?? "").trim().toLowerCase();
+
+      return contents.some((c) => {
+        const itemTitle = normalizePracticalTitle(c.title);
+        const itemDesc = String(c.description ?? "").toLowerCase();
+        if (chkTitle && itemTitle && itemTitle === chkTitle) return true;
+        if (
+          chkTitle.length >= 5 &&
+          itemTitle &&
+          (itemTitle.includes(chkTitle) || chkTitle.includes(itemTitle))
+        ) {
+          return true;
+        }
+        if (chkTitle.length >= 5 && itemDesc.includes(chkTitle)) return true;
+        if (
+          chkProc.length >= 4 &&
+          itemDesc.includes(chkProc) &&
+          chkTitle &&
+          itemTitle.includes(chkTitle.split(" ")[0])
+        ) {
+          return true;
+        }
+        return false;
+      });
+    };
 
     for (const mod of modules) {
       const areaId = Number(mod.thematicAreaId);
       const areaChecklists = areaId ? byArea.get(areaId) ?? [] : [];
       if (areaChecklists.length === 0) continue;
-      matchedAreas.add(areaId);
-      groups.push({
+
+      const modChecklists = areaChecklists.filter((chk) =>
+        checklistMatchesModule(chk, mod)
+      );
+      if (modChecklists.length === 0) continue;
+
+      const areaGroup = getOrCreateAreaGroup(areaId, mod.thematicAreaName);
+      areaGroup.modules.push({
         key: `mod-${mod.id}`,
         moduleId: mod.id,
         title: mod.title,
         description: mod.description,
         thematicAreaId: areaId,
-        thematicAreaName: mod.thematicAreaName || `Thematic Area #${areaId}`,
-        topics: groupByTopics(areaChecklists),
-        totalChecklists: areaChecklists.length,
+        thematicAreaName: areaGroup.name,
+        topics: groupByTopics(modChecklists),
+        totalChecklists: modChecklists.length,
       });
+      areaGroup.totalChecklists += modChecklists.length;
     }
 
-    for (const [areaId, list] of byArea.entries()) {
-      if (matchedAreas.has(areaId)) continue;
-      groups.push({
-        key: `area-${areaId}`,
-        moduleId: null,
-        title: `Clinical Module — Thematic Area #${areaId}`,
-        thematicAreaId: areaId,
-        thematicAreaName: `Thematic Area #${areaId}`,
-        topics: groupByTopics(list),
-        totalChecklists: list.length,
-      });
-    }
+    return Array.from(areaMap.values());
+  }, [modules, moduleContentsMap, thematicAreas, checklists]);
 
-    return groups;
-  }, [modules, checklists]);
+  useEffect(() => {
+    if (isLoading || didApplyDeepLinkRef.current || thematicGroups.length === 0) return;
+    didApplyDeepLinkRef.current = true;
+    const areaNum = Number(initialThematicAreaId);
+    if (!Number.isFinite(areaNum) || areaNum <= 0) return;
 
-  const activeModule = useMemo(
-    () => moduleGroups.find((g) => g.key === selectedModuleKey) ?? null,
-    [moduleGroups, selectedModuleKey]
+    const matchedArea = thematicGroups.find((g) => g.thematicAreaId === areaNum);
+    if (!matchedArea) return;
+
+    const timer = window.setTimeout(() => {
+      setSelectedAreaId(matchedArea.thematicAreaId);
+      if (initialModuleId) {
+        const matchedModule = matchedArea.modules.find(
+          (m) => String(m.moduleId) === String(initialModuleId)
+        );
+        if (matchedModule) {
+          setSelectedModuleKey(matchedModule.key);
+          setSelectedTopicName(matchedModule.topics[0]?.topicName ?? null);
+        }
+      }
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, [isLoading, thematicGroups, initialThematicAreaId, initialModuleId]);
+
+  const activeArea = useMemo(
+    () =>
+      thematicGroups.find((g) => g.thematicAreaId === selectedAreaId) ?? null,
+    [thematicGroups, selectedAreaId]
   );
+
+  const activeModule = useMemo(() => {
+    if (!activeArea || !selectedModuleKey) return null;
+    return (
+      activeArea.modules.find((m) => m.key === selectedModuleKey) ?? null
+    );
+  }, [activeArea, selectedModuleKey]);
 
   const activeTopic = useMemo(() => {
     if (!activeModule || !selectedTopicName) return null;
@@ -189,6 +356,14 @@ export function PracticalAssessmentFlow({
     () => mentees.find((m) => String(m.id) === String(selectedMenteeId)) ?? null,
     [mentees, selectedMenteeId]
   );
+
+  const handleSelectArea = (area: ThematicPracticalGroup) => {
+    setSelectedAreaId(area.thematicAreaId);
+    setSelectedModuleKey(null);
+    setSelectedTopicName(null);
+    setSelectedChecklist(null);
+    setCreateError(null);
+  };
 
   const handleSelectModule = (group: ModuleChecklistGroup) => {
     setSelectedModuleKey(group.key);
@@ -217,7 +392,7 @@ export function PracticalAssessmentFlow({
       deliveryMode === "in_person"
         ? "Clinical Skills Lab / Ward"
         : "Tele-mentorship Video Room";
-    const goals = `Practical OSCE Assessment: ${selectedChecklist.title} (${selectedChecklist.procedure})`;
+    const goals = `Practical Assessment: ${selectedChecklist.title} (${selectedChecklist.procedure})`;
     const params = new URLSearchParams({
       schedule: "1",
       fromAssessment: "1",
@@ -247,7 +422,7 @@ export function PracticalAssessmentFlow({
     try {
       const modeLabel = deliveryMode === "in_person" ? "In-Person" : "Virtual";
       const structuredSummary = [
-        `Practical OSCE: ${selectedChecklist.title}`,
+        `Practical Assessment: ${selectedChecklist.title}`,
         `Topic: ${selectedChecklist.procedure}`,
         `Format: ${modeLabel}`,
         notes.trim() ? `Notes: ${notes.trim()}` : null,
@@ -259,6 +434,7 @@ export function PracticalAssessmentFlow({
         menteeId: selectedMentee.id,
         thematicAreaId: String(selectedChecklist.thematic_area_id),
         thematicAreaName:
+          activeArea?.name ||
           activeModule?.thematicAreaName ||
           selectedChecklist.title,
         feedback: structuredSummary,
@@ -297,7 +473,7 @@ export function PracticalAssessmentFlow({
 
   return (
     <div className="space-y-6">
-      {/* Breadcrumb Navigation */}
+      {/* Hierarchy Navigation */}
       <div className="flex flex-col gap-2 border-b border-gray-200 pb-4">
         <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-gray-600">
           <button
@@ -312,6 +488,7 @@ export function PracticalAssessmentFlow({
           <button
             type="button"
             onClick={() => {
+              setSelectedAreaId(null);
               setSelectedModuleKey(null);
               setSelectedTopicName(null);
               setSelectedChecklist(null);
@@ -319,11 +496,31 @@ export function PracticalAssessmentFlow({
             }}
             className={cn(
               "hover:text-[#194611] cursor-pointer",
-              !activeModule && "text-[#194611]"
+              !activeArea && "text-[#194611]"
             )}
           >
-            Practical Assessment (Modules)
+            Practical Assessments (Thematic Areas)
           </button>
+          {activeArea && (
+            <>
+              <ChevronRight className="h-3.5 w-3.5 text-gray-400" />
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedModuleKey(null);
+                  setSelectedTopicName(null);
+                  setSelectedChecklist(null);
+                  setCreateError(null);
+                }}
+                className={cn(
+                  "hover:text-[#194611] cursor-pointer truncate max-w-[220px]",
+                  !activeModule && "text-[#194611]"
+                )}
+              >
+                {activeArea.name}
+              </button>
+            </>
+          )}
           {activeModule && (
             <>
               <ChevronRight className="h-3.5 w-3.5 text-gray-400" />
@@ -357,14 +554,18 @@ export function PracticalAssessmentFlow({
             ? `Schedule & Assign: ${selectedChecklist.title}`
             : activeModule
               ? activeModule.title
-              : "Practical Assessment — Select Module"}
+              : activeArea
+                ? activeArea.name
+                : "Practical Assessment — Select Thematic Area"}
         </h2>
         <p className="text-xs text-gray-600">
           {selectedChecklist
             ? "Select the mentee, choose In-Person or Virtual delivery, optionally schedule a session, and create the assessment."
             : activeModule
-              ? "Select the topic and practical assessment you want to schedule for your mentee."
-              : "Choose a module under your thematic areas to view topics and practical OSCE assessments."}
+              ? "Select the clinical topic and practical assessment you want to schedule for your mentee."
+              : activeArea
+                ? "Select a module in this thematic area to browse its clinical topics and practical assessment checklists."
+                : "Choose a thematic area (course) to open its modules and practical assessments."}
         </p>
       </div>
 
@@ -372,14 +573,14 @@ export function PracticalAssessmentFlow({
         <div className="flex flex-col items-center justify-center py-14 space-y-3">
           <Loader2 className="h-8 w-8 animate-spin text-[#194611]" />
           <p className="text-xs font-medium text-gray-600">
-            Loading modules and Super Admin practical assessments...
+            Loading thematic areas, modules, and Super Admin practical assessments...
           </p>
         </div>
       ) : loadError ? (
         <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-800">
           {loadError}
         </div>
-      ) : moduleGroups.length === 0 ? (
+      ) : thematicGroups.length === 0 ? (
         <Card className="border-dashed border-gray-300">
           <CardContent className="py-12 text-center space-y-2">
             <ClipboardCheck className="mx-auto h-9 w-9 text-gray-300" />
@@ -391,10 +592,54 @@ export function PracticalAssessmentFlow({
             </p>
           </CardContent>
         </Card>
-      ) : !activeModule ? (
-        /* LEVEL 1: MODULES */
+      ) : !activeArea ? (
+        /* LEVEL 1: THEMATIC AREAS (COURSES) */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {moduleGroups.map((group) => (
+          {thematicGroups.map((area) => (
+            <button
+              key={area.thematicAreaId}
+              type="button"
+              onClick={() => handleSelectArea(area)}
+              className="group text-left rounded-2xl border border-gray-200 bg-white p-5 shadow-xs hover:border-[#194611] hover:shadow-md transition cursor-pointer flex flex-col justify-between gap-4"
+            >
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-[#194611]">
+                    <ClipboardCheck className="h-5 w-5" />
+                  </span>
+                  {area.code && (
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] font-semibold text-[#194611] border-emerald-200 bg-emerald-50/40"
+                    >
+                      {area.code}
+                    </Badge>
+                  )}
+                </div>
+                <h3 className="text-base font-bold text-gray-900 group-hover:text-[#194611] leading-snug">
+                  {area.name}
+                </h3>
+                {area.description && (
+                  <p className="text-xs text-gray-500 line-clamp-2">{area.description}</p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between border-t border-gray-100 pt-3 text-xs font-semibold text-gray-700">
+                <span>
+                  {area.modules.length} Module{area.modules.length === 1 ? "" : "s"} ·{" "}
+                  {area.totalChecklists} Practical{area.totalChecklists === 1 ? "" : "s"}
+                </span>
+                <span className="text-[#194611] inline-flex items-center gap-1">
+                  Open <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </div>
+            </button>
+          ))}
+        </div>
+      ) : !activeModule ? (
+        /* LEVEL 2: MODULES WITHIN SELECTED THEMATIC AREA */
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {activeArea.modules.map((group) => (
             <button
               key={group.key}
               type="button"
@@ -431,7 +676,7 @@ export function PracticalAssessmentFlow({
           ))}
         </div>
       ) : !selectedChecklist ? (
-        /* LEVEL 2: TOPICS & SPECIFIC PRACTICAL ASSESSMENTS */
+        /* LEVEL 3: TOPICS & SPECIFIC PRACTICAL ASSESSMENTS */
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-1 space-y-2">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 px-1">
@@ -530,7 +775,7 @@ export function PracticalAssessmentFlow({
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge className="bg-[#194611] text-white text-[10px]">
-                      {selectedChecklist.items.length} OSCE Steps
+                      {selectedChecklist.items.length} Assessment Steps
                     </Badge>
                     <Badge variant="outline" className="bg-white text-[10px]">
                       Topic: {selectedChecklist.procedure}
@@ -638,7 +883,7 @@ export function PracticalAssessmentFlow({
                     <div>
                       <p className="text-xs font-bold text-gray-900">Virtual</p>
                       <p className="text-[11px] text-gray-500 mt-0.5">
-                        Live remote clinical observation &amp; OSCE review session
+                        Live remote clinical observation &amp; assessment review session
                       </p>
                     </div>
                   </button>
@@ -669,7 +914,7 @@ export function PracticalAssessmentFlow({
                   rows={3}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Any preparation instructions for this practical OSCE assessment..."
+                  placeholder="Any preparation instructions for this practical assessment..."
                   className="text-xs"
                 />
               </div>

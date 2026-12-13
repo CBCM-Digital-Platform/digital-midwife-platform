@@ -3,13 +3,13 @@ import newsManagement from "@/lib/news-management";
 
 export const superAdminNavLinks: NavItem[] = [
   { name: "Dashboard", href: "/dashboard", icon: "dashboard" },
+  { name: "Landing Page", href: "/super-admin/landing-page", icon: "landing-page" },
   { name: "Facilities", href: "/facilities", icon: "facilities" },
   { name: "Facility Admins", href: "/facility-admins", icon: "users" },
   { name: "Thematic Areas", href: "/thematic-areas", icon: "thematic" },
+  { name: "Learning Materials", href: "/learning/modules", icon: "learning" },
   { name: "Passing Rules", href: "/assessment-passing-rules", icon: "passing-rules" },
   { name: "Reports", href: "/reports", icon: "reports" },
-  { name: "Landing Page", href: "/super-admin/landing-page", icon: "landing-page" },
-  { name: "Learning Materials", href: "/learning/modules", icon: "learning" },
   { name: "Settings", href: "/settings", icon: "settings" },
 ];
 
@@ -27,8 +27,8 @@ export const adminNavLinks: NavItem[] = [
 export const mentorNavLinks: NavItem[] = [
   { name: "Dashboard", href: "/dashboard", icon: "dashboard" },
   { name: "Mentees", href: "/my-mentees", icon: "mentee" },
-  { name: "Assessments", href: "/my-assessments", icon: "assessments" },
   { name: "Learning Materials", href: "/learning/modules", icon: "learning" },
+  { name: "Assessments", href: "/my-assessments", icon: "assessments" },
   { name: "Clinical Assistant", href: "/ai-assistant", icon: "assistant" },
   { name: "Sessions", href: "/sessions", icon: "sessions" },
   { name: "Settings", href: "/settings", icon: "settings" },

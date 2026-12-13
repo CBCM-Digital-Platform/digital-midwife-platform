@@ -1,5 +1,6 @@
 import { apiClient } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
+import { isPracticalAssessmentResource } from "@/services/resources.service";
 import {
   getThematicAreas,
   INITIAL_THEMATIC_AREAS,
@@ -203,6 +204,15 @@ export function normalizeModuleContent(
   const fileName = raw.file_name || raw.fileName || raw.filename || undefined;
   const fileSizeMb = raw.file_size_mb || raw.size_mb || (raw.file_size ? raw.file_size / (1024 * 1024) : undefined);
 
+  const resolvedCategory = isPracticalAssessmentResource({
+    category: raw.category,
+    title,
+    description,
+    examinationStage: raw.examination_stage ?? raw.examinationStage,
+  })
+    ? "PRACTICAL_ASSESSMENT"
+    : raw.category;
+
   return {
     id,
     moduleId,
@@ -216,7 +226,7 @@ export function normalizeModuleContent(
     durationLabel: raw.duration || raw.duration_label || undefined,
     order: raw.order ?? raw.orderNumber ?? raw.sort_order ?? 1,
     isRequired: Boolean(raw.is_required ?? raw.isRequired ?? false),
-    category: raw.category,
+    category: resolvedCategory,
     examinationStage: raw.examination_stage ?? raw.examinationStage,
     isPublished: raw.isPublished ?? raw.is_published ?? true,
     isAuthorized: raw.isAuthorized ?? raw.is_authorized ?? true,
@@ -370,6 +380,23 @@ export async function getThematicAreaGuidesAndManuals(
 
   const ingest = (rawList: Array<Record<string, unknown>>) => {
     for (const item of rawList) {
+      if (
+        isAssessmentMaterial({
+          category: item?.category as string | undefined,
+          title: (item?.title ?? item?.name) as string | undefined,
+          description: (item?.description ?? item?.summary) as string | undefined,
+          examinationStage: (item?.examination_stage ?? item?.examinationStage) as string | undefined,
+        }) ||
+        isPracticalAssessmentResource({
+          category: item?.category as string | undefined,
+          title: (item?.title ?? item?.name) as string | undefined,
+          description: (item?.description ?? item?.summary) as string | undefined,
+          examinationStage: (item?.examination_stage ?? item?.examinationStage) as string | undefined,
+        })
+      ) {
+        continue;
+      }
+
       const cat = String(item?.category || "").toUpperCase();
       const title = String(item?.title || item?.name || "").toLowerCase();
       const isTarget =

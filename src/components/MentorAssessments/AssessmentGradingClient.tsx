@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -16,7 +16,6 @@ import {
   Send,
   Building2,
   ExternalLink,
-  ShieldCheck,
   AlertCircle,
   Loader2,
   BookOpen,
@@ -29,6 +28,7 @@ import {
   Save,
 } from "lucide-react";
 import type { MentorAssessment } from "@/types/mentor-assessment";
+import { useAuth } from "@/hooks/useAuth";
 import {
   getAssessmentDetails,
   submitTheoryScore,
@@ -84,6 +84,15 @@ export function AssessmentGradingClient({
   initialLoadError = null,
 }: AssessmentGradingClientProps) {
   const router = useRouter();
+  const { isSuperAdmin, isFacilityAdmin } = useAuth();
+  const isAdminReviewer = isSuperAdmin || isFacilityAdmin;
+  const gradingPanelRef = useRef<HTMLDivElement | null>(null);
+  const [gradingAccordionKey, setGradingAccordionKey] = useState(0);
+  const [gradingDefaultTabs, setGradingDefaultTabs] = useState<string[]>([
+    "step-theory",
+    "step-practical",
+    "step-review",
+  ]);
 
   // Network & Loading States
   const [assessment, setAssessment] = useState<MentorAssessment | null>(
@@ -101,11 +110,18 @@ export function AssessmentGradingClient({
   } | null>(null);
 
   // Grading Form State
-  const [theoryScoreInput, setTheoryScoreInput] = useState<number>(
-    initialAssessment?.theoryScore == null ? 0 : Number(initialAssessment.theoryScore)
+  const [theoryScoreInput, setTheoryScoreInput] = useState<number | null>(
+    initialAssessment?.postTestScore != null
+      ? Number(initialAssessment.postTestScore)
+      : initialAssessment?.theoryScore != null
+        ? Number(initialAssessment.theoryScore)
+        : null
   );
   const [practicalScore, setPracticalScore] = useState<number>(
     initialAssessment?.practicalScore == null ? 0 : Number(initialAssessment.practicalScore)
+  );
+  const [hasManualPracticalScore, setHasManualPracticalScore] = useState<boolean>(
+    Boolean(initialAssessment?.practicalScore && initialAssessment.practicalScore >= 1)
   );
   const [checklist, setChecklist] = useState<
     Array<{ item: string; checked: boolean }>
@@ -135,8 +151,16 @@ export function AssessmentGradingClient({
         if (!isMounted) return;
         setTheoreticalResults(res);
         if (res?.postTest?.score !== null && res?.postTest?.score !== undefined) {
-          setTheoryScoreInput((prev) =>
-            prev > 0 ? prev : Number(res.postTest.score)
+          setTheoryScoreInput(Number(res.postTest.score));
+        }
+        if (
+          res?.practicalScore !== null &&
+          res?.practicalScore !== undefined &&
+          Number.isInteger(res.practicalScore) &&
+          res.practicalScore >= 1
+        ) {
+          setPracticalScore((prev) =>
+            prev >= 1 ? prev : Number(res.practicalScore)
           );
         }
       } catch {
@@ -182,22 +206,31 @@ export function AssessmentGradingClient({
           thematicAreaId: areaId,
         });
         if (!isMounted) return;
-        setPracticalChecklists(list);
         setChecklistsError(null);
-        if (list.length > 0) {
+        if (list.length === 0) {
+          setPracticalChecklists([]);
+        } else {
           const feedbackLower = String(assessment?.feedback ?? "").toLowerCase();
-          const preferred =
-            list.find(
-              (c) =>
-                (c.title && feedbackLower.includes(c.title.toLowerCase())) ||
-                (c.procedure && feedbackLower.includes(c.procedure.toLowerCase()))
-            ) ?? list[0];
+          const matchedSpecific =
+            feedbackLower.includes("practical assessment:") ||
+            feedbackLower.includes("practical osce:")
+              ? list.find(
+                  (c) =>
+                    (c.title && feedbackLower.includes(c.title.toLowerCase())) ||
+                    (c.procedure && feedbackLower.includes(c.procedure.toLowerCase()))
+                )
+              : undefined;
+          const scopedList = matchedSpecific ? [matchedSpecific] : list;
+          const preferred = matchedSpecific ?? list[0];
+
+          setPracticalChecklists(scopedList);
+          setChecklistsError(null);
           setSelectedChecklistId((prev) =>
-            prev && list.some((c) => c.id === prev) ? prev : preferred.id
+            prev && scopedList.some((c) => c.id === prev) ? prev : preferred.id
           );
 
           const initialMap: Record<number, PracticalEvaluationResponseRecord> = {};
-          for (const chk of list) {
+          for (const chk of scopedList) {
             if (chk.evaluation?.responses) {
               for (const r of chk.evaluation.responses) {
                 initialMap[r.checklist_item_id] = r;
@@ -297,11 +330,104 @@ export function AssessmentGradingClient({
     };
   }, [assessmentId, initialAssessment, initialLoadError]);
 
-  // Aggregate score calculation
-  const criteriaAveragePct = Math.round(
-    criteria.reduce((acc, curr) => acc + curr.rating * 20, 0) / (criteria.length || 1)
+  // Compute live checklist completion percentage and suggested 1-5 practical rating
+  const checklistMetrics = useMemo(() => {
+    if (!activeChecklist || activeChecklist.items.length === 0) {
+      return {
+        evaluatedCount: 0,
+        applicableCount: 0,
+        performedCount: 0,
+        pct: null as number | null,
+        suggestedRating: null as number | null,
+      };
+    }
+
+    let evaluatedCount = 0;
+    let applicableWeight = 0;
+    let earnedWeight = 0;
+    let applicableCount = 0;
+    let performedCount = 0;
+
+    for (const item of activeChecklist.items) {
+      const resp = item.id ? itemResponses[item.id] : undefined;
+      if (!resp) continue;
+      evaluatedCount += 1;
+      if (resp.status === "not_applicable") continue;
+
+      const weight = Number(item.weight) > 0 ? Number(item.weight) : 10;
+      applicableCount += 1;
+      applicableWeight += weight;
+
+      if (resp.status === "performed_correctly") {
+        performedCount += 1;
+        earnedWeight += weight;
+      }
+    }
+
+    if (evaluatedCount === 0 || applicableWeight === 0) {
+      return {
+        evaluatedCount,
+        applicableCount,
+        performedCount,
+        pct: evaluatedCount > 0 ? 100 : null,
+        suggestedRating: evaluatedCount > 0 ? 5 : null,
+      };
+    }
+
+    const pct = Math.round((earnedWeight / applicableWeight) * 100);
+    const suggestedRating =
+      pct >= 90 ? 5 : pct >= 75 ? 4 : pct >= 60 ? 3 : pct >= 40 ? 2 : 1;
+
+    return {
+      evaluatedCount,
+      applicableCount,
+      performedCount,
+      pct,
+      suggestedRating,
+    };
+  }, [activeChecklist, itemResponses]);
+
+  const isChecklistSubmitted = Boolean(
+    activeChecklist?.evaluation?.submitted_at ||
+      String(activeChecklist?.evaluation?.status || "").toLowerCase() === "submitted"
   );
-  const aggregateScore = Math.round((criteriaAveragePct + Number(theoryScoreInput || 0)) / 2);
+
+  // Resolved read-only Theory score (derived strictly from mentee Post-Test / backend score)
+  const resolvedTheoryScore: number | null =
+    theoreticalResults?.postTest.score !== null &&
+    theoreticalResults?.postTest.score !== undefined
+      ? Number(theoreticalResults.postTest.score)
+      : assessment?.postTestScore !== null && assessment?.postTestScore !== undefined
+        ? Number(assessment.postTestScore)
+        : assessment?.theoryScore !== null && assessment?.theoryScore !== undefined
+          ? Number(assessment.theoryScore)
+          : theoryScoreInput;
+
+  // Aggregate score calculation from available Theory and Practical components
+  const criteriaAveragePct =
+    criteria.length > 0
+      ? Math.round(
+          criteria.reduce((acc, curr) => acc + curr.rating * 20, 0) / criteria.length
+        )
+      : null;
+
+  const practicalScorePct =
+    checklistMetrics.pct !== null
+      ? checklistMetrics.pct
+      : practicalScore >= 1
+        ? practicalScore * 20
+        : criteriaAveragePct;
+
+  const aggregateScore = (() => {
+    const hasTheory = resolvedTheoryScore !== null && Number.isFinite(resolvedTheoryScore);
+    const hasPractical = practicalScorePct !== null && Number.isFinite(practicalScorePct);
+    if (hasTheory && hasPractical) {
+      return Math.round((Number(resolvedTheoryScore) + Number(practicalScorePct)) / 2);
+    }
+    if (hasTheory) return Math.round(Number(resolvedTheoryScore));
+    if (hasPractical) return Math.round(Number(practicalScorePct));
+    return 0;
+  })();
 
   const handleToggleChecklist = (index: number) => {
     setChecklist((prev) => {
@@ -428,23 +554,84 @@ export function AssessmentGradingClient({
       }
     }
 
+    const derivedScore =
+      hasManualPracticalScore && practicalScore >= 1 && practicalScore <= 5
+        ? practicalScore
+        : checklistMetrics.suggestedRating ??
+          (practicalScore >= 1 && practicalScore <= 5 ? practicalScore : undefined);
+
     setIsSavingPracticalEval(true);
     setPracticalEvalMessage(null);
     try {
-      await submitAssessmentPracticalEvaluation(assessmentId, {
+      const evalRes = await submitAssessmentPracticalEvaluation(assessmentId, {
         checklist_id: activeChecklist.id,
         responses,
-        ...(practicalScore >= 1 && practicalScore <= 5
-          ? { practical_score: practicalScore }
-          : {}),
+        ...(derivedScore !== undefined ? { practical_score: derivedScore } : {}),
         submit: submitEvaluation,
       });
-      setPracticalEvalMessage({
-        type: "success",
-        text: submitEvaluation
-          ? `Practical OSCE checklist "${activeChecklist.title}" submitted successfully!`
-          : `Draft practical evaluation saved for "${activeChecklist.title}".`,
-      });
+
+      const resObj =
+        evalRes && typeof evalRes === "object"
+          ? (evalRes as Record<string, unknown>)
+          : {};
+      const resData =
+        resObj.data && typeof resObj.data === "object"
+          ? (resObj.data as Record<string, unknown>)
+          : resObj;
+      const backendScoreNum = Number(
+        resData.practical_score ??
+          (resData.evaluation as Record<string, unknown> | undefined)?.practical_score
+      );
+      const finalScore =
+        Number.isInteger(backendScoreNum) && backendScoreNum >= 1 && backendScoreNum <= 5
+          ? backendScoreNum
+          : derivedScore;
+
+      if (finalScore !== undefined && finalScore >= 1 && finalScore <= 5) {
+        setPracticalScore(finalScore);
+        if (submitEvaluation) {
+          await setAssessmentPracticalResult(assessmentId, finalScore).catch(() => undefined);
+        }
+      }
+
+      const [refreshedDetails, refreshedTheory, refreshedChecklists] = await Promise.all([
+        getAssessmentDetails(assessmentId).catch(() => null),
+        getAssessmentTheoreticalResults(assessmentId).catch(() => null),
+        getAssessmentPracticalChecklists(assessmentId, {
+          thematicAreaId: assessment?.thematicAreaId,
+        }).catch(() => null),
+      ]);
+
+      if (refreshedDetails) {
+        setAssessment(refreshedDetails);
+      }
+      if (refreshedTheory) {
+        setTheoreticalResults(refreshedTheory);
+      }
+      if (refreshedChecklists && refreshedChecklists.length > 0) {
+        setPracticalChecklists((prev) =>
+          refreshedChecklists.filter((c) => prev.some((p) => p.id === c.id))
+        );
+      }
+
+      if (submitEvaluation) {
+        const pctLabel =
+          checklistMetrics.pct !== null ? ` (${checklistMetrics.pct}% · ${finalScore ?? "-"}/5)` : "";
+        setPracticalEvalMessage({
+          type: "success",
+          text: `Practical checklist "${activeChecklist.title}" submitted${pctLabel}. Review feedback and click Submit & Finalize in the Grading Panel to complete evaluation.`,
+        });
+        setGradingDefaultTabs(["step-theory", "step-practical", "step-review"]);
+        setGradingAccordionKey((prev) => prev + 1);
+        window.setTimeout(() => {
+          gradingPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }, 100);
+      } else {
+        setPracticalEvalMessage({
+          type: "success",
+          text: `Draft practical evaluation saved for "${activeChecklist.title}".`,
+        });
+      }
       router.refresh();
     } catch (err: unknown) {
       setPracticalEvalMessage({
@@ -467,6 +654,22 @@ export function AssessmentGradingClient({
     setStatusMessage(null);
     try {
       await sync();
+      const [refreshedTheory, refreshedDetails] = await Promise.all([
+        getAssessmentTheoreticalResults(assessmentId).catch(() => null),
+        getAssessmentDetails(assessmentId).catch(() => null),
+      ]);
+      if (refreshedTheory) {
+        setTheoreticalResults(refreshedTheory);
+        if (refreshedTheory.postTest.score !== null && refreshedTheory.postTest.score !== undefined) {
+          setTheoryScoreInput(Number(refreshedTheory.postTest.score));
+        }
+      }
+      if (refreshedDetails) {
+        setAssessment(refreshedDetails);
+        if (refreshedDetails.theoryScore !== null && refreshedDetails.theoryScore !== undefined) {
+          setTheoryScoreInput(Number(refreshedDetails.theoryScore));
+        }
+      }
       setStatusMessage({ type: "success", text: `${label} synchronized from the backend.` });
       router.refresh();
     } catch (error) {
@@ -484,6 +687,10 @@ export function AssessmentGradingClient({
       ? buildChecklistResponsesPayload(activeChecklist)
       : [];
     const hasPracticalChecklist = Boolean(activeChecklist && activeChecklist.items.length > 0);
+    const effectivePracticalScore =
+      practicalScore >= 1 && practicalScore <= 5
+        ? practicalScore
+        : checklistMetrics.suggestedRating ?? 0;
 
     if (!hasPracticalChecklist && (criteria.length === 0 || checklist.length === 0)) {
       setStatusMessage({
@@ -492,17 +699,17 @@ export function AssessmentGradingClient({
       });
       return;
     }
-    if (criteria.length > 0 && criteria.some((criterion) => criterion.rating < 1)) {
+    if (!hasPracticalChecklist && criteria.length > 0 && criteria.some((criterion) => criterion.rating < 1)) {
       setStatusMessage({
         type: "error",
         text: "Score every clinical criterion before submitting the evaluation.",
       });
       return;
     }
-    if (!Number.isInteger(practicalScore) || practicalScore < 1 || practicalScore > 5) {
+    if (!Number.isInteger(effectivePracticalScore) || effectivePracticalScore < 1 || effectivePracticalScore > 5) {
       setStatusMessage({
         type: "error",
-        text: "Enter the practical assessment result on the 1-5 scale before submitting.",
+        text: "Evaluate the practical checklist or enter a practical assessment result (1-5) before finalizing.",
       });
       return;
     }
@@ -524,30 +731,34 @@ export function AssessmentGradingClient({
     setStatusMessage(null);
 
     try {
-      // 1. Submit Theory Score
-      await submitTheoryScore(assessmentId, {
-        theory_score: Math.max(0, Math.min(100, Number(theoryScoreInput))),
-      });
+      // 1. Sync Theory Score from exam results if available (non-blocking during practical evaluation)
+      if (resolvedTheoryScore !== null && Number.isFinite(resolvedTheoryScore)) {
+        await submitTheoryScore(assessmentId, {
+          theory_score: Math.max(0, Math.min(100, Number(resolvedTheoryScore))),
+        }).catch(() => syncAssessmentTheory(assessmentId).catch(() => undefined));
+      } else {
+        await syncAssessmentTheory(assessmentId).catch(() => undefined);
+      }
 
-      // 2. Submit Super Admin Practical OSCE Checklist Evaluation if evaluated
+      // 2. Submit Super Admin Practical Checklist Evaluation if evaluated
       if (activeChecklist && activeResponses.length > 0) {
         await submitAssessmentPracticalEvaluation(assessmentId, {
           checklist_id: activeChecklist.id,
           responses: activeResponses,
-          practical_score: practicalScore,
+          practical_score: effectivePracticalScore,
           submit: true,
         });
       }
 
-      // 3. Submit Checklist Items (if present)
-      if (checklist.length > 0) {
+      // 3. Submit Legacy Checklist Items only when no Super Admin checklist is active
+      if (!hasPracticalChecklist && checklist.length > 0) {
         await submitChecklist(assessmentId, {
           checklist_items: checklist,
         });
       }
 
-      // 4. Submit Criteria Scores (if present)
-      if (criteria.length > 0) {
+      // 4. Submit Criteria Scores only when no Super Admin checklist is active
+      if (!hasPracticalChecklist && criteria.length > 0) {
         await submitCriteriaScores(assessmentId, {
           criteria_scores: criteria.map((c) => ({
             criterion: c.criterion,
@@ -556,20 +767,26 @@ export function AssessmentGradingClient({
         });
       }
 
-      await setAssessmentPracticalResult(assessmentId, practicalScore);
+      await setAssessmentPracticalResult(assessmentId, effectivePracticalScore);
 
-      // 5. Review and Finalize (calls POST review followed by POST finalize)
-      await reviewAndFinalize(assessmentId, {
-        feedback,
-        aggregate_score: aggregateScore,
-      });
+      // 5. Save Mentor Feedback & Finalize (admin /review is only called for Admin accounts)
+      const outcome = await reviewAndFinalize(
+        assessmentId,
+        {
+          feedback,
+          aggregate_score: aggregateScore,
+        },
+        { isAdmin: isAdminReviewer }
+      );
 
       setStatusMessage({
         type: "success",
-        text: "Evaluation successfully submitted and finalized! Redirecting...",
+        text: outcome.finalized
+          ? "Evaluation successfully submitted and finalized! Redirecting..."
+          : "Practical rating, checklist, and feedback saved (awaiting administrator final review). Redirecting...",
       });
 
-      // Redirect mentor back to assessment list upon successful 200/201 response
+      // Redirect mentor back to assessment list upon successful completion
       setTimeout(() => {
         router.push("/my-assessments");
         router.refresh();
@@ -864,8 +1081,14 @@ export function AssessmentGradingClient({
             </CardHeader>
             <CardContent className="space-y-3 pt-2">
               <div className="rounded-lg bg-gray-50 p-4 text-sm text-gray-800 leading-relaxed border border-gray-100 whitespace-pre-wrap">
-                {assessment.instructions ||
-                  "Demonstrate normal spontaneous vaginal delivery with active management of the third stage, infection prevention precautions, vitals recording, and immediate newborn care."}
+                {assessment.instructions?.trim() ||
+                  assessment.feedback?.trim() ||
+                  activeChecklist?.description?.trim() ||
+                  (activeChecklist
+                    ? `Observe and evaluate practical competency for ${activeChecklist.title}${
+                        activeChecklist.procedure ? ` (${activeChecklist.procedure})` : ""
+                      }.`
+                    : "No clinical case instructions were provided for this assessment.")}
               </div>
 
               {assessment.referenceLink && (
@@ -900,7 +1123,17 @@ export function AssessmentGradingClient({
                   </CardDescription>
                 </div>
                 {activeChecklist && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isChecklistSubmitted && (
+                      <Badge className="bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-semibold">
+                        Submitted
+                      </Badge>
+                    )}
+                    {checklistMetrics.pct !== null && (
+                      <Badge variant="outline" className="bg-white text-[11px] font-semibold text-[#194611] border-emerald-200">
+                        Score: {checklistMetrics.pct}%
+                      </Badge>
+                    )}
                     <Badge variant="outline" className="bg-white text-[11px] font-semibold text-[#194611] border-emerald-200">
                       v{activeChecklist.version || 1} · {activeChecklist.items.length} Steps
                     </Badge>
@@ -1165,7 +1398,9 @@ export function AssessmentGradingClient({
             </CardContent>
           </Card>
 
-          {/* Submitted Case Files & Digital Evidence */}
+          {/* Submitted Case Files & Digital Evidence (only shown when attachments exist) */}
+          {((assessment.evidence && assessment.evidence.length > 0) ||
+            (assessment.attachmentNames && assessment.attachmentNames.length > 0)) && (
           <Card className="border-gray-200 shadow-xs">
             <CardHeader className="pb-2">
               <CardTitle className="text-base font-semibold text-gray-900 flex items-center gap-2">
@@ -1214,9 +1449,9 @@ export function AssessmentGradingClient({
                     </div>
                   ))}
                 </div>
-              ) : assessment.attachmentNames && assessment.attachmentNames.length > 0 ? (
+              ) : (
                 <div className="grid gap-3 sm:grid-cols-2">
-                  {assessment.attachmentNames.map((name, idx) => (
+                  {assessment.attachmentNames!.map((name, idx) => (
                     <div
                       key={idx}
                       className="flex items-center justify-between rounded-lg border border-gray-200 bg-gray-50 p-3"
@@ -1233,20 +1468,16 @@ export function AssessmentGradingClient({
                     </div>
                   ))}
                 </div>
-              ) : (
-                <div className="rounded-lg border border-dashed border-gray-200 bg-gray-50/50 p-6 text-center text-xs text-gray-500">
-                  <ShieldCheck className="mx-auto h-8 w-8 text-gray-400 mb-1" />
-                  No digital files submitted. Clinical competency verified via bedside direct observation.
-                </div>
               )}
             </CardContent>
           </Card>
+          )}
         </div>
 
         {/* ======================================================== */}
         {/* RIGHT COLUMN: STICKY GRADING PANEL (col-span-1)          */}
         {/* ======================================================== */}
-        <div className="lg:col-span-1">
+        <div ref={gradingPanelRef} className="lg:col-span-1">
           <div className="sticky top-4 space-y-4">
             <Card className="border-gray-200 shadow-md">
               <CardHeader className="border-b border-gray-100 bg-gray-50/70 pb-3">
@@ -1254,49 +1485,50 @@ export function AssessmentGradingClient({
                   Grading Panel
                 </CardTitle>
                 <CardDescription className="text-xs text-gray-500">
-                  Consolidated preceptor rubric & clinical sign-off
+                  Theory score is locked from the mentee&apos;s exam; record practical rating and sign-off below.
                 </CardDescription>
               </CardHeader>
 
               <CardContent className="p-0">
-                <Accordion type="single" defaultValue="step-theory">
-                  {/* 1. THEORY SCORE */}
+                <Accordion
+                  key={gradingAccordionKey}
+                  type="multiple"
+                  defaultValue={gradingDefaultTabs}
+                >
+                  {/* 1. THEORY SCORE (READ-ONLY) */}
                   <AccordionItem value="step-theory">
                     <AccordionTrigger>
                       <span className="flex items-center gap-2">
                         <BookOpen className="h-4 w-4 text-[#194611]" />
-                        <span>Theory Score</span>
+                        <span>Theory Score (From Exam)</span>
                       </span>
                     </AccordionTrigger>
                     <AccordionContent className="space-y-3">
                       <p className="text-xs text-gray-500">
-                        Score for oral exam, protocol knowledge, and case reasoning (0-100).
+                        Automatically pulled from the mentee&apos;s Theoretical Post-Test exam and cannot be edited manually.
                       </p>
-                      <div className="flex items-center gap-3">
-                        <Input
-                          type="number"
-                          min={0}
-                          max={100}
-                          value={theoryScoreInput}
-                          onChange={(e) =>
-                            setTheoryScoreInput(
-                              Math.max(0, Math.min(100, Number(e.target.value)))
-                            )
-                          }
-                          className="w-28 font-bold text-sm"
-                        />
-                        <span className="text-xs font-semibold text-gray-600">% score</span>
+                      <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/50 px-3 py-2.5">
+                        <span className="text-xs font-semibold text-gray-700">
+                          Post-Test Score
+                        </span>
+                        <span className="text-base font-bold text-[#194611]">
+                          {resolvedTheoryScore !== null
+                            ? `${Math.round(resolvedTheoryScore)}%`
+                            : "Pending"}
+                        </span>
                       </div>
                       <Button
                         type="button"
                         variant="outline"
+                        size="sm"
                         disabled={isSubmitting}
                         onClick={() =>
                           handleSyncScores(() => syncAssessmentTheory(assessmentId), "Theory score")
                         }
+                        className="w-full text-xs cursor-pointer"
                       >
-                        <RefreshCw className="mr-2 h-4 w-4" />
-                        Sync from quiz
+                        <RefreshCw className="mr-2 h-3.5 w-3.5" />
+                        Sync Latest Exam Score
                       </Button>
                     </AccordionContent>
                   </AccordionItem>
@@ -1306,32 +1538,56 @@ export function AssessmentGradingClient({
                     <AccordionTrigger>
                       <span className="flex items-center gap-2">
                         <CheckCircle2 className="h-4 w-4 text-[#194611]" />
-                        <span>Practical Result</span>
+                        <span>Practical Result (1-5)</span>
                       </span>
                     </AccordionTrigger>
                     <AccordionContent className="space-y-3">
                       <p className="text-xs text-gray-500">
-                        Record the observed practical result on the backend API 1-5 scale.
+                        {checklistMetrics.suggestedRating !== null
+                          ? `Suggested from checklist: ${checklistMetrics.suggestedRating} / 5 (${checklistMetrics.pct}% performed). Adjust 1-5 if needed.`
+                          : "Record the observed practical competency rating on the 1-5 scale."}
                       </p>
-                      <Input
-                        type="number"
-                        min={1}
-                        max={5}
-                        step={1}
-                        value={practicalScore || ""}
-                        onChange={(event) => setPracticalScore(Number(event.target.value))}
-                        className="w-28 font-bold text-sm"
-                        aria-label="Practical assessment result from 1 to 5"
-                      />
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {[1, 2, 3, 4, 5].map((val) => {
+                          const activeVal =
+                            practicalScore >= 1
+                              ? practicalScore
+                              : checklistMetrics.suggestedRating ?? 0;
+                          return (
+                            <button
+                              key={val}
+                              type="button"
+                              onClick={() => {
+                                setHasManualPracticalScore(true);
+                                setPracticalScore(val);
+                              }}
+                              className={cn(
+                                "py-1.5 text-xs font-bold rounded-md border transition cursor-pointer",
+                                activeVal === val
+                                  ? "bg-[#194611] text-white border-[#194611] shadow-2xs"
+                                  : "bg-white text-gray-700 border-gray-200 hover:bg-gray-100"
+                              )}
+                            >
+                              {val}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="flex justify-between text-[10px] text-gray-400">
+                        <span>1: Needs Support</span>
+                        <span>3: Competent</span>
+                        <span>5: Mastery</span>
+                      </div>
                     </AccordionContent>
                   </AccordionItem>
 
-                  {/* 2. PROCEDURAL CHECKLIST */}
+                  {/* 2. LEGACY PROCEDURAL CHECKLIST (only when no Super Admin checklist exists) */}
+                  {!activeChecklist && (
                   <AccordionItem value="step-checklist">
                     <AccordionTrigger>
                       <span className="flex items-center gap-2">
                         <ListChecks className="h-4 w-4 text-[#194611]" />
-                        <span>Checklist Steps</span>
+                        <span>Custom Checklist Steps</span>
                       </span>
                     </AccordionTrigger>
                     <AccordionContent className="space-y-2.5">
@@ -1371,21 +1627,23 @@ export function AssessmentGradingClient({
                       </div>
                     </AccordionContent>
                   </AccordionItem>
+                  )}
 
-                  {/* 3. CRITERIA RUBRIC */}
+                  {/* 3. OPTIONAL ADDITIONAL CRITERIA RUBRIC (legacy fallback only when no Super Admin checklist exists) */}
+                  {!activeChecklist && (
                   <AccordionItem value="step-rubric">
                     <AccordionTrigger>
                       <span className="flex items-center gap-2">
                         <Sliders className="h-4 w-4 text-[#194611]" />
-                        <span>Rubric Scoring (1-5 Scale)</span>
+                        <span>Additional Criteria Rubric (1-5)</span>
                       </span>
                     </AccordionTrigger>
                     <AccordionContent className="space-y-4">
                       <p className="text-xs text-gray-500">
-                        Score competencies on a 1 (Novice) to 5 (Mastered) scale.
+                        Optional domain criteria scoring on a 1 (Novice) to 5 (Mastered) scale.
                       </p>
                       {criteria.length === 0 ? (
-                        <p className="text-xs text-gray-400 italic py-1">Add the clinical criteria to evaluate for this assessment.</p>
+                        <p className="text-xs text-gray-400 italic py-1">Add clinical criteria if needed for custom assessments.</p>
                       ) : criteria.map((c, idx) => (
                         <div
                           key={idx}
@@ -1447,11 +1705,12 @@ export function AssessmentGradingClient({
                           }
                         >
                           <RefreshCw className="mr-2 h-4 w-4" />
-                          Sync from quiz
+                          Sync from rubric
                         </Button>
                       </div>
                     </AccordionContent>
                   </AccordionItem>
+                  )}
 
                   {/* 4. FINAL REVIEW */}
                   <AccordionItem value="step-review">
@@ -1487,12 +1746,12 @@ export function AssessmentGradingClient({
                   {isSubmitting ? (
                     <>
                       <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                      <span>Submitting & Finalizing...</span>
+                      <span>Submitting Evaluation...</span>
                     </>
                   ) : (
                     <>
                       <Send className="h-4 w-4 mr-2" />
-                      <span>Submit & Finalize</span>
+                      <span>{isAdminReviewer ? "Submit & Finalize" : "Submit Evaluation"}</span>
                     </>
                   )}
                 </Button>

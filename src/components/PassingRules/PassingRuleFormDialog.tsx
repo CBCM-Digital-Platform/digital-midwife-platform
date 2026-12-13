@@ -281,9 +281,14 @@ export function PassingRuleFormDialog({
 
         {/* Score Thresholds Grid */}
         <div className="pt-2 border-t border-gray-100">
-          <p className="text-xs font-semibold text-gray-700 mb-2">
-            Passing Thresholds (Pre-Test & Post-Test Theory: 0–100%, Practical OSCE: Level 1–5)
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <p className="text-xs font-semibold text-gray-700">
+              Passing Thresholds (Pre-Test & Post-Test Theory: 0–100%, Practical OSCE: Level 1–5)
+            </p>
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-[#194611] border border-emerald-200">
+              Composite Pass: Theory (min {postTestThreshold || 0}%) + Practical (min Level {practicalThreshold || 1}/5) = 100%
+            </span>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {/* Pre-Test Threshold */}
             <div>
