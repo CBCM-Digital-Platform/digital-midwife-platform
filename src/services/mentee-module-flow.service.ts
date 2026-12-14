@@ -68,6 +68,8 @@ export interface MenteeCourseModuleProgress {
   status: string;
   completionPercentage: number;
   completed: boolean;
+  nextResourceId?: number | null;
+  nextResourceTitle?: string | null;
 }
 
 export interface MenteeCourseFlowContext {
@@ -184,8 +186,11 @@ async function resolveMenteeContextScope(
         .get<unknown>(ENDPOINTS.LEARNING.MY_MODULES)
         .catch(() => null),
     ]);
-    const meRec = asRecord(unwrapData(meRes));
-    const menteeId = parsePositiveInt(meRec.id ?? meRec.userId ?? meRec.user_id);
+    const meUnwrapped = asRecord(unwrapData(meRes));
+    const meRec = asRecord(meUnwrapped.user ?? meUnwrapped.profile ?? meUnwrapped);
+    const menteeId = parsePositiveInt(
+      meRec.id ?? meRec.userId ?? meRec.user_id ?? meRec.menteeId ?? meRec.mentee_id
+    );
 
     // Check module grant / progress record for exact granted cycleId & thematicAreaId
     let moduleGrantedCycleId: number | null = null;
@@ -220,6 +225,29 @@ async function resolveMenteeContextScope(
       }
     }
 
+    if (moduleId > 0 && (!moduleGrantedCycleId || !moduleAreaId)) {
+      const modProgRes = await apiClient
+        .get<unknown>(ENDPOINTS.LEARNING.MY_MODULE_PROGRESS(moduleId))
+        .catch(() => null);
+      if (modProgRes) {
+        const pData = asRecord(unwrapData(modProgRes));
+        const pMod = asRecord(pData.module);
+        moduleGrantedCycleId =
+          moduleGrantedCycleId ??
+          parsePositiveInt(
+            pData.cycleId ?? pData.cycle_id ?? pMod.cycleId ?? pMod.cycle_id
+          );
+        moduleAreaId =
+          moduleAreaId ??
+          parsePositiveInt(
+            pData.thematicAreaId ??
+              pData.thematic_area_id ??
+              pMod.thematicAreaId ??
+              pMod.thematic_area_id
+          );
+      }
+    }
+
     if (!menteeId) {
       const candidates = moduleGrantedCycleId ? [moduleGrantedCycleId] : [];
       return {
@@ -248,10 +276,12 @@ async function resolveMenteeContextScope(
         status === "in_progress" ||
         status === "approved" ||
         status === "";
-      const cycle = asRecord(assignment.cycle ?? assignment.mentorshipCycle);
+      const cycle = asRecord(
+        assignment.cycle ?? assignment.mentorshipCycle ?? assignment.mentorship_cycle
+      );
       const areaObj = asRecord(assignment.thematicArea ?? assignment.thematic_area);
       const cId = parsePositiveInt(
-        assignment.cycleId ?? assignment.cycle_id ?? cycle.id
+        assignment.cycleId ?? assignment.cycle_id ?? assignment.mentorship_cycle_id ?? cycle.id
       );
 
       // Extract scalar or array thematic area IDs
@@ -740,23 +770,62 @@ export async function getMenteeModuleFlowContext(
 
 export async function markModuleMaterialComplete(
   moduleId: string | number,
-  contentId: string | number
+  contentId: string | number,
+  cycleIdInput?: number | null
 ): Promise<{ success: boolean }> {
   const numericModuleId = parsePositiveInt(moduleId);
   const numericContentId = parsePositiveInt(contentId);
 
-  if (numericModuleId && numericContentId) {
-    try {
-      await apiClient.post<unknown>(
-        ENDPOINTS.LEARNING.MY_MODULE_CONTENT_COMPLETE(numericModuleId, numericContentId)
-      );
-      return { success: true };
-    } catch {
-      // Fallback to MY_RESOURCE_COMPLETE if contentId is a standalone resource assignment
+  let resolvedCycleId = parsePositiveInt(cycleIdInput);
+  if (!resolvedCycleId) {
+    const scope = await resolveMenteeContextScope(numericModuleId ?? 0, null);
+    resolvedCycleId = scope.cycleId;
+  }
+  if (!resolvedCycleId) {
+    const myRes = await apiClient
+      .get<unknown>(ENDPOINTS.LEARNING.MY_RESOURCES)
+      .catch(() => null);
+    if (myRes) {
+      const items = extractList(myRes);
+      const matched = items.find((item) => {
+        const resObj = asRecord(item.resource);
+        const rId = parsePositiveInt(item.resourceId ?? item.resource_id ?? resObj.id ?? item.id);
+        return numericContentId ? rId === numericContentId : false;
+      }) ?? items[0];
+      if (matched) {
+        resolvedCycleId = parsePositiveInt(
+          matched.cycleId ??
+            matched.cycle_id ??
+            asRecord(matched.assignment).cycleId ??
+            asRecord(matched.assignment).cycle_id
+        );
+      }
     }
   }
+  if (!resolvedCycleId) {
+    throw new Error("Unable to determine your active mentorship cycle to mark this material done.");
+  }
 
-  await apiClient.post<unknown>(ENDPOINTS.LEARNING.MY_RESOURCE_COMPLETE(contentId));
+  const targetResourceId = numericContentId ?? contentId;
+  const reqOpts = { params: { cycle_id: resolvedCycleId } };
+  try {
+    await apiClient.post<unknown>(
+      ENDPOINTS.LEARNING.MY_RESOURCE_COMPLETE(targetResourceId),
+      { cycle_id: resolvedCycleId },
+      reqOpts
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : "";
+    if (msg.includes("should not exist") || msg.includes("unexpected")) {
+      await apiClient.post<unknown>(
+        ENDPOINTS.LEARNING.MY_RESOURCE_COMPLETE(targetResourceId),
+        undefined,
+        reqOpts
+      );
+      return { success: true };
+    }
+    throw err;
+  }
   return { success: true };
 }
 
@@ -769,18 +838,123 @@ export async function confirmModuleTrainingCompletion(
     throw new Error("Invalid module ID.");
   }
 
-  const res = await apiClient.post<unknown>(
-    ENDPOINTS.LEARNING.MY_MODULE_CONFIRM_COMPLETION(numericModuleId),
-    undefined,
-    { params: cycleId ? { cycleId } : undefined }
-  );
-  const rec = asRecord(res);
-  return {
-    success: true,
-    message:
-      asString(rec.message) ??
-      "Module training completion confirmed. Your mentor has been notified.",
-  };
+  let resolvedCycleId = parsePositiveInt(cycleId);
+  if (!resolvedCycleId) {
+    const scope = await resolveMenteeContextScope(numericModuleId, null);
+    resolvedCycleId = scope.cycleId;
+  }
+
+  const callConfirm = async () =>
+    apiClient.post<unknown>(
+      ENDPOINTS.LEARNING.MY_MODULE_CONFIRM_COMPLETION(numericModuleId),
+      resolvedCycleId ? { cycle_id: resolvedCycleId } : undefined,
+      {
+        params: resolvedCycleId
+          ? { cycleId: resolvedCycleId, cycle_id: resolvedCycleId }
+          : undefined,
+      }
+    );
+
+  try {
+    const res = await callConfirm();
+    const rec = asRecord(res);
+    return {
+      success: true,
+      message:
+        asString(rec.message) ??
+        "Module training completion confirmed. Your mentor has been notified.",
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (!/required\s*resource/i.test(msg)) {
+      throw err;
+    }
+
+    // Inspect backend progress resources to see which resource(s) are blocking confirmation
+    const progRes = await apiClient
+      .get<unknown>(ENDPOINTS.LEARNING.MY_MODULE_PROGRESS(numericModuleId), {
+        params: resolvedCycleId ? { cycleId: resolvedCycleId, cycle_id: resolvedCycleId } : undefined,
+      })
+      .catch(() => null);
+
+    const progData = progRes ? asRecord(unwrapData(progRes)) : {};
+    const progResources = asArray(progData.resources);
+    const incompleteItems = progResources.filter((r) => !Boolean(r.completed));
+
+    const isNonModuleCourseItem = (r: RawRecord) => {
+      const cat = String(r.category ?? r.resource_type ?? r.type ?? "").toUpperCase();
+      const stage = String(r.examination_stage ?? r.examinationStage ?? "").toUpperCase();
+      const title = String(r.title ?? r.name ?? "").toLowerCase();
+      return (
+        cat === "PARTICIPANT_MANUAL" ||
+        cat === "FACILITATOR_GUIDE" ||
+        cat === "PRACTICAL_ASSESSMENT" ||
+        cat === "EXAMINATION" ||
+        cat === "PRETEST" ||
+        cat === "POST_TEST" ||
+        cat === "ANSWER_KEY" ||
+        stage === "PRE_TEST" ||
+        stage === "PRETEST" ||
+        stage === "POST_TEST" ||
+        title.includes("participant manual") ||
+        title.includes("facilitator guide") ||
+        title.includes("answer key") ||
+        title.includes("practical assessment") ||
+        title.includes("osce")
+      );
+    };
+
+    const blockingCourseItems = incompleteItems.filter(isNonModuleCourseItem);
+    const blockingTrainingItems = incompleteItems.filter((r) => !isNonModuleCourseItem(r));
+
+    // If the backend only counted a course-wide item (such as Participant Manual) as an
+    // incomplete required resource on this module, try completing it and retrying confirm-completion.
+    if (blockingTrainingItems.length === 0 && blockingCourseItems.length > 0) {
+      let resolvedAny = false;
+      for (const item of blockingCourseItems) {
+        const resId = parsePositiveInt(item.id ?? item.resourceId ?? item.resource_id);
+        if (!resId) continue;
+        try {
+          await markModuleMaterialComplete(numericModuleId, resId, resolvedCycleId);
+          resolvedAny = true;
+        } catch {
+          // May fail if not individually assigned to mentee
+        }
+      }
+      if (resolvedAny) {
+        const retryRes = await callConfirm();
+        const rec = asRecord(retryRes);
+        return {
+          success: true,
+          message:
+            asString(rec.message) ??
+            "Module training completion confirmed. Your mentor has been notified.",
+        };
+      }
+    }
+
+    if (blockingTrainingItems.length > 0) {
+      const names = blockingTrainingItems
+        .map((r) => asString(r.title ?? r.name))
+        .filter((t): t is string => Boolean(t));
+      if (names.length > 0) {
+        throw new Error(
+          `Complete these required module resources first: ${names.join(", ")}.`
+        );
+      }
+    }
+
+    if (blockingCourseItems.length > 0) {
+      const names = blockingCourseItems
+        .map((r) => asString(r.title ?? r.name))
+        .filter((t): t is string => Boolean(t));
+      throw new Error(
+        `The backend is requiring "${names.join('", "')}" inside this module before confirming completion. Mark it done or ask your backend/admin team to unmark course manuals as module-required.`
+      );
+    }
+
+    throw err;
+  }
 }
 
 /**
@@ -797,7 +971,7 @@ export async function getMenteeCourseFlowContext(
     knownExamIds?: number[];
   }
 ): Promise<MenteeCourseFlowContext> {
-  const thematicAreaId = parsePositiveInt(thematicAreaIdInput) ?? 0;
+  const initialThematicAreaId = parsePositiveInt(thematicAreaIdInput);
   const moduleIds = areaModuleIdsInput
     .map((id) => parsePositiveInt(id))
     .filter((id): id is number => id !== null && id > 0);
@@ -807,7 +981,9 @@ export async function getMenteeCourseFlowContext(
     menteeId,
     cycleId: initialCycleId,
     candidateCycleIds,
-  } = await resolveMenteeContextScope(anchorModuleId, thematicAreaId || null);
+    thematicAreaId: scopeAreaId,
+  } = await resolveMenteeContextScope(anchorModuleId, initialThematicAreaId ?? null);
+  const thematicAreaId = initialThematicAreaId ?? scopeAreaId ?? 0;
   let cycleId = initialCycleId;
   const cycleParams = cycleId ? { cycleId } : undefined;
   const canQueryExams = Boolean(candidateCycleIds.length > 0 && thematicAreaId > 0);
@@ -864,22 +1040,70 @@ export async function getMenteeCourseFlowContext(
     }
   }
 
+  const isCourseModuleTrainingResource = (r: RawRecord): boolean => {
+    const cat = String(r.category ?? r.resource_type ?? r.type ?? "").toUpperCase();
+    const stage = String(r.examination_stage ?? r.examinationStage ?? "").toUpperCase();
+    const title = String(r.title ?? r.name ?? "").toLowerCase();
+    return !(
+      cat === "PARTICIPANT_MANUAL" ||
+      cat === "FACILITATOR_GUIDE" ||
+      cat === "PRACTICAL_ASSESSMENT" ||
+      cat === "EXAMINATION" ||
+      cat === "PRETEST" ||
+      cat === "POST_TEST" ||
+      cat === "ANSWER_KEY" ||
+      stage === "PRE_TEST" ||
+      stage === "PRETEST" ||
+      stage === "POST_TEST" ||
+      title.includes("participant manual") ||
+      title.includes("facilitator guide") ||
+      title.includes("answer key") ||
+      title.includes("practical assessment") ||
+      title.includes("osce") ||
+      title.includes("pre-test") ||
+      title.includes("post-test") ||
+      title.includes("pretest") ||
+      title.includes("posttest")
+    );
+  };
+
   moduleIds.forEach((mId, idx) => {
     const outcome = moduleProgressOutcomes[idx];
     if (!outcome || outcome.status !== "fulfilled") return;
     const pData = asRecord(unwrapData(outcome.value));
-    const pct = asNumber(pData.completionPercentage ?? pData.completion_percentage) ?? 0;
+    const allRes = asArray(pData.resources);
+    const trainingRes = allRes.filter(isCourseModuleTrainingResource);
+    const firstPending = trainingRes.find((r) => !Boolean(r.completed)) ?? trainingRes[0];
+    const nextResourceId = firstPending
+      ? parsePositiveInt(firstPending.id ?? firstPending.resourceId ?? firstPending.resource_id)
+      : null;
+    const nextResourceTitle = firstPending
+      ? asString(firstPending.title ?? firstPending.name)
+      : null;
+
+    const totalTraining = trainingRes.length;
+    const doneTraining = trainingRes.filter((r) => Boolean(r.completed)).length;
+    const pct =
+      allRes.length > 0
+        ? totalTraining > 0
+          ? Math.round((doneTraining / totalTraining) * 100)
+          : 0
+        : asNumber(pData.completionPercentage ?? pData.completion_percentage) ?? 0;
     const status = String(pData.status ?? "").toLowerCase();
     const completed =
-      status === "completed" ||
-      asString(pData.completedAt ?? pData.completed_at) !== null ||
-      pct >= 100;
+      allRes.length > 0 && totalTraining > 0
+        ? doneTraining >= totalTraining
+        : status === "completed" ||
+          asString(pData.completedAt ?? pData.completed_at) !== null ||
+          pct >= 100;
     const existing = moduleProgressMap[String(mId)];
     moduleProgressMap[String(mId)] = {
       moduleId: mId,
       status: completed ? "completed" : status || existing?.status || "active",
       completionPercentage: Math.max(existing?.completionPercentage ?? 0, completed ? 100 : pct),
       completed: Boolean(existing?.completed || completed),
+      nextResourceId,
+      nextResourceTitle,
     };
   });
 

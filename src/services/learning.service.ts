@@ -21,29 +21,33 @@ export async function getThematicAreaNameMap(): Promise<Map<string, string>> {
   }
 
   const map = new Map<string, string>();
+  let loadedFromLiveApi = false;
 
-  // 1. Seed from known MOH clinical thematic framework
-  INITIAL_THEMATIC_AREAS.forEach((ta) => {
-    map.set(String(ta.id), ta.name);
-    if (ta.code) {
-      map.set(ta.code.toLowerCase(), ta.name);
-    }
-  });
-
-  // 2. Fetch and overlay live backend thematic areas
+  // Fetch live backend thematic areas first so real DB names take precedence over fallback defaults
   try {
     const list = await getThematicAreas();
-    if (Array.isArray(list)) {
+    if (Array.isArray(list) && list.length > 0 && list !== INITIAL_THEMATIC_AREAS) {
+      loadedFromLiveApi = true;
       list.forEach((ta) => {
         if (ta.id) map.set(String(ta.id), ta.name);
         if (ta.code) map.set(ta.code.toLowerCase(), ta.name);
       });
     }
   } catch {
-    // Retain initial seeded map
+    // Fall back to seeded map for this call only
   }
 
-  cachedThematicAreaMap = map;
+  if (loadedFromLiveApi) {
+    cachedThematicAreaMap = map;
+    return map;
+  }
+
+  INITIAL_THEMATIC_AREAS.forEach((ta) => {
+    if (!map.has(String(ta.id))) map.set(String(ta.id), ta.name);
+    if (ta.code && !map.has(ta.code.toLowerCase())) {
+      map.set(ta.code.toLowerCase(), ta.name);
+    }
+  });
   return map;
 }
 
@@ -57,29 +61,33 @@ export function resolveThematicAreaTitle(
 ): string {
   const idStr = id !== undefined && id !== null ? String(id).trim() : "";
 
-  // 1. If we have a thematicAreaId, check the map / cache
+  // 1. Always trust an explicit descriptive name returned directly by the API
+  if (
+    rawName &&
+    !rawName.startsWith("Thematic Area #") &&
+    isNaN(Number(rawName)) &&
+    rawName !== "General Midwifery" &&
+    rawName !== "Assigned Course" &&
+    rawName.trim() !== ""
+  ) {
+    return rawName.trim();
+  }
+
+  // 2. Otherwise look up by thematic area ID in the live map
   if (idStr) {
     const fromMap = map?.get(idStr) || cachedThematicAreaMap?.get(idStr);
     if (fromMap) return fromMap;
+  }
 
+  // 3. Fall back to seeded framework map only if neither live map nor rawName resolved
+  if (idStr) {
     const fromInitial = INITIAL_THEMATIC_AREAS.find(
       (a) => String(a.id) === idStr || a.code.toLowerCase() === idStr.toLowerCase()
     );
     if (fromInitial) return fromInitial.name;
   }
 
-  // 2. If rawName is already a descriptive title, return it directly
-  if (
-    rawName &&
-    !rawName.startsWith("Thematic Area #") &&
-    isNaN(Number(rawName)) &&
-    rawName !== "General Midwifery" &&
-    rawName.trim() !== ""
-  ) {
-    return rawName.trim();
-  }
-
-  // 3. If rawName was formatted like "Thematic Area #1", extract ID and resolve
+  // 4. If rawName was formatted like "Thematic Area #1", extract ID and resolve
   if (rawName && rawName.startsWith("Thematic Area #")) {
     const extractedId = rawName.replace("Thematic Area #", "").trim();
     const fromMap = map?.get(extractedId) || cachedThematicAreaMap?.get(extractedId);
@@ -91,12 +99,12 @@ export function resolveThematicAreaTitle(
     if (fromInitial) return fromInitial.name;
   }
 
-  // 4. Fallback if ID is present but unmapped
+  // 5. Fallback if ID is present but unmapped
   if (idStr) {
     return `Thematic Area #${idStr}`;
   }
 
-  return rawName || "General Midwifery";
+  return rawName || "Assigned Course";
 }
 
 /**
@@ -122,20 +130,32 @@ export function normalizeLearningModule(
     module.thematic_area_id ??
     module.thematicAreaId ??
     (typeof raw.thematic_area === "object" ? raw.thematic_area?.id : undefined) ??
-    (typeof raw.thematicArea === "object" ? raw.thematicArea?.id : undefined);
+    (typeof raw.thematicArea === "object" ? raw.thematicArea?.id : undefined) ??
+    (typeof module.thematic_area === "object" ? module.thematic_area?.id : undefined) ??
+    (typeof module.thematicArea === "object" ? module.thematicArea?.id : undefined);
 
-  // Resolve raw name string if provided by backend
+  // Resolve raw name string if provided by backend (checking both row and nested module)
   let rawName: string | undefined;
+  const areaObj =
+    (typeof raw.thematic_area === "object" && raw.thematic_area) ||
+    (typeof raw.thematicArea === "object" && raw.thematicArea) ||
+    (typeof module.thematic_area === "object" && module.thematic_area) ||
+    (typeof module.thematicArea === "object" && module.thematicArea) ||
+    null;
   if (typeof raw.thematic_area === "string") {
     rawName = raw.thematic_area;
-  } else if (raw.thematic_area?.name) {
-    rawName = raw.thematic_area.name;
   } else if (typeof raw.thematicArea === "string") {
     rawName = raw.thematicArea;
-  } else if (raw.thematicArea?.name) {
-    rawName = raw.thematicArea.name;
+  } else if (areaObj?.name) {
+    rawName = areaObj.name;
+  } else if (typeof module.thematic_area === "string") {
+    rawName = module.thematic_area;
+  } else if (typeof module.thematicArea === "string") {
+    rawName = module.thematicArea;
   } else if (raw.thematic_area_name || raw.thematicAreaName) {
     rawName = raw.thematic_area_name || raw.thematicAreaName;
+  } else if (module.thematic_area_name || module.thematicAreaName) {
+    rawName = module.thematic_area_name || module.thematicAreaName;
   }
 
   // Derive the human-readable clinical title
@@ -249,6 +269,376 @@ export interface GetModulesFilters {
   authorizedOnly?: boolean;
 }
 
+function extractLearningArray(payload: any, extraKeys: string[] = []): Array<Record<string, any>> {
+  let current = payload;
+  for (let depth = 0; depth < 5; depth += 1) {
+    if (Array.isArray(current)) return current;
+    if (!current || typeof current !== "object") break;
+    for (const key of [
+      "items",
+      "assignments",
+      "modules",
+      "resources",
+      "thematic_areas",
+      "thematicAreas",
+      "results",
+      ...extraKeys,
+    ]) {
+      if (Array.isArray(current[key])) return current[key];
+    }
+    if (current.data !== undefined && current.data !== current) {
+      current = current.data;
+      continue;
+    }
+    break;
+  }
+  return [];
+}
+
+async function hydrateMissingModuleThematicAreas(
+  rawRows: Array<Record<string, any>>,
+  areaMap: Map<string, string>,
+  preloadedMyResList?: any
+): Promise<LearningModule[]> {
+  const isGenericAreaName = (name?: string | null) =>
+    !name ||
+    name === "General Midwifery" ||
+    name === "Assigned Course" ||
+    name.startsWith("Thematic Area #");
+
+  const normalizedEntries = rawRows.map((rawRow) => {
+    const modObj = rawRow?.module && typeof rawRow.module === "object" ? rawRow.module : {};
+    const rawCycleId = parsePositiveInt(
+      rawRow?.cycle_id ??
+        rawRow?.cycleId ??
+        modObj?.cycle_id ??
+        modObj?.cycleId ??
+        rawRow?.assignment?.cycle_id ??
+        rawRow?.assignment?.cycleId
+    );
+    return {
+      mod: normalizeLearningModule(rawRow, areaMap),
+      rawCycleId,
+    };
+  });
+
+  const needsAreaHydration = normalizedEntries.some(
+    ({ mod }) => !mod.thematicAreaId || isGenericAreaName(mod.thematicAreaName)
+  );
+  if (!needsAreaHydration) {
+    return normalizedEntries.map(({ mod }) => mod);
+  }
+
+  const myResList =
+    preloadedMyResList !== undefined
+      ? preloadedMyResList
+      : await apiClient.get<any>(ENDPOINTS.LEARNING.MY_RESOURCES).catch(() => null);
+
+  const resourceAreaByModule = new Map<string, { areaId?: number; areaName?: string }>();
+  const rawResArr = extractLearningArray(myResList, ["resources"]);
+  for (const r of rawResArr) {
+    const resObj = r?.resource || r || {};
+    const mId = parsePositiveInt(r?.module_id ?? r?.moduleId ?? resObj?.module_id ?? resObj?.moduleId);
+    const aId = parsePositiveInt(
+      r?.thematic_area_id ??
+        r?.thematicAreaId ??
+        resObj?.thematic_area_id ??
+        resObj?.thematicAreaId ??
+        resObj?.thematicArea?.id ??
+        resObj?.thematic_area?.id
+    );
+    const aName =
+      resObj?.thematicArea?.name ||
+      resObj?.thematic_area?.name ||
+      r?.thematicArea?.name ||
+      r?.thematic_area_name;
+    if (mId && (aId || aName)) {
+      resourceAreaByModule.set(String(mId), { areaId: aId ?? undefined, areaName: aName });
+    }
+  }
+
+  // Fetch mentee assignments & cycle thematic areas when module rows omit thematic_area_id
+  const assignedAreasByCycle = new Map<number, { id: number; name: string }>();
+  const uniqueAssignedAreas = new Map<number, { id: number; name: string }>();
+  if (normalizedEntries.some(({ mod }) => !mod.thematicAreaId)) {
+    try {
+      const meRes = await apiClient.get<any>("/api/v1/users/me");
+      const meUnwrapped = meRes?.data?.data ?? meRes?.data ?? meRes;
+      const meData = meUnwrapped?.user || meUnwrapped?.profile || meUnwrapped;
+      const menteeId = parsePositiveInt(
+        meData?.id ?? meData?.userId ?? meData?.user_id ?? meData?.menteeId ?? meData?.mentee_id
+      );
+      if (menteeId) {
+        const assignRes = await apiClient
+          .get<any>(ENDPOINTS.ASSIGNMENTS.MENTEE_ASSIGNMENTS(menteeId))
+          .catch(() => null);
+        const assignList = extractLearningArray(assignRes, ["assignments"]);
+        const isActiveAssignment = (a: Record<string, any>) => {
+          const s = String(a?.status || "").toLowerCase();
+          return s === "assigned" || s === "active" || s === "in_progress" || s === "approved" || s === "";
+        };
+        const activeFirst = [
+          ...assignList.filter(isActiveAssignment),
+          ...assignList.filter((a) => !isActiveAssignment(a)),
+        ];
+        const cyclesMissingAreas = new Set<number>();
+        for (const row of activeFirst) {
+          const cycleObj = (row?.cycle || row?.mentorshipCycle || row?.mentorship_cycle) as
+            | Record<string, any>
+            | undefined;
+          const cId = parsePositiveInt(
+            row?.cycleId ?? row?.cycle_id ?? row?.mentorship_cycle_id ?? cycleObj?.id
+          );
+          const singleArea = (
+            row?.thematicArea ||
+            row?.thematic_area ||
+            cycleObj?.thematicArea ||
+            cycleObj?.thematic_area
+          ) as Record<string, any> | undefined;
+          const areaCandidates: Array<{ id: number; name: string }> = [];
+          const sId = parsePositiveInt(
+            row?.thematicAreaId ??
+              row?.thematic_area_id ??
+              cycleObj?.thematicAreaId ??
+              cycleObj?.thematic_area_id ??
+              singleArea?.id
+          );
+          if (sId) {
+            const sName = String(
+              singleArea?.name ||
+                singleArea?.title ||
+                resolveThematicAreaTitle(sId, undefined, areaMap)
+            );
+            areaCandidates.push({ id: sId, name: sName });
+          }
+          const multi =
+            row?.thematicAreas ??
+            row?.thematic_areas ??
+            cycleObj?.thematicAreas ??
+            cycleObj?.thematic_areas;
+          if (Array.isArray(multi)) {
+            for (const item of multi) {
+              const id = parsePositiveInt(
+                item?.id ?? item?.thematicAreaId ?? item?.thematic_area_id ?? item
+              );
+              if (id) {
+                const name = String(
+                  item?.name || item?.title || resolveThematicAreaTitle(id, undefined, areaMap)
+                );
+                areaCandidates.push({ id, name });
+              }
+            }
+          }
+          if (cId && areaCandidates.length === 0) {
+            cyclesMissingAreas.add(cId);
+          }
+          for (const area of areaCandidates) {
+            if (!isGenericAreaName(area.name)) {
+              areaMap.set(String(area.id), area.name);
+            }
+            if (!uniqueAssignedAreas.has(area.id)) {
+              uniqueAssignedAreas.set(area.id, area);
+            }
+            if (cId && !assignedAreasByCycle.has(cId)) {
+              assignedAreasByCycle.set(cId, area);
+            }
+          }
+        }
+
+        if (cyclesMissingAreas.size > 0) {
+          await Promise.allSettled(
+            Array.from(cyclesMissingAreas).map(async (cId) => {
+              const cycleAreasRes = await apiClient
+                .get<any>(ENDPOINTS.CYCLES.THEMATIC_AREAS(cId))
+                .catch(() => null);
+              const cycleAreas = extractLearningArray(cycleAreasRes, [
+                "thematic_areas",
+                "thematicAreas",
+              ]);
+              for (const item of cycleAreas) {
+                const areaObj = item?.thematicArea ?? item?.thematic_area ?? item;
+                const id = parsePositiveInt(
+                  areaObj?.id ?? item?.thematicAreaId ?? item?.thematic_area_id
+                );
+                if (id) {
+                  const name = String(
+                    areaObj?.name ||
+                      areaObj?.title ||
+                      resolveThematicAreaTitle(id, undefined, areaMap)
+                  );
+                  const area = { id, name };
+                  if (!isGenericAreaName(name)) areaMap.set(String(id), name);
+                  if (!uniqueAssignedAreas.has(id)) uniqueAssignedAreas.set(id, area);
+                  if (!assignedAreasByCycle.has(cId)) assignedAreasByCycle.set(cId, area);
+                }
+              }
+            })
+          );
+        }
+      }
+    } catch {
+      // Ignore optional assignment lookup failures
+    }
+  }
+
+  const hydrated = await Promise.all(
+    normalizedEntries.map(async ({ mod, rawCycleId }) => {
+      const areaNameStr = mod.thematicAreaName ?? "";
+      if (Boolean(mod.thematicAreaId) && !isGenericAreaName(areaNameStr)) {
+        return mod;
+      }
+
+      if (mod.thematicAreaId) {
+        const mappedName = areaMap.get(String(mod.thematicAreaId));
+        if (mappedName && !isGenericAreaName(mappedName)) {
+          return { ...mod, thematicAreaName: mappedName };
+        }
+      }
+
+      const fromRes = resourceAreaByModule.get(String(mod.id));
+      if (fromRes?.areaId || (fromRes?.areaName && !isGenericAreaName(fromRes.areaName))) {
+        const areaId = fromRes.areaId ?? mod.thematicAreaId;
+        return {
+          ...mod,
+          thematicAreaId: areaId,
+          thematicAreaName: resolveThematicAreaTitle(areaId, fromRes.areaName, areaMap),
+        };
+      }
+
+      const cycleParamOpt = rawCycleId ? { params: { cycleId: rawCycleId } } : undefined;
+      const [detailRes, progRes, pubDetailRes, modResourcesRes] = await Promise.allSettled([
+        apiClient.get<any>(ENDPOINTS.LEARNING.MY_MODULE_DETAIL(mod.id), cycleParamOpt),
+        apiClient.get<any>(ENDPOINTS.LEARNING.MY_MODULE_PROGRESS(mod.id), cycleParamOpt),
+        apiClient.get<any>(ENDPOINTS.LEARNING.DETAIL(mod.id)),
+        apiClient.get<any>(ENDPOINTS.LEARNING.RESOURCES_BY_MODULE(mod.id)),
+      ]);
+      const detailEnvelope =
+        detailRes.status === "fulfilled"
+          ? detailRes.value?.data?.data ?? detailRes.value?.data ?? detailRes.value
+          : null;
+      const detailRaw = detailEnvelope?.module || detailEnvelope;
+      const progEnvelope =
+        progRes.status === "fulfilled"
+          ? progRes.value?.data?.data ?? progRes.value?.data ?? progRes.value
+          : null;
+      const progRaw = progEnvelope?.module || progEnvelope;
+      const pubDetailRaw =
+        pubDetailRes.status === "fulfilled"
+          ? pubDetailRes.value?.data?.module || pubDetailRes.value?.data || pubDetailRes.value
+          : null;
+
+      let resourceDerivedAreaId: number | undefined;
+      let resourceDerivedAreaName: string | undefined;
+      const candidateResourceLists: Array<Record<string, any>> = [
+        ...(modResourcesRes.status === "fulfilled"
+          ? extractLearningArray(modResourcesRes.value, ["resources"])
+          : []),
+        ...extractLearningArray(detailEnvelope?.resources ?? detailEnvelope?.contents),
+        ...extractLearningArray(progEnvelope?.resources ?? progEnvelope?.contents),
+      ];
+      for (const mr of candidateResourceLists) {
+        const inner = (
+          mr?.resource && typeof mr.resource === "object" ? mr.resource : mr
+        ) as Record<string, any>;
+        const tObj = (
+          inner?.thematicArea ||
+          inner?.thematic_area ||
+          mr?.thematicArea ||
+          mr?.thematic_area
+        ) as Record<string, any> | undefined;
+        const aId = parsePositiveInt(
+          inner?.thematic_area_id ??
+            inner?.thematicAreaId ??
+            tObj?.id ??
+            mr?.thematic_area_id ??
+            mr?.thematicAreaId
+        );
+        const aName = (tObj?.name || tObj?.title || inner?.thematicAreaName) as string | undefined;
+        if (aId) {
+          resourceDerivedAreaId = aId;
+          resourceDerivedAreaName = aName;
+          break;
+        }
+      }
+
+      for (const source of [detailRaw, pubDetailRaw, progRaw]) {
+        if (!source) continue;
+        const resolved = normalizeLearningModule({ ...source, id: mod.id }, areaMap);
+        const candidateId = resolved.thematicAreaId ?? mod.thematicAreaId ?? resourceDerivedAreaId;
+        const candidateName = !isGenericAreaName(resolved.thematicAreaName)
+          ? resolved.thematicAreaName
+          : resourceDerivedAreaName;
+        if (candidateId || !isGenericAreaName(candidateName)) {
+          return {
+            ...mod,
+            thematicAreaId: candidateId,
+            thematicAreaName: resolveThematicAreaTitle(candidateId, candidateName, areaMap),
+            thematicArea: resolved.thematicArea ?? mod.thematicArea,
+          };
+        }
+      }
+
+      if (resourceDerivedAreaId || !isGenericAreaName(resourceDerivedAreaName)) {
+        return {
+          ...mod,
+          thematicAreaId: resourceDerivedAreaId ?? mod.thematicAreaId,
+          thematicAreaName: resolveThematicAreaTitle(
+            resourceDerivedAreaId,
+            resourceDerivedAreaName,
+            areaMap
+          ),
+        };
+      }
+
+      const cycleCandidates = [
+        rawCycleId,
+        parsePositiveInt(
+          (detailRaw as any)?.cycle_id ??
+            (detailRaw as any)?.cycleId ??
+            detailEnvelope?.cycle_id ??
+            detailEnvelope?.cycleId
+        ),
+        parsePositiveInt(
+          (progRaw as any)?.cycle_id ??
+            (progRaw as any)?.cycleId ??
+            progEnvelope?.cycle_id ??
+            progEnvelope?.cycleId
+        ),
+        parsePositiveInt((pubDetailRaw as any)?.cycle_id ?? (pubDetailRaw as any)?.cycleId),
+      ].filter((id): id is number => id !== null && id > 0);
+
+      for (const cId of cycleCandidates) {
+        const matchedArea = assignedAreasByCycle.get(cId);
+        if (matchedArea) {
+          return {
+            ...mod,
+            thematicAreaId: matchedArea.id,
+            thematicAreaName: resolveThematicAreaTitle(matchedArea.id, matchedArea.name, areaMap),
+          };
+        }
+      }
+      if (uniqueAssignedAreas.size === 1) {
+        const onlyArea = Array.from(uniqueAssignedAreas.values())[0];
+        return {
+          ...mod,
+          thematicAreaId: onlyArea.id,
+          thematicAreaName: resolveThematicAreaTitle(onlyArea.id, onlyArea.name, areaMap),
+        };
+      }
+
+      return mod;
+    })
+  );
+
+  const seenIds = new Set<string>();
+  return hydrated.filter((m) => {
+    const key = String(m.id ?? "");
+    if (!key || seenIds.has(key)) return false;
+    seenIds.add(key);
+    return true;
+  });
+}
+
 /**
  * GET /api/v1/learning/modules
  * Supports live Swagger filters: status, thematicAreaId, publishedOnly, authorizedOnly.
@@ -268,25 +658,24 @@ export async function getModules(filters?: GetModulesFilters): Promise<LearningM
       apiClient.get<any>(ENDPOINTS.LEARNING.BASE, { params }),
       getThematicAreaNameMap().catch(() => new Map<string, string>()),
     ]);
-    const raw = res?.data?.modules || res?.data?.items || res?.data || res?.modules || res?.items || res;
-    const list = Array.isArray(raw) ? raw : [];
+    const list = extractLearningArray(res, ["modules"]);
     if (list.length > 0) {
-      return list.map((m) => normalizeLearningModule(m, areaMap));
+      return hydrateMissingModuleThematicAreas(list, areaMap);
     }
-  } catch (error: any) {
+  } catch {
     // Expected when role is mentee without global modules read access
   }
 
   // 1. Try mentee enrolled modules endpoint: GET /api/v1/learning/my/modules
   try {
-    const [myRes, areaMap] = await Promise.all([
+    const [myRes, areaMap, myResList] = await Promise.all([
       apiClient.get<any>(ENDPOINTS.LEARNING.MY_MODULES),
       getThematicAreaNameMap().catch(() => new Map<string, string>()),
+      apiClient.get<any>(ENDPOINTS.LEARNING.MY_RESOURCES).catch(() => null),
     ]);
-    const rawMy = myRes?.data?.modules || myRes?.data?.items || myRes?.data || myRes?.modules || myRes?.items || myRes;
-    const myList = Array.isArray(rawMy) ? rawMy : [];
+    const myList = extractLearningArray(myRes, ["modules"]);
     if (myList.length > 0) {
-      return myList.map((m) => normalizeLearningModule(m, areaMap));
+      return hydrateMissingModuleThematicAreas(myList, areaMap, myResList);
     }
   } catch {}
 
@@ -380,38 +769,59 @@ export async function getThematicAreaGuidesAndManuals(
 
   const ingest = (rawList: Array<Record<string, unknown>>) => {
     for (const item of rawList) {
+      // Unwrap MY_RESOURCES assignment wrappers ({ id, status, resource: { ... } })
+      const resItem = (
+        item?.resource && typeof item.resource === "object" ? item.resource : item
+      ) as Record<string, unknown>;
+      const resolvedId = resItem?.id ?? item?.resource_id ?? item?.resourceId ?? item?.id;
+      const category = (resItem?.category ?? resItem?.resource_type ?? resItem?.type ?? item?.category) as string | undefined;
+      const titleRaw = (resItem?.title ?? resItem?.name ?? item?.title ?? item?.name) as string | undefined;
+      const descriptionRaw = (resItem?.description ?? resItem?.summary ?? item?.description ?? item?.summary) as string | undefined;
+      const stageRaw = (resItem?.examination_stage ?? resItem?.examinationStage ?? item?.examination_stage ?? item?.examinationStage) as string | undefined;
+
       if (
         isAssessmentMaterial({
-          category: item?.category as string | undefined,
-          title: (item?.title ?? item?.name) as string | undefined,
-          description: (item?.description ?? item?.summary) as string | undefined,
-          examinationStage: (item?.examination_stage ?? item?.examinationStage) as string | undefined,
+          category,
+          title: titleRaw,
+          description: descriptionRaw,
+          examinationStage: stageRaw,
         }) ||
         isPracticalAssessmentResource({
-          category: item?.category as string | undefined,
-          title: (item?.title ?? item?.name) as string | undefined,
-          description: (item?.description ?? item?.summary) as string | undefined,
-          examinationStage: (item?.examination_stage ?? item?.examinationStage) as string | undefined,
+          category,
+          title: titleRaw,
+          description: descriptionRaw,
+          examinationStage: stageRaw,
         })
       ) {
         continue;
       }
 
-      const cat = String(item?.category || "").toUpperCase();
-      const title = String(item?.title || item?.name || "").toLowerCase();
+      const cat = String(category || "").toUpperCase();
+      const title = String(titleRaw || "").toLowerCase();
       const isTarget =
         targetCategories.has(cat) ||
         title.includes("participant manual") ||
         title.includes("facilitator guide");
       if (!isTarget) continue;
 
-      const thematicObj = item?.thematicArea as Record<string, unknown> | undefined;
+      const thematicObj = (resItem?.thematicArea ?? resItem?.thematic_area ?? item?.thematicArea) as Record<string, unknown> | undefined;
       const itemAreaId = parsePositiveInt(
-        item?.thematic_area_id ?? item?.thematicAreaId ?? thematicObj?.id
+        resItem?.thematic_area_id ??
+          resItem?.thematicAreaId ??
+          thematicObj?.id ??
+          item?.thematic_area_id ??
+          item?.thematicAreaId
       );
       if (itemAreaId && itemAreaId !== numericAreaId) continue;
 
-      const norm = normalizeModuleContent(item);
+      const norm = normalizeModuleContent({
+        ...resItem,
+        id: resolvedId,
+        category,
+        title: titleRaw,
+        description: descriptionRaw,
+        thematic_area_id: itemAreaId ?? resItem?.thematic_area_id,
+      });
       const key = String(norm.id || norm.title).toLowerCase().trim();
       if (key && !seenIds.has(key)) {
         seenIds.add(key);

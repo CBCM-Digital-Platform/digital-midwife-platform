@@ -7,10 +7,7 @@ import {
   ClipboardCheck,
   Clock,
   Loader2,
-  Pause,
   Play,
-  RotateCcw,
-  Square,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,7 +15,7 @@ import { cn } from "@/lib/utils";
 import type { ExamStageResult, ExamSubmissionAnswer } from "@/services/exams.service";
 import type { StageExamBank } from "@/services/mentee-module-flow.service";
 
-type RunnerState = "idle" | "running" | "paused" | "stopped" | "expired";
+type RunnerState = "idle" | "running" | "expired";
 
 interface TimedExamRunnerProps {
   bank: StageExamBank;
@@ -82,33 +79,6 @@ export function TimedExamRunner({
 
   const handleStart = () => {
     setError(null);
-    if (runnerState === "idle" || runnerState === "stopped" || runnerState === "expired") {
-      if (runnerState === "stopped") {
-        setSecondsLeft(initialDurationSeconds);
-        setSelectedAnswers({});
-      }
-    }
-    setRunnerState("running");
-  };
-
-  const handlePause = () => {
-    setRunnerState("paused");
-  };
-
-  const handleResume = () => {
-    setError(null);
-    setRunnerState("running");
-  };
-
-  const handleStop = () => {
-    setError(null);
-    setRunnerState("stopped");
-  };
-
-  const handleRestart = () => {
-    setError(null);
-    setSelectedAnswers({});
-    setSecondsLeft(initialDurationSeconds);
     setRunnerState("running");
   };
 
@@ -131,7 +101,6 @@ export function TimedExamRunner({
     setError(null);
     try {
       await onSubmitAnswers(answers);
-      setRunnerState("stopped");
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to submit examination.");
     } finally {
@@ -193,11 +162,7 @@ export function TimedExamRunner({
                 ? "Not Started"
                 : runnerState === "running"
                   ? "Exam In Progress"
-                  : runnerState === "paused"
-                    ? "Timer Paused"
-                    : runnerState === "expired"
-                      ? "Time Expired"
-                      : "Exam Stopped"}
+                  : "Time Expired"}
             </p>
             <p className="text-[11px] text-gray-500">
               {answeredCount} of {totalQuestions} answered ·{" "}
@@ -207,9 +172,9 @@ export function TimedExamRunner({
           </div>
         </div>
 
-        {/* Start / Pause / Resume / Stop Controls */}
-        <div className="flex flex-wrap items-center gap-2">
-          {runnerState === "idle" && (
+        {/* Standard Start / Progress Indicator */}
+        <div className="flex items-center gap-2">
+          {runnerState === "idle" ? (
             <Button
               type="button"
               size="sm"
@@ -219,68 +184,13 @@ export function TimedExamRunner({
               <Play className="w-3.5 h-3.5 mr-1.5" />
               Start Exam
             </Button>
-          )}
-
-          {runnerState === "running" && (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handlePause}
-                className="h-9 px-3 text-xs font-semibold rounded-xl border-amber-300 text-amber-900 bg-amber-50 hover:bg-amber-100 cursor-pointer"
-              >
-                <Pause className="w-3.5 h-3.5 mr-1.5" />
-                Pause
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleStop}
-                className="h-9 px-3 text-xs font-semibold rounded-xl border-red-200 text-red-700 bg-red-50 hover:bg-red-100 cursor-pointer"
-              >
-                <Square className="w-3.5 h-3.5 mr-1.5" />
-                Stop Exam
-              </Button>
-            </>
-          )}
-
-          {runnerState === "paused" && (
-            <>
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleResume}
-                className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-9 px-4 rounded-xl cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5 mr-1.5" />
-                Resume Exam
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleStop}
-                className="h-9 px-3 text-xs font-semibold rounded-xl border-red-200 text-red-700 bg-red-50 hover:bg-red-100 cursor-pointer"
-              >
-                <Square className="w-3.5 h-3.5 mr-1.5" />
-                Stop Exam
-              </Button>
-            </>
-          )}
-
-          {(runnerState === "stopped" || runnerState === "expired") && (
-            <Button
-              type="button"
+          ) : (
+            <Badge
               variant="outline"
-              size="sm"
-              onClick={handleRestart}
-              className="h-9 px-3.5 text-xs font-semibold rounded-xl border-gray-300 text-gray-800 hover:bg-white cursor-pointer"
+              className="bg-white text-[11px] font-semibold text-[#194611] border-emerald-200 px-2.5 py-1"
             >
-              <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-              {runnerState === "expired" ? "Restart Timer" : "Restart Exam"}
-            </Button>
+              {answeredCount} / {totalQuestions} Answered
+            </Badge>
           )}
         </div>
       </div>
@@ -302,11 +212,11 @@ export function TimedExamRunner({
             <h4 className="text-sm font-bold text-gray-900">
               Ready to Start {bank.stage === "PRE_TEST" ? "Pre-Exam" : "Post-Exam"}
             </h4>
-            <p className="text-xs text-gray-600 max-w-md mx-auto">
+            <p className="text-xs text-gray-600 max-w-lg mx-auto">
               This timed examination has <strong>{totalQuestions}</strong> question
-              {totalQuestions === 1 ? "" : "s"} ({bank.totalMarks} total marks) with a{" "}
+              {totalQuestions === 1 ? "" : "s"} ({bank.totalMarks} total marks) with a continuous{" "}
               <strong>{Math.round(initialDurationSeconds / 60)}-minute</strong> countdown timer.
-              Click <strong>Start Exam</strong> when you are ready.
+              Once started, the timer runs continuously until you submit.
             </p>
           </div>
           <Button
@@ -315,60 +225,7 @@ export function TimedExamRunner({
             className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-10 px-6 rounded-xl cursor-pointer"
           >
             <Play className="w-4 h-4 mr-1.5" />
-            Start Exam Now
-          </Button>
-        </div>
-      )}
-
-      {/* Paused Screen */}
-      {runnerState === "paused" && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-8 text-center space-y-3">
-          <Pause className="w-8 h-8 text-amber-700 mx-auto" />
-          <div className="space-y-1">
-            <h4 className="text-sm font-bold text-gray-900">Examination Paused</h4>
-            <p className="text-xs text-gray-600">
-              Your timer ({formatCountdown(secondsLeft)} remaining) and {answeredCount} selected answer
-              {answeredCount === 1 ? "" : "s"} are saved. Resume when ready or stop to restart.
-            </p>
-          </div>
-          <div className="flex items-center justify-center gap-2">
-            <Button
-              type="button"
-              onClick={handleResume}
-              className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-9 px-5 rounded-xl cursor-pointer"
-            >
-              <Play className="w-3.5 h-3.5 mr-1.5" />
-              Resume Exam
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleStop}
-              className="text-xs font-semibold h-9 px-4 rounded-xl border-red-200 text-red-700 cursor-pointer"
-            >
-              Stop Exam
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Stopped Screen */}
-      {runnerState === "stopped" && (
-        <div className="rounded-xl border border-gray-200 bg-gray-50 p-8 text-center space-y-3">
-          <Square className="w-8 h-8 text-gray-500 mx-auto" />
-          <div className="space-y-1">
-            <h4 className="text-sm font-bold text-gray-900">Examination Stopped</h4>
-            <p className="text-xs text-gray-600">
-              You stopped the examination session ({answeredCount} of {totalQuestions} questions answered). Start fresh whenever you are ready.
-            </p>
-          </div>
-          <Button
-            type="button"
-            onClick={handleRestart}
-            className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-9 px-5 rounded-xl cursor-pointer"
-          >
-            <Play className="w-3.5 h-3.5 mr-1.5" />
-            Start Exam Again
+            Start Exam
           </Button>
         </div>
       )}
@@ -379,7 +236,7 @@ export function TimedExamRunner({
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
             <span>
-              <strong>Time Expired!</strong> Complete any remaining questions below and submit, or restart the exam timer.
+              <strong>Time Expired!</strong> Complete any unanswered questions below and submit your examination.
             </span>
           </div>
         </div>

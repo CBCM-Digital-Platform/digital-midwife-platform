@@ -11,7 +11,9 @@ import {
     X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { ClinicalSession } from "@/types/clinical-session";
 import type { MentorAssessment } from "@/types/mentor-assessment";
+import { parseAssessmentSummary } from "@/services/mentor-assessments.service";
 import { AssessmentsTable, type SortKey, type SortState } from "./AssessmentsTable";
 import { AssessmentsPagination } from "./AssessmentsPagination";
 import { AssessmentDetailDialog } from "./AssessmentDetailDialog";
@@ -21,10 +23,33 @@ import { PracticalAssessmentFlow } from "./PracticalAssessmentFlow";
 type Tab = "ALL" | "PENDING" | "COMPLETED";
 const PENDING_STATUSES = new Set(["PENDING", "DRAFT", "IN_REVIEW", "NEEDS_REVIEW"]);
 
+function isAssessmentEvaluatedOrFinalized(a: MentorAssessment): boolean {
+    if (!PENDING_STATUSES.has(a.status)) return true;
+    return a.practicalScore !== null && a.practicalScore !== undefined && Number(a.practicalScore) > 0;
+}
+
+function findLinkedSession(
+    assessment: MentorAssessment,
+    sessions: ClinicalSession[]
+): ClinicalSession | null {
+    const activeSessions = sessions.filter(
+        (s) => s.status !== "cancelled" && s.status !== "no_show"
+    );
+    const idTag = `[assessment #${String(assessment.id).toLowerCase()}]`;
+    return (
+        activeSessions.find(
+            (s) =>
+                String(s.preparationNotes ?? "").toLowerCase().includes(idTag) ||
+                String(s.sessionGoals ?? "").toLowerCase().includes(idTag)
+        ) ?? null
+    );
+}
+
 const PAGE_SIZE = 8; // 24 entries = 3 pages, like the design
 
 export function AssessmentsView({
     assessments: initialAssessments,
+    sessions = [],
     loadError = null,
     initialNotice = null,
     initialSection = "overview",
@@ -32,6 +57,7 @@ export function AssessmentsView({
     initialModuleId,
 }: {
     assessments: MentorAssessment[];
+    sessions?: ClinicalSession[];
     loadError?: string | null;
     initialNotice?: { text: string; assessmentId: string } | null;
     initialSection?: "overview" | "theoretical" | "practical";
@@ -53,26 +79,56 @@ export function AssessmentsView({
         assessmentId: string;
     } | null>(initialNotice);
 
+    const sessionByAssessmentId = useMemo(() => {
+        const map: Record<string, ClinicalSession | null> = {};
+        for (const a of assessments) {
+            map[a.id] = findLinkedSession(a, sessions);
+        }
+        return map;
+    }, [assessments, sessions]);
+
     const pendingCount = useMemo(
-        () => assessments.filter((assessment) => PENDING_STATUSES.has(assessment.status)).length,
+        () => assessments.filter((a) => !isAssessmentEvaluatedOrFinalized(a)).length,
         [assessments]
     );
 
+    const evaluatedCount = assessments.length - pendingCount;
+
     const filtered = useMemo(() => {
         const q = search.trim().toLowerCase();
-        const rows = assessments.filter(
-            (a) =>
-                (tab === "ALL" ||
-                    (tab === "PENDING"
-                        ? PENDING_STATUSES.has(a.status)
-                        : !PENDING_STATUSES.has(a.status))) &&
-                (!q || a.menteeName.toLowerCase().includes(q) || a.type.toLowerCase().includes(q))
-        );
+        const rows = assessments.filter((a) => {
+            const evaluated = isAssessmentEvaluatedOrFinalized(a);
+            const matchesTab =
+                tab === "ALL" || (tab === "PENDING" ? !evaluated : evaluated);
+            if (!matchesTab) return false;
+            if (!q) return true;
+            const summary = parseAssessmentSummary(a);
+            return (
+                a.menteeName.toLowerCase().includes(q) ||
+                a.type.toLowerCase().includes(q) ||
+                summary.title.toLowerCase().includes(q) ||
+                summary.courseName.toLowerCase().includes(q) ||
+                (summary.topic?.toLowerCase().includes(q) ?? false)
+            );
+        });
         if (!sort) return rows;
 
-        const field = sort.key === "name" ? "menteeName" : sort.key === "date" ? "date" : "type";
         const dir = sort.dir === "asc" ? 1 : -1;
-        return [...rows].sort((x, y) => x[field].localeCompare(y[field]) * dir);
+        return [...rows].sort((x, y) => {
+            const valX =
+                sort.key === "name"
+                    ? x.menteeName
+                    : sort.key === "date"
+                    ? x.date
+                    : parseAssessmentSummary(x).title;
+            const valY =
+                sort.key === "name"
+                    ? y.menteeName
+                    : sort.key === "date"
+                    ? y.date
+                    : parseAssessmentSummary(y).title;
+            return valX.localeCompare(valY) * dir;
+        });
     }, [assessments, tab, search, sort]);
 
     const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -115,9 +171,9 @@ export function AssessmentsView({
     };
 
     const tabs: { id: Tab; label: string }[] = [
-        { id: "ALL", label: "All Assessments" },
+        { id: "ALL", label: `All (${assessments.length})` },
         { id: "PENDING", label: `Pending (${pendingCount})` },
-        { id: "COMPLETED", label: "Completed" },
+        { id: "COMPLETED", label: `Evaluated (${evaluatedCount})` },
     ];
 
     if (activeSection === "theoretical") {
@@ -193,8 +249,8 @@ export function AssessmentsView({
                                 setSearch(e.target.value);
                                 setPage(1);
                             }}
-                            placeholder="Search mentees or tasks..."
-                            className="w-44 bg-transparent text-sm outline-none placeholder:text-gray-400"
+                            placeholder="Search mentee, assessment, topic..."
+                            className="w-56 bg-transparent text-sm outline-none placeholder:text-gray-400"
                         />
                     </label>
                 </div>
@@ -279,6 +335,7 @@ export function AssessmentsView({
                     rows={visible}
                     sort={sort}
                     onSort={onSort}
+                    sessionByAssessmentId={sessionByAssessmentId}
                     onSelectAssessment={handleSelectAssessment}
                 />
                 <AssessmentsPagination
@@ -293,6 +350,9 @@ export function AssessmentsView({
             {/* Assessment Detail Modal */}
             <AssessmentDetailDialog
                 assessment={selectedAssessment}
+                linkedSession={
+                    selectedAssessment ? sessionByAssessmentId[selectedAssessment.id] ?? null : null
+                }
                 isOpen={isDetailOpen}
                 onClose={() => setIsDetailOpen(false)}
                 onAssessmentUpdated={handleAssessmentUpdated}

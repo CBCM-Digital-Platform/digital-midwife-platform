@@ -93,6 +93,7 @@ import { getMyMentees } from "@/services/my-mentees.service";
 interface LearningModulesListClientProps {
   initialModules: LearningModule[];
   initialThematicAreas?: ThematicArea[];
+  initialCourseFlows?: Record<string, MenteeCourseFlowContext>;
   initialSelectedAreaId?: string;
   userRole?: string;
   currentUserId?: string | number;
@@ -113,6 +114,38 @@ interface AreaSummaryEntry {
   manuals: AdminResource[];
   guides: AdminResource[];
   exams: ExamSummary[];
+}
+
+function getMenteeAreaProgressSummary(
+  area: AreaSummaryEntry,
+  flow?: MenteeCourseFlowContext
+) {
+  const stage = flow?.stage ?? 1;
+  const sortedModules = [...area.modules].sort(
+    (a, b) => Number(a.order ?? 0) - Number(b.order ?? 0)
+  );
+  const currentModule =
+    sortedModules.find(
+      (m) => !flow?.moduleProgressMap?.[String(m.id)]?.completed
+    ) ?? sortedModules[0] ?? null;
+  const currentModProg = currentModule
+    ? flow?.moduleProgressMap?.[String(currentModule.id)]
+    : undefined;
+  const currentResourceId = currentModProg?.nextResourceId ?? null;
+  const currentResourceTitle = currentModProg?.nextResourceTitle ?? null;
+  const doneCount = flow?.completedModuleIds.length ?? 0;
+  const totalModules = flow?.totalModules ?? sortedModules.length;
+
+  return {
+    stage,
+    currentModule,
+    currentResourceId,
+    currentResourceTitle,
+    doneCount,
+    totalModules,
+    pretestExam: flow?.pretestExam ?? null,
+    postTestExam: flow?.postTestExam ?? null,
+  };
 }
 
 function mapContentToAdminResource(item: ModuleContent, areaId?: number | string): AdminResource {
@@ -138,6 +171,7 @@ function mapContentToAdminResource(item: ModuleContent, areaId?: number | string
 export function LearningModulesListClient({
   initialModules = [],
   initialThematicAreas = [],
+  initialCourseFlows = {},
   initialSelectedAreaId,
   userRole,
 }: LearningModulesListClientProps) {
@@ -155,7 +189,14 @@ export function LearningModulesListClient({
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Course-level Mentee progression & inline Exam / Answer Key state
-  const [courseFlow, setCourseFlow] = useState<MenteeCourseFlowContext | null>(null);
+  const [courseFlow, setCourseFlow] = useState<MenteeCourseFlowContext | null>(() =>
+    initialSelectedAreaId
+      ? initialCourseFlows[`id:${String(initialSelectedAreaId)}`] ?? null
+      : null
+  );
+  const [courseFlowByAreaKey, setCourseFlowByAreaKey] = useState<
+    Record<string, MenteeCourseFlowContext>
+  >(initialCourseFlows);
   const [isLoadingCourseFlow, setIsLoadingCourseFlow] = useState(false);
   const [activeExamModalBank, setActiveExamModalBank] = useState<StageExamBank | null>(null);
   const [examSubmitResult, setExamSubmitResult] = useState<ExamStageResult | null>(null);
@@ -239,15 +280,48 @@ export function LearningModulesListClient({
               .filter((id): id is string | number => id !== undefined && id !== null && String(id) !== "")
           )
         );
-        const menteeItems = await Promise.all(
-          areaIds.map(async (aid) => {
-            const list = await getThematicAreaGuidesAndManuals(aid).catch(() => []);
-            return list
-              .filter((item) => item.category === "PARTICIPANT_MANUAL")
-              .map((item) => mapContentToAdminResource(item, aid));
-          })
-        );
-        setResources(menteeItems.flat());
+        const [perAreaLists, globalRes] = await Promise.all([
+          Promise.all(
+            areaIds.map(async (aid) => {
+              const list = await getThematicAreaGuidesAndManuals(aid).catch(() => []);
+              return list
+                .filter(
+                  (item) =>
+                    item.category === "PARTICIPANT_MANUAL" ||
+                    String(item.title || "").toLowerCase().includes("participant manual")
+                )
+                .map((item) => mapContentToAdminResource(item, aid));
+            })
+          ),
+          getResources().catch(() => [] as AdminResource[]),
+        ]);
+
+        const merged = [...perAreaLists.flat()];
+        const seen = new Set(merged.map((r) => String(r.id)));
+        const areaIdSet = new Set(areaIds.map((id) => String(id)));
+
+        for (const res of globalRes) {
+          const cat = String(res.category || "").toUpperCase();
+          const lowerTitle = String(res.title || "").toLowerCase();
+          if (cat !== "PARTICIPANT_MANUAL" && !lowerTitle.includes("participant manual")) {
+            continue;
+          }
+          if (
+            areaIdSet.size > 0 &&
+            res.thematicAreaId !== undefined &&
+            res.thematicAreaId !== null &&
+            !areaIdSet.has(String(res.thematicAreaId))
+          ) {
+            continue;
+          }
+          const resolvedAreaId =
+            res.thematicAreaId ?? (areaIds.length === 1 ? areaIds[0] : undefined);
+          if (!seen.has(String(res.id))) {
+            seen.add(String(res.id));
+            merged.push({ ...res, thematicAreaId: resolvedAreaId });
+          }
+        }
+        setResources(merged);
       }
 
       if (isSuperAdmin && examRes.status === "fulfilled") {
@@ -372,7 +446,9 @@ export function LearningModulesListClient({
         mod.thematicAreaId ??
         (mod.thematicArea && typeof mod.thematicArea === "object" ? mod.thematicArea.id : undefined);
       const entry = ensureEntryForIdOrName(modAreaId, mod.thematicAreaName);
-      entry.modules.push(mod);
+      if (!entry.modules.some((m) => String(m.id) === String(mod.id))) {
+        entry.modules.push(mod);
+      }
     }
 
     for (const res of resources) {
@@ -422,26 +498,62 @@ export function LearningModulesListClient({
   // Load Mentee course-level flow (Pre-Exam, All-Modules completion, Post-Exam, Answer Key) when viewing a Thematic Area
   const loadCourseFlowForArea = useCallback(
     async (area: AreaSummaryEntry | null, knownExamIds: number[] = []) => {
-      if (!isMentee || !area?.id) {
+      if (!isMentee || !area || (!area.id && area.modules.length === 0)) {
         setCourseFlow(null);
         return;
+      }
+      const cached = courseFlowByAreaKey[area.key];
+      if (cached && knownExamIds.length === 0) {
+        setCourseFlow(cached);
       }
       setIsLoadingCourseFlow(true);
       try {
         const ctx = await getMenteeCourseFlowContext(
-          area.id,
+          area.id ?? 0,
           area.modules.map((m) => m.id),
           { knownExamIds }
         );
         setCourseFlow(ctx);
+        setCourseFlowByAreaKey((prev) => ({ ...prev, [area.key]: ctx }));
       } catch {
         setCourseFlow(null);
       } finally {
         setIsLoadingCourseFlow(false);
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [isMentee]
   );
+
+  // Load lightweight progression summary for all visible Mentee courses in View 1
+  useEffect(() => {
+    if (!isMentee || selectedArea || areaEntries.length === 0) return;
+    let active = true;
+    (async () => {
+      const results = await Promise.allSettled(
+        areaEntries.map(async (area) => {
+          const ctx = await getMenteeCourseFlowContext(
+            area.id ?? 0,
+            area.modules.map((m) => m.id)
+          );
+          return [area.key, ctx] as const;
+        })
+      );
+      if (!active) return;
+      const nextMap: Record<string, MenteeCourseFlowContext> = {};
+      for (const r of results) {
+        if (r.status === "fulfilled") {
+          nextMap[r.value[0]] = r.value[1];
+        }
+      }
+      if (Object.keys(nextMap).length > 0) {
+        setCourseFlowByAreaKey((prev) => ({ ...prev, ...nextMap }));
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isMentee, selectedArea, areaEntries]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -664,17 +776,28 @@ export function LearningModulesListClient({
     }
   };
 
-  // Filtered modules inside selected Thematic Area
+  // Filtered modules inside selected Thematic Area (for Mentees, place incomplete/current modules first)
   const areaFilteredModules = useMemo(() => {
     if (!selectedArea) return [];
     const q = search.trim().toLowerCase();
-    if (!q) return selectedArea.modules;
-    return selectedArea.modules.filter(
-      (m) =>
-        m.title.toLowerCase().includes(q) ||
-        m.description.toLowerCase().includes(q)
-    );
-  }, [selectedArea, search]);
+    const baseList = q
+      ? selectedArea.modules.filter(
+          (m) =>
+            m.title.toLowerCase().includes(q) ||
+            m.description.toLowerCase().includes(q)
+        )
+      : selectedArea.modules;
+
+    if (isMentee && courseFlow && courseFlow.stage >= 2) {
+      return [...baseList].sort((a, b) => {
+        const aDone = Boolean(courseFlow.moduleProgressMap?.[String(a.id)]?.completed);
+        const bDone = Boolean(courseFlow.moduleProgressMap?.[String(b.id)]?.completed);
+        if (aDone !== bDone) return aDone ? 1 : -1;
+        return Number(a.order ?? 0) - Number(b.order ?? 0);
+      });
+    }
+    return baseList;
+  }, [selectedArea, search, isMentee, courseFlow]);
 
   if (isFacilityAdmin) {
     return null;
@@ -899,7 +1022,13 @@ export function LearningModulesListClient({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredAreas.map((area) => (
+              {filteredAreas.map((area) => {
+                const areaFlow = isMentee ? courseFlowByAreaKey[area.key] : undefined;
+                const menteeTarget = isMentee
+                  ? getMenteeAreaProgressSummary(area, areaFlow)
+                  : null;
+
+                return (
                 <Card
                   key={area.key}
                   onClick={() => enterThematicArea(area.key)}
@@ -941,28 +1070,105 @@ export function LearningModulesListClient({
                     </CardHeader>
 
                     {/* Course Body */}
-                    <CardContent className="p-5 pt-4">
+                    <CardContent className="p-5 pt-4 space-y-2.5">
                       <p className="text-xs text-gray-600 line-clamp-2 leading-relaxed">
                         {area.description}
                       </p>
+                      {isMentee && areaFlow && menteeTarget && (
+                        <div className="rounded-lg border border-emerald-100 bg-emerald-50/50 px-2.5 py-1.5 text-[11px] font-medium text-[#194611] truncate">
+                          {menteeTarget.stage === 1
+                            ? "Next: Complete Baseline Pre-Exam"
+                            : menteeTarget.stage === 2 && menteeTarget.currentModule
+                            ? `Current: ${
+                                menteeTarget.currentResourceTitle
+                                  ? `${menteeTarget.currentResourceTitle} (${menteeTarget.currentModule.title})`
+                                  : `${menteeTarget.currentModule.title} (${menteeTarget.doneCount}/${menteeTarget.totalModules} done)`
+                              }`
+                            : menteeTarget.stage === 3
+                            ? menteeTarget.postTestExam
+                              ? "All modules complete · Post-Exam ready"
+                              : "All modules complete · Awaiting Post-Exam unlock"
+                            : "Course theory completed"}
+                        </div>
+                      )}
                     </CardContent>
                   </div>
 
-                  <CardFooter className="px-5 py-3.5 border-t border-gray-100 bg-gray-50/70 flex items-center justify-between text-xs font-semibold text-[#194611] group-hover:bg-emerald-50/70 transition-colors">
-                    <span className="flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-[#FDD028]" />
-                      <span>
-                        {isMentee
-                          ? "Open Course"
-                          : isMentor
-                          ? "Review Course"
-                          : "Manage Course"}
-                      </span>
-                    </span>
-                    <ArrowRight className="w-4 h-4 text-[#194611] group-hover:translate-x-1 transition-transform" />
+                  <CardFooter className="px-5 py-3.5 border-t border-gray-100 bg-gray-50/70 flex items-center justify-between gap-2 text-xs font-semibold text-[#194611] group-hover:bg-emerald-50/70 transition-colors">
+                    {isMentee && areaFlow && menteeTarget ? (
+                      <>
+                        <span className="text-[11px] text-gray-600 group-hover:text-[#194611] shrink-0">
+                          Course Overview
+                        </span>
+                        {menteeTarget.stage === 1 && menteeTarget.pretestExam ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              enterThematicArea(area.key);
+                              handleOpenCourseExam(menteeTarget.pretestExam as StageExamBank);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#194611] hover:bg-[#13360d] text-white px-3 py-1.5 text-[11px] font-semibold transition cursor-pointer shrink-0"
+                          >
+                            <span>Take Pre-Exam</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        ) : menteeTarget.stage === 2 && menteeTarget.currentModule ? (
+                          <Link
+                            href={`/learning/modules/${menteeTarget.currentModule.id}${
+                              menteeTarget.currentResourceId
+                                ? `#resource-${menteeTarget.currentResourceId}`
+                                : ""
+                            }`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#194611] hover:bg-[#13360d] text-white px-3 py-1.5 text-[11px] font-semibold transition min-w-0 max-w-[215px]"
+                          >
+                            <span className="truncate">
+                              {menteeTarget.currentResourceTitle
+                                ? `Continue: ${menteeTarget.currentResourceTitle}`
+                                : `Continue: ${menteeTarget.currentModule.title}`}
+                            </span>
+                            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                          </Link>
+                        ) : menteeTarget.stage === 3 && menteeTarget.postTestExam ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              enterThematicArea(area.key);
+                              handleOpenCourseExam(menteeTarget.postTestExam as StageExamBank);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#194611] hover:bg-[#13360d] text-white px-3 py-1.5 text-[11px] font-semibold transition cursor-pointer shrink-0"
+                          >
+                            <span>Take Post-Exam</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#194611]">
+                            <span>Open Course</span>
+                            <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className="flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-[#FDD028]" />
+                          <span>
+                            {isMentee
+                              ? "Open Course"
+                              : isMentor
+                              ? "Review Course"
+                              : "Manage Course"}
+                          </span>
+                        </span>
+                        <ArrowRight className="w-4 h-4 text-[#194611] group-hover:translate-x-1 transition-transform" />
+                      </>
+                    )}
                   </CardFooter>
                 </Card>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -1212,38 +1418,49 @@ export function LearningModulesListClient({
             </div>
           )}
 
-          {/* Category Tabs inside Course (Manuals -> Modules -> Examinations) */}
+          {/* Category Tabs inside Course (Mentee: Modules -> Manual -> Exams; Admin/Mentor: Manuals -> Modules -> Exams) */}
           <div className="flex items-center gap-2 flex-wrap border-b border-gray-200 pb-3">
-            {(
-              [
-                { id: "all", label: "Course Outline" },
-                {
-                  id: "manuals",
-                  label: `Participant Manual (${selectedArea.manuals.length})`,
-                },
-                ...(!isMentee
-                  ? [
-                      {
-                        id: "guides" as const,
-                        label: `Facilitator Guide (${selectedArea.guides.length})`,
-                      },
-                    ]
-                  : []),
-                {
-                  id: "modules",
-                  label: `Course Modules (${selectedArea.modules.length})`,
-                },
-                ...(!isMentor
-                  ? [
-                      {
-                        id: "exams" as const,
-                        label: isSuperAdmin
-                          ? `Theoretical Exam (${selectedArea.exams.length})`
-                          : "Theoretical Exam",
-                      },
-                    ]
-                  : []),
-              ] as Array<{ id: AreaHierarchyTab; label: string }>
+            {(isMentee
+              ? ([
+                  { id: "all", label: "Course Outline" },
+                  {
+                    id: "modules",
+                    label: `Course Modules (${selectedArea.modules.length})`,
+                  },
+                  {
+                    id: "manuals",
+                    label: `Participant Manual (${selectedArea.manuals.length})`,
+                  },
+                  {
+                    id: "exams",
+                    label: "Theoretical Exam",
+                  },
+                ] as Array<{ id: AreaHierarchyTab; label: string }>)
+              : ([
+                  { id: "all", label: "Course Outline" },
+                  {
+                    id: "manuals",
+                    label: `Participant Manual (${selectedArea.manuals.length})`,
+                  },
+                  {
+                    id: "guides",
+                    label: `Facilitator Guide (${selectedArea.guides.length})`,
+                  },
+                  {
+                    id: "modules",
+                    label: `Course Modules (${selectedArea.modules.length})`,
+                  },
+                  ...(!isMentor
+                    ? [
+                        {
+                          id: "exams" as const,
+                          label: isSuperAdmin
+                            ? `Theoretical Exam (${selectedArea.exams.length})`
+                            : "Theoretical Exam",
+                        },
+                      ]
+                    : []),
+                ] as Array<{ id: AreaHierarchyTab; label: string }>)
             ).map((tab) => (
               <button
                 key={tab.id}
@@ -1261,8 +1478,15 @@ export function LearningModulesListClient({
             ))}
           </div>
 
-          {/* 1. MANUALS & GUIDES (Compact Cards — typically 1 item each) */}
-          {(activeTab === "all" || activeTab === "manuals" || (activeTab === "guides" && !isMentee)) && (
+          {(() => {
+            const currentMenteeModuleId =
+              isMentee && menteeCourseStage >= 2
+                ? areaFilteredModules.find(
+                    (m) => !courseFlow?.moduleProgressMap?.[String(m.id)]?.completed
+                  )?.id ?? null
+                : null;
+
+            const manualsSection = (activeTab === "all" || activeTab === "manuals" || (activeTab === "guides" && !isMentee)) ? (
             <div className="space-y-3">
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2">
@@ -1484,10 +1708,9 @@ export function LearningModulesListClient({
                 )}
               </div>
             </div>
-          )}
+          ) : null;
 
-          {/* 2. COURSE MODULES (Lessons & Practical Checklists) */}
-          {(activeTab === "all" || activeTab === "modules") && (
+          const modulesSection = (activeTab === "all" || activeTab === "modules") ? (
             <div className="space-y-4 pt-1">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1569,6 +1792,9 @@ export function LearningModulesListClient({
                     const moduleNumber = String(idx + 1).padStart(2, "0");
                     const modProgress = courseFlow?.moduleProgressMap?.[String(mod.id)];
                     const isModuleCompleted = Boolean(modProgress?.completed);
+                    const isCurrentMenteeModule =
+                      currentMenteeModuleId !== null &&
+                      String(mod.id) === String(currentMenteeModuleId);
                     const isModuleLockedForMentee = isMentee && menteeCourseStage === 1;
                     const practicalOsceLabel =
                       menteeCourseStage < 4
@@ -1579,7 +1805,7 @@ export function LearningModulesListClient({
 
                     return (
                       <Card
-                        key={mod.id}
+                        key={`${mod.id}-${idx}`}
                         role={isModuleLockedForMentee ? undefined : "button"}
                         tabIndex={isModuleLockedForMentee ? -1 : 0}
                         onClick={() => {
@@ -1594,7 +1820,10 @@ export function LearningModulesListClient({
                           }
                         }}
                         className={cn(
-                          "h-full border border-gray-200 bg-white transition-all duration-200 flex flex-col justify-between overflow-hidden rounded-2xl group",
+                          "h-full border bg-white transition-all duration-200 flex flex-col justify-between overflow-hidden rounded-2xl group",
+                          isCurrentMenteeModule
+                            ? "border-[#194611]/70 ring-1 ring-[#194611]/20"
+                            : "border-gray-200",
                           isModuleLockedForMentee
                             ? "opacity-75 cursor-not-allowed"
                             : "hover:border-[#194611]/60 hover:shadow-md cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#194611]"
@@ -1633,6 +1862,8 @@ export function LearningModulesListClient({
                                       ? "bg-amber-50 text-amber-800 border-amber-200"
                                       : isModuleCompleted
                                       ? "bg-emerald-100 text-[#194611] border-emerald-200"
+                                      : isCurrentMenteeModule
+                                      ? "bg-[#194611] text-white border-[#194611]"
                                       : "bg-blue-50 text-blue-800 border-blue-200"
                                   )}
                                 >
@@ -1640,6 +1871,8 @@ export function LearningModulesListClient({
                                     ? "Pre-Exam Required"
                                     : isModuleCompleted
                                     ? "Completed"
+                                    : isCurrentMenteeModule
+                                    ? "Current Module"
                                     : `${modProgress?.completionPercentage ?? 0}% Done`}
                                 </Badge>
                               ) : (
@@ -1713,7 +1946,20 @@ export function LearningModulesListClient({
                 </div>
               )}
             </div>
-          )}
+          ) : null;
+
+            return isMentee ? (
+              <>
+                {modulesSection}
+                {manualsSection}
+              </>
+            ) : (
+              <>
+                {manualsSection}
+                {modulesSection}
+              </>
+            );
+          })()}
 
           {/* 3. THEORETICAL EXAM (Pre-Test & Post-Test — Compact Card After Modules) */}
           {!isMentor && (activeTab === "all" || activeTab === "exams") && (
@@ -1771,7 +2017,7 @@ export function LearningModulesListClient({
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {selectedArea.exams.map((exam) => (
                           <div
-                            key={exam.id}
+                            key={`${exam.id}-${exam.stage}`}
                             className="p-3 rounded-xl border border-gray-100 bg-gray-50/70 flex items-center justify-between gap-2"
                           >
                             <div className="min-w-0">
@@ -1805,7 +2051,12 @@ export function LearningModulesListClient({
                   ) : (
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       {menteeCourseStage === 1 ? (
-                        courseFlow?.pretestExam ? (
+                        isLoadingCourseFlow ? (
+                          <p className="text-xs text-gray-500 flex items-center gap-1.5">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#194611]" />
+                            Checking your Baseline Pre-Exam availability...
+                          </p>
+                        ) : courseFlow?.pretestExam ? (
                           <>
                             <p className="text-xs text-gray-600">
                               Complete the Baseline Pre-Exam to unlock all modules in {selectedArea.name}.
@@ -1966,7 +2217,7 @@ export function LearningModulesListClient({
             }
           }}
         >
-          <DialogContent className="max-w-3xl bg-white p-6 rounded-2xl shadow-xl max-h-[90vh] overflow-y-auto">
+          <DialogContent className="w-[95vw] max-w-4xl sm:max-w-4xl bg-white p-6 sm:p-8 rounded-2xl shadow-xl max-h-[90vh] overflow-y-auto">
             {activeExamModalBank && (
               <>
                 <DialogHeader className="pb-3 border-b border-gray-100">
@@ -2020,7 +2271,7 @@ export function LearningModulesListClient({
       {/* Mentee Course-Wide Official Answer Key Modal */}
       {isMentee && (
         <Dialog open={isAnswerKeyOpen} onOpenChange={setIsAnswerKeyOpen}>
-          <DialogContent className="max-w-2xl bg-white p-6 rounded-2xl shadow-xl">
+          <DialogContent className="w-[95vw] max-w-2xl sm:max-w-2xl bg-white p-6 rounded-2xl shadow-xl max-h-[90vh] overflow-y-auto">
             <DialogHeader className="pb-3 border-b border-gray-100">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-emerald-100 text-[#194611] flex items-center justify-center shrink-0">

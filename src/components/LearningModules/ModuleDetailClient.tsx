@@ -317,7 +317,7 @@ export function ModuleDetailClient({
     const idStr = String(contentId);
     if (isMentee && !completedContentIds.has(idStr)) {
       try {
-        await markModuleMaterialComplete(currentModule.id, contentId);
+        await markModuleMaterialComplete(currentModule.id, contentId, flowContext?.cycleId);
         setCompletedContentIds((prev) => {
           const next = new Set(prev);
           next.add(idStr);
@@ -330,17 +330,26 @@ export function ModuleDetailClient({
         });
       } catch (err: unknown) {
         try {
-          await completeAssignedResource(contentId);
+          await completeAssignedResource(contentId, flowContext?.cycleId);
           setCompletedContentIds((prev) => {
             const next = new Set(prev);
             next.add(idStr);
             return next;
           });
           await refreshMenteeFlow();
-        } catch {
+          setFeedbackMessage({
+            type: "success",
+            text: "Training material marked complete and saved.",
+          });
+        } catch (fallbackErr: unknown) {
           setFeedbackMessage({
             type: "error",
-            text: err instanceof Error ? err.message : "Unable to mark material complete on server.",
+            text:
+              fallbackErr instanceof Error
+                ? fallbackErr.message
+                : err instanceof Error
+                  ? err.message
+                  : "Unable to mark material complete on server.",
           });
         }
       }
@@ -1320,8 +1329,9 @@ export function ModuleDetailClient({
     return (
       <div
         key={item.id || index}
+        id={`resource-${item.id}`}
         className={cn(
-          "py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3 rounded-xl transition",
+          "scroll-mt-24 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3 rounded-xl transition",
           gating.isLocked
             ? "bg-gray-50/70 border border-dashed border-gray-200/80 opacity-70"
             : "hover:bg-gray-50/60"
@@ -1362,63 +1372,36 @@ export function ModuleDetailClient({
               >
                 {item.title}
               </h4>
-              <Badge
-                variant="outline"
-                className="text-[10px] uppercase font-bold px-1.5 py-0 rounded text-gray-600 bg-gray-50 border-gray-200"
-              >
-                {item.type}
-              </Badge>
 
-              {isMentee && gating.badgeText && (
+              {isMentee && gating.isLocked && (
                 <Badge
                   variant="outline"
-                  className={cn(
-                    "text-[10px] font-bold px-1.5 py-0 rounded flex items-center gap-1",
-                    gating.isLocked
-                      ? "text-amber-800 bg-amber-50 border-amber-200"
-                      : "text-[#194611] bg-emerald-50 border-emerald-200"
-                  )}
+                  className="text-[10px] font-bold px-1.5 py-0 rounded flex items-center gap-1 text-amber-800 bg-amber-50 border-amber-200"
                 >
-                  {gating.isLocked ? <Lock className="w-2.5 h-2.5" /> : null}
-                  {gating.badgeText}
+                  <Lock className="w-2.5 h-2.5" />
+                  {gating.badgeText || "Locked"}
                 </Badge>
               )}
 
-              {isSuperAdmin && (
+              {isSuperAdmin && (item.isPublished === false || item.isAuthorized === false) && (
                 <div className="flex items-center gap-1.5">
-                  <Badge
-                    variant="outline"
-                    className={cn(
-                      "text-[9px] uppercase px-1.5 py-0 rounded font-semibold",
-                      item.isPublished !== false
-                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                        : "bg-gray-100 text-gray-600 border-gray-200"
-                    )}
-                  >
-                    {item.isPublished !== false ? "Published" : "Draft"}
-                  </Badge>
-                  <Badge
-                    variant="outline"
-                    className={cn(
-                      "text-[9px] uppercase px-1.5 py-0 rounded font-semibold",
-                      item.isAuthorized !== false
-                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                        : "bg-amber-50 text-amber-800 border-amber-200"
-                    )}
-                  >
-                    {item.isAuthorized !== false ? "Authorized" : "Pending QA"}
-                  </Badge>
+                  {item.isPublished === false && (
+                    <Badge
+                      variant="outline"
+                      className="text-[9px] uppercase px-1.5 py-0 rounded font-semibold bg-gray-100 text-gray-600 border-gray-200"
+                    >
+                      Draft
+                    </Badge>
+                  )}
+                  {item.isAuthorized === false && (
+                    <Badge
+                      variant="outline"
+                      className="text-[9px] uppercase px-1.5 py-0 rounded font-semibold bg-amber-50 text-amber-800 border-amber-200"
+                    >
+                      Pending QA
+                    </Badge>
+                  )}
                 </div>
-              )}
-              {isCompleted && (
-                <Badge className="bg-emerald-100 text-[#194611] text-[10px] border-emerald-200 flex items-center gap-1 font-semibold">
-                  <Check className="w-3 h-3" /> Reviewed
-                </Badge>
-              )}
-              {isMentee && (assignedResourceIds.has(String(item.id)) || Boolean((item as unknown as { assignedBy?: unknown }).assignedBy)) && (
-                <Badge className="bg-emerald-100 text-[#194611] text-[10px] border-emerald-200 flex items-center gap-1 font-semibold">
-                  <Sparkles className="w-3 h-3 text-[#194611]" /> Assigned by Preceptor
-                </Badge>
               )}
             </div>
 

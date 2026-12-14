@@ -2,6 +2,10 @@ import { apiClient } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
 import { parsePositiveInt, getThematicAreaNameMap } from "@/services/learning.service";
 import {
+  getMenteeCourseFlowContext,
+  type MenteeCourseFlowContext,
+} from "@/services/mentee-module-flow.service";
+import {
   getAssignedMentors,
   getMenteeAssessments,
   getUpcomingSessions,
@@ -146,7 +150,10 @@ function summarize(chapters: Chapter[]): CurriculumSummary {
   };
 }
 
-function findResume(chapters: Chapter[]): ResumeTarget | null {
+function findResume(
+  chapters: Chapter[],
+  flowByAreaId: Map<string, MenteeCourseFlowContext>
+): ResumeTarget | null {
   const activeChapter =
     chapters.find((c) => c.status === "ACTIVE") ??
     chapters.find((c) => c.status !== "COMPLETED") ??
@@ -159,6 +166,7 @@ function findResume(chapters: Chapter[]): ResumeTarget | null {
     activeChapter.modules[0];
   if (!mod) return null;
 
+  const flow = flowByAreaId.get(activeChapter.id);
   const lessons = mod.lessons ?? [];
   const currentIdx = lessons.findIndex((l) => l.status === "CURRENT");
   const firstPendingIdx =
@@ -174,6 +182,100 @@ function findResume(chapters: Chapter[]): ResumeTarget | null {
       : mod.status === "PASSED"
         ? 100
         : 0;
+
+  if (flow) {
+    const hasPretestDone =
+      flow.pretestScore !== null || flow.pretestCompletedAt !== null;
+    const hasPostTestDone =
+      flow.postTestScore !== null || flow.postTestCompletedAt !== null;
+    const areaHref = flow.thematicAreaId
+      ? `/learning/modules?areaId=${flow.thematicAreaId}`
+      : "/learning/modules";
+
+    if (!hasPretestDone && flow.stage === 1) {
+      return {
+        chapterNumber: activeChapter.number,
+        chapterTitle: activeChapter.title,
+        chaptersTotal: chapters.length,
+        moduleId: mod.id,
+        moduleNumber: mod.number,
+        moduleTitle: mod.title,
+        href: areaHref,
+        lessonNumber: 0,
+        lessonTitle: flow.pretestExam?.title
+          ? `${flow.pretestExam.title} (Baseline Pre-Exam)`
+          : `Baseline Pre-Exam — ${activeChapter.title}`,
+        lessonsDone: 0,
+        lessonsTotal: mod.lessonsTotal,
+        progressPct: 0,
+        minutesLeft: 0,
+        verificationPending: false,
+        currentStage: "PRE_EXAM",
+        stepLabel: "Stage 1 of 4 · Baseline Pre-Exam Pending",
+        headline: `You have not taken the Pre-Exam yet for "${activeChapter.title}". Complete the Baseline Pre-Exam to unlock ${mod.title} resources.`,
+        ctaLabel: flow.pretestExam ? "Take Pre-Exam" : "Open Course",
+      };
+    }
+
+    if (flow.allModulesCompleted && !hasPostTestDone) {
+      return {
+        chapterNumber: activeChapter.number,
+        chapterTitle: activeChapter.title,
+        chaptersTotal: chapters.length,
+        moduleId: mod.id,
+        moduleNumber: mod.number,
+        moduleTitle: mod.title,
+        href: areaHref,
+        lessonNumber: mod.lessonsTotal,
+        lessonTitle: flow.postTestUnlocked
+          ? `${flow.postTestExam?.title || "Final Post-Exam"} (Post-Exam)`
+          : "Awaiting Mentor Post-Exam Unlock",
+        lessonsDone: mod.lessonsDone,
+        lessonsTotal: mod.lessonsTotal,
+        progressPct: 100,
+        minutesLeft: 0,
+        verificationPending: !flow.postTestUnlocked,
+        currentStage: "POST_EXAM",
+        stepLabel: flow.postTestUnlocked
+          ? "Stage 3 of 4 · Final Post-Exam Ready"
+          : "Stage 3 of 4 · Modules Completed",
+        headline: flow.postTestUnlocked
+          ? `All modules completed in "${activeChapter.title}". Take the Final Post-Exam to proceed to Practical Assessment.`
+          : `You completed all module resources in "${activeChapter.title}". Your mentor will unlock the Final Post-Exam next.`,
+        ctaLabel: flow.postTestUnlocked ? "Take Post-Exam" : "View Course",
+      };
+    }
+
+    if (hasPostTestDone) {
+      const donePractical = flow.practicalScore !== null;
+      return {
+        chapterNumber: activeChapter.number,
+        chapterTitle: activeChapter.title,
+        chaptersTotal: chapters.length,
+        moduleId: mod.id,
+        moduleNumber: mod.number,
+        moduleTitle: mod.title,
+        href: areaHref,
+        lessonNumber: mod.lessonsTotal,
+        lessonTitle: donePractical
+          ? `Completed (${activeChapter.title})`
+          : "Practical Assessment Observation",
+        lessonsDone: mod.lessonsDone,
+        lessonsTotal: mod.lessonsTotal,
+        progressPct: 100,
+        minutesLeft: 0,
+        verificationPending: !donePractical,
+        currentStage: donePractical ? "COMPLETED" : "PRACTICAL",
+        stepLabel: donePractical
+          ? "Course Completed"
+          : "Stage 4 of 4 · Practical Assessment",
+        headline: donePractical
+          ? `You have completed "${activeChapter.title}" including theoretical exams and practical evaluation.`
+          : `Pre-Exam and Post-Exam completed for "${activeChapter.title}". Pending mentor practical checklist assessment.`,
+        ctaLabel: "View Pathway",
+      };
+    }
+  }
 
   return {
     chapterNumber: activeChapter.number,
@@ -192,6 +294,12 @@ function findResume(chapters: Chapter[]): ResumeTarget | null {
     progressPct: modulePct,
     minutesLeft: targetLesson?.minutesLeft ?? mod.estimatedDurationMinutes ?? 0,
     verificationPending: lessons.some((l) => l.status === "PENDING"),
+    currentStage: "RESOURCE",
+    stepLabel: `Currently Taking in ${mod.title}`,
+    headline: targetLesson?.title
+      ? `Currently studying "${targetLesson.title}" in ${mod.title}. Continue below to complete your resources.`
+      : `Currently taking "${mod.title}". Continue below to complete your resources and assessments.`,
+    ctaLabel: "Continue Resource",
   };
 }
 
@@ -207,6 +315,7 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
     assessmentsOutcome,
     sessionsOutcome,
     activityLogsOutcome,
+    meOutcome,
   ] = await Promise.allSettled([
     getAssignedMentors(),
     apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_MODULES),
@@ -215,6 +324,7 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
     getMenteeAssessments(),
     getUpcomingSessions(),
     apiClient.get<unknown>(ENDPOINTS.ACTIVITY_LOGS.BASE, { params: { limit: 12 } }),
+    apiClient.get<unknown>("/api/v1/users/me"),
   ]);
 
   if (mentorsOutcome.status === "fulfilled") {
@@ -229,6 +339,119 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
       ? areaMapOutcome.value
       : new Map<string, string>();
 
+  const isGenericAreaTitle = (name?: string | null) =>
+    !name ||
+    name === "General Midwifery" ||
+    name === "Assigned Course" ||
+    name.startsWith("Thematic Area #");
+
+  const assignedAreasByCycle = new Map<number, { id: number; name: string }>();
+  const uniqueAssignedAreas = new Map<number, { id: number; name: string }>();
+  if (meOutcome.status === "fulfilled") {
+    try {
+      const meUnwrapped = asRecord(unwrapData(meOutcome.value));
+      const meRec = asRecord(meUnwrapped.user ?? meUnwrapped.profile ?? meUnwrapped);
+      const menteeId = parsePositiveInt(
+        meRec.id ?? meRec.userId ?? meRec.user_id ?? meRec.menteeId ?? meRec.mentee_id
+      );
+      if (menteeId) {
+        const assignRes = await apiClient
+          .get<unknown>(ENDPOINTS.ASSIGNMENTS.MENTEE_ASSIGNMENTS(menteeId))
+          .catch(() => null);
+        if (assignRes) {
+          const rows = unwrapArray(assignRes, ["assignments"]);
+          const isActiveStatus = (r: RawRecord) => {
+            const s = asString(r.status).toLowerCase();
+            return s === "active" || s === "assigned" || s === "in_progress" || s === "approved" || s === "";
+          };
+          const orderedRows = [
+            ...rows.filter(isActiveStatus),
+            ...rows.filter((r) => !isActiveStatus(r)),
+          ];
+          const cyclesMissingAreas = new Set<number>();
+          for (const row of orderedRows) {
+            const cycleObj = asRecord(row.cycle ?? row.mentorshipCycle ?? row.mentorship_cycle);
+            const cId = parsePositiveInt(
+              row.cycleId ?? row.cycle_id ?? row.mentorship_cycle_id ?? cycleObj.id
+            );
+            const singleArea = asRecord(
+              row.thematicArea ?? row.thematic_area ?? cycleObj.thematicArea ?? cycleObj.thematic_area
+            );
+            const candidates: Array<{ id: number; name: string }> = [];
+            const sId = parsePositiveInt(
+              row.thematicAreaId ??
+                row.thematic_area_id ??
+                cycleObj.thematicAreaId ??
+                cycleObj.thematic_area_id ??
+                singleArea.id
+            );
+            if (sId) {
+              const sName =
+                asString(singleArea.name || singleArea.title) ||
+                areaMap.get(String(sId)) ||
+                `Thematic Area #${sId}`;
+              candidates.push({ id: sId, name: sName });
+            }
+            for (const item of asArray(
+              row.thematicAreas ?? row.thematic_areas ?? cycleObj.thematicAreas ?? cycleObj.thematic_areas
+            )) {
+              const id = parsePositiveInt(item.id ?? item.thematicAreaId ?? item.thematic_area_id);
+              if (id) {
+                const name =
+                  asString(item.name || item.title) ||
+                  areaMap.get(String(id)) ||
+                  `Thematic Area #${id}`;
+                candidates.push({ id, name });
+              }
+            }
+            if (cId && candidates.length === 0) {
+              cyclesMissingAreas.add(cId);
+            }
+            for (const cand of candidates) {
+              if (!isGenericAreaTitle(cand.name)) {
+                areaMap.set(String(cand.id), cand.name);
+              }
+              if (!uniqueAssignedAreas.has(cand.id)) {
+                uniqueAssignedAreas.set(cand.id, cand);
+              }
+              if (cId && !assignedAreasByCycle.has(cId)) {
+                assignedAreasByCycle.set(cId, cand);
+              }
+            }
+          }
+
+          if (cyclesMissingAreas.size > 0) {
+            await Promise.allSettled(
+              Array.from(cyclesMissingAreas).map(async (cId) => {
+                const cycleAreasRes = await apiClient
+                  .get<unknown>(ENDPOINTS.CYCLES.THEMATIC_AREAS(cId))
+                  .catch(() => null);
+                for (const item of unwrapArray(cycleAreasRes, ["thematic_areas", "thematicAreas"])) {
+                  const areaObj = asRecord(item.thematicArea ?? item.thematic_area ?? item);
+                  const id = parsePositiveInt(
+                    areaObj.id ?? item.thematicAreaId ?? item.thematic_area_id
+                  );
+                  if (id) {
+                    const name =
+                      asString(areaObj.name || areaObj.title) ||
+                      areaMap.get(String(id)) ||
+                      `Thematic Area #${id}`;
+                    const cand = { id, name };
+                    if (!isGenericAreaTitle(name)) areaMap.set(String(id), name);
+                    if (!uniqueAssignedAreas.has(id)) uniqueAssignedAreas.set(id, cand);
+                    if (!assignedAreasByCycle.has(cId)) assignedAreasByCycle.set(cId, cand);
+                  }
+                }
+              })
+            );
+          }
+        }
+      }
+    } catch {
+      // Optional assignment enrichment failed
+    }
+  }
+
   const rawModuleRecords =
     myModulesOutcome.status === "fulfilled"
       ? unwrapArray(myModulesOutcome.value)
@@ -242,27 +465,121 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
       );
       if (!moduleId) return null;
       const cycleId = parsePositiveInt(entry.cycleId ?? entry.cycle_id);
-      const progRes = await apiClient.get<unknown>(
-        ENDPOINTS.LEARNING.MY_MODULE_PROGRESS(moduleId),
-        { params: cycleId ? { cycleId } : undefined }
+      const hasAreaAlready = Boolean(
+        parsePositiveInt(
+          nestedMod.thematicAreaId ??
+            nestedMod.thematic_area_id ??
+            entry.thematicAreaId ??
+            entry.thematic_area_id
+        )
       );
-      return { moduleId, data: asRecord(unwrapData(progRes)) };
+      const [progRes, detailRes, pubDetailRes, modResourcesRes] = await Promise.allSettled([
+        apiClient.get<unknown>(
+          ENDPOINTS.LEARNING.MY_MODULE_PROGRESS(moduleId),
+          { params: cycleId ? { cycleId } : undefined }
+        ),
+        hasAreaAlready
+          ? Promise.resolve(null)
+          : apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_MODULE_DETAIL(moduleId)),
+        hasAreaAlready
+          ? Promise.resolve(null)
+          : apiClient.get<unknown>(ENDPOINTS.LEARNING.DETAIL(moduleId)),
+        hasAreaAlready
+          ? Promise.resolve(null)
+          : apiClient.get<unknown>(ENDPOINTS.LEARNING.RESOURCES_BY_MODULE(moduleId)),
+      ]);
+      const progData =
+        progRes.status === "fulfilled" && progRes.value
+          ? asRecord(unwrapData(progRes.value))
+          : {};
+      const myDetailData =
+        detailRes.status === "fulfilled" && detailRes.value
+          ? asRecord(unwrapData(detailRes.value))
+          : {};
+      const pubDetailData =
+        pubDetailRes.status === "fulfilled" && pubDetailRes.value
+          ? asRecord(unwrapData(pubDetailRes.value))
+          : {};
+      const combinedDetail = {
+        ...asRecord(pubDetailData.module ?? pubDetailData),
+        ...asRecord(myDetailData.module ?? myDetailData),
+      };
+      if (modResourcesRes.status === "fulfilled" && modResourcesRes.value) {
+        const modResItems = unwrapArray(modResourcesRes.value);
+        for (const mr of modResItems) {
+          const inner = asRecord(mr.resource && typeof mr.resource === "object" ? mr.resource : mr);
+          const tObj = asRecord(inner.thematicArea ?? inner.thematic_area ?? mr.thematicArea);
+          const rAreaId = parsePositiveInt(
+            inner.thematic_area_id ?? inner.thematicAreaId ?? tObj.id ?? mr.thematic_area_id ?? mr.thematicAreaId
+          );
+          if (rAreaId) {
+            if (!combinedDetail.thematicAreaId && !combinedDetail.thematic_area_id) {
+              combinedDetail.thematicAreaId = rAreaId;
+            }
+            const rAreaName = asString(tObj.name || tObj.title);
+            if (rAreaName && !isGenericAreaTitle(rAreaName) && !areaMap.has(String(rAreaId))) {
+              areaMap.set(String(rAreaId), rAreaName);
+            }
+            break;
+          }
+        }
+      }
+      return {
+        moduleId,
+        cycleId,
+        data: progData,
+        detail: combinedDetail,
+      };
     })
   );
 
-  const progressByModuleId = new Map<number, RawRecord>();
+  const resourceAreaByModule = new Map<number, { areaId: number | null; areaName: string }>();
+  if (myResourcesOutcome.status === "fulfilled") {
+    for (const item of unwrapArray(myResourcesOutcome.value)) {
+      const resObj = asRecord(
+        item.resource && typeof item.resource === "object" ? item.resource : item
+      );
+      const mId = parsePositiveInt(
+        resObj.moduleId ?? resObj.module_id ?? item.moduleId ?? item.module_id
+      );
+      const resAreaObj = asRecord(resObj.thematicArea ?? resObj.thematic_area);
+      const aId = parsePositiveInt(
+        resObj.thematicAreaId ??
+          resObj.thematic_area_id ??
+          item.thematicAreaId ??
+          item.thematic_area_id ??
+          resAreaObj.id
+      );
+      const aName = asString(resAreaObj.name || resObj.thematicAreaName || item.thematicAreaName);
+      if (mId && (aId || aName)) {
+        resourceAreaByModule.set(mId, { areaId: aId, areaName: aName });
+      }
+    }
+  }
+
+  const progressByModuleId = new Map<
+    number,
+    { data: RawRecord; detail: RawRecord; cycleId: number | null }
+  >();
   for (const outcome of progressOutcomes) {
     if (outcome.status === "fulfilled" && outcome.value) {
-      progressByModuleId.set(outcome.value.moduleId, outcome.value.data);
+      progressByModuleId.set(outcome.value.moduleId, {
+        data: outcome.value.data,
+        detail: outcome.value.detail,
+        cycleId: outcome.value.cycleId,
+      });
     }
   }
 
   interface ChapterAccumulator {
     areaKey: string;
+    areaId: number | null;
+    cycleId: number | null;
     areaTitle: string;
     modules: CurriculumModule[];
   }
   const chaptersByArea = new Map<string, ChapterAccumulator>();
+  const seenModuleIds = new Set<number>();
   const activityFeed: MenteeActivityItem[] = [];
 
   rawModuleRecords.forEach((entry, idx) => {
@@ -270,41 +587,109 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
     const moduleId = parsePositiveInt(
       entry.moduleId ?? entry.module_id ?? nestedMod.id ?? entry.id
     );
-    if (!moduleId) return;
+    if (!moduleId || seenModuleIds.has(moduleId)) return;
+    seenModuleIds.add(moduleId);
 
-    const prog = progressByModuleId.get(moduleId) ?? {};
+    const hydrated = progressByModuleId.get(moduleId);
+    const prog = hydrated?.data ?? {};
+    const detail = hydrated?.detail ?? {};
     const progMod = asRecord(prog.module);
     const modSource =
-      Object.keys(nestedMod).length > 0
-        ? nestedMod
-        : Object.keys(progMod).length > 0
-          ? progMod
-          : entry;
+      Object.keys(detail).length > 0
+        ? detail
+        : Object.keys(nestedMod).length > 0
+          ? nestedMod
+          : Object.keys(progMod).length > 0
+            ? progMod
+            : entry;
 
     const moduleTitle =
-      asString(modSource.title || entry.title) || `Module #${moduleId}`;
-    const areaId = parsePositiveInt(
-      modSource.thematicAreaId ??
-        modSource.thematic_area_id ??
-        entry.thematicAreaId ??
-        entry.thematic_area_id
-    );
-    const areaObj = asRecord(modSource.thematicArea ?? modSource.thematic_area);
-    const areaTitle =
+      asString(modSource.title || nestedMod.title || entry.title) || `Module #${moduleId}`;
+    const resFallbackArea = resourceAreaByModule.get(moduleId);
+    const modAreaObj = asRecord(modSource.thematicArea ?? modSource.thematic_area);
+    const nestedAreaObj = asRecord(nestedMod.thematicArea ?? nestedMod.thematic_area);
+    const progAreaObj = asRecord(prog.thematicArea ?? prog.thematic_area ?? progMod.thematicArea);
+    const modCycleId =
+      hydrated?.cycleId ??
+      parsePositiveInt(entry.cycleId ?? entry.cycle_id ?? modSource.cycleId ?? modSource.cycle_id);
+    const cycleAssignedArea = modCycleId ? assignedAreasByCycle.get(modCycleId) : undefined;
+    const onlyAssignedArea =
+      uniqueAssignedAreas.size === 1 ? Array.from(uniqueAssignedAreas.values())[0] : undefined;
+
+    const areaId =
+      parsePositiveInt(
+        modSource.thematicAreaId ??
+          modSource.thematic_area_id ??
+          modAreaObj.id ??
+          nestedMod.thematicAreaId ??
+          nestedMod.thematic_area_id ??
+          nestedAreaObj.id ??
+          progMod.thematicAreaId ??
+          progMod.thematic_area_id ??
+          prog.thematicAreaId ??
+          prog.thematic_area_id ??
+          entry.thematicAreaId ??
+          entry.thematic_area_id
+      ) ??
+      resFallbackArea?.areaId ??
+      cycleAssignedArea?.id ??
+      onlyAssignedArea?.id ??
+      null;
+    const rawCandidateAreaTitle =
       (areaId ? areaMap.get(String(areaId)) : undefined) ||
-      asString(areaObj.name) ||
-      (areaId ? `Thematic Area #${areaId}` : "Clinical Curriculum");
+      asString(modAreaObj.name || nestedAreaObj.name || progAreaObj.name) ||
+      resFallbackArea?.areaName ||
+      cycleAssignedArea?.name ||
+      onlyAssignedArea?.name;
+    const areaTitle =
+      (rawCandidateAreaTitle && !isGenericAreaTitle(rawCandidateAreaTitle)
+        ? rawCandidateAreaTitle
+        : undefined) ||
+      (areaId ? `Thematic Area #${areaId}` : "Assigned Course");
     const areaKey = areaId ? `area-${areaId}` : `area-${areaTitle}`;
 
-    const rawResources = asArray(prog.resources);
-    const totalReq =
-      asNumber(prog.totalRequiredResources) ?? rawResources.length;
-    const completedReq =
-      asNumber(prog.completedRequiredResources) ??
-      rawResources.filter((r) => Boolean(r.completed)).length;
-    const completionPct =
-      asNumber(prog.completionPercentage ?? entry.completionPercentage) ??
-      (totalReq > 0 ? Math.round((completedReq / totalReq) * 100) : 0);
+    const isModuleTrainingMaterial = (r: RawRecord): boolean => {
+      const cat = asString(r.category ?? r.resource_type ?? r.type).toUpperCase();
+      const stage = asString(r.examination_stage ?? r.examinationStage).toUpperCase();
+      const title = asString(r.title ?? r.name).toLowerCase();
+      if (
+        cat === "PARTICIPANT_MANUAL" ||
+        cat === "FACILITATOR_GUIDE" ||
+        cat === "PRACTICAL_ASSESSMENT" ||
+        cat === "EXAMINATION" ||
+        cat === "PRETEST" ||
+        cat === "POST_TEST" ||
+        cat === "ANSWER_KEY" ||
+        stage === "PRE_TEST" ||
+        stage === "PRETEST" ||
+        stage === "POST_TEST" ||
+        title.includes("participant manual") ||
+        title.includes("facilitator guide") ||
+        title.includes("answer key") ||
+        title.includes("practical assessment") ||
+        title.includes("osce") ||
+        title.includes("pre-test") ||
+        title.includes("post-test") ||
+        title.includes("pretest") ||
+        title.includes("posttest")
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    const allProgResources = asArray(prog.resources);
+    const rawResources = allProgResources.filter(isModuleTrainingMaterial);
+    const hasFilteredList = allProgResources.length > 0;
+    const totalReq = hasFilteredList
+      ? rawResources.length
+      : (asNumber(prog.totalRequiredResources) ?? 0);
+    const completedReq = hasFilteredList
+      ? rawResources.filter((r) => Boolean(r.completed)).length
+      : (asNumber(prog.completedRequiredResources) ?? 0);
+    const completionPct = hasFilteredList
+      ? (totalReq > 0 ? Math.round((completedReq / totalReq) * 100) : 0)
+      : (asNumber(prog.completionPercentage ?? entry.completionPercentage) ?? 0);
 
     const rawStatus = asString(prog.status || entry.status).toLowerCase();
     let status: ModuleStatus = "AVAILABLE";
@@ -388,9 +773,12 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
     const existing = chaptersByArea.get(areaKey);
     if (existing) {
       existing.modules.push(modItem);
+      if (!existing.cycleId && modCycleId) existing.cycleId = modCycleId;
     } else {
       chaptersByArea.set(areaKey, {
         areaKey,
+        areaId,
+        cycleId: modCycleId ?? null,
         areaTitle,
         modules: [modItem],
       });
@@ -398,16 +786,51 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
   });
 
   const chaptersList = Array.from(chaptersByArea.values());
+
+  // Fetch course-level Pre-Exam / Post-Exam / Practical stage context per Thematic Area
+  const courseFlowOutcomes = await Promise.allSettled(
+    chaptersList.map(async (group) => {
+      if (!group.areaId && group.modules.length === 0) return null;
+      const flow = await getMenteeCourseFlowContext(
+        group.areaId ?? 0,
+        group.modules.map((m) => m.id)
+      );
+      return [group.areaKey, flow] as const;
+    })
+  );
+  const flowByChapterId = new Map<string, MenteeCourseFlowContext>();
+  for (const outcome of courseFlowOutcomes) {
+    if (outcome.status === "fulfilled" && outcome.value) {
+      flowByChapterId.set(outcome.value[0], outcome.value[1]);
+    }
+  }
+
   let assignedActiveChapter = false;
   const chapters: Chapter[] = chaptersList.map((group, idx) => {
-    const sortedModules = [...group.modules].sort((a, b) => a.number - b.number);
+    const flow = flowByChapterId.get(group.areaKey);
+    const preExamMissing =
+      Boolean(flow) &&
+      flow!.pretestScore === null &&
+      flow!.pretestCompletedAt === null;
+
+    const sortedModules = [...group.modules]
+      .sort((a, b) => a.number - b.number)
+      .map((m) =>
+        preExamMissing && m.status !== "PASSED"
+          ? {
+              ...m,
+              status: "AVAILABLE" as ModuleStatus,
+              lockedNote: "Complete Baseline Pre-Exam first",
+            }
+          : m
+      );
     const allPassed =
       sortedModules.length > 0 &&
       sortedModules.every((m) => m.status === "PASSED");
     const hasInProgress = sortedModules.some((m) => m.status === "IN_PROGRESS");
 
     let chapterStatus: Chapter["status"] = "NEXT";
-    if (allPassed) {
+    if (allPassed && (!flow || flow.practicalScore !== null)) {
       chapterStatus = "COMPLETED";
     } else if (!assignedActiveChapter && (hasInProgress || idx === 0)) {
       chapterStatus = "ACTIVE";
@@ -510,7 +933,10 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
     (s) => s.status === "completed"
   ).length;
 
-  // Include live /api/v1/activity-logs items if returned
+  // Include live /api/v1/activity-logs items if returned (exclude dev/auth/system audit events)
+  const ignoredAuditPattern =
+    /\b(login|log_in|logout|log_out|signin|sign_in|signout|sign_out|auth|token|password|refresh|session_refresh|health|cron|ping|system|migrate|seed|debug)\b/i;
+
   if (activityLogsOutcome.status === "fulfilled") {
     const rawLogs = unwrapArray(activityLogsOutcome.value);
     for (const log of rawLogs) {
@@ -518,11 +944,18 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
       const entityType = asString(log.entity_type ?? log.entityType);
       const createdAt = asString(log.created_at ?? log.createdAt);
       if (!action || !createdAt) continue;
+      if (
+        ignoredAuditPattern.test(action) ||
+        ignoredAuditPattern.test(entityType)
+      ) {
+        continue;
+      }
       const formatted = formatActivityAction(action, entityType);
+      if (ignoredAuditPattern.test(formatted.title)) continue;
       activityFeed.push({
         id: `log-${asString(log.id) || createdAt}`,
         title: formatted.title,
-        subtitle: entityType ? entityType.replace(/_/g, " ") : "Activity log",
+        subtitle: entityType ? entityType.replace(/_/g, " ") : "Learning activity",
         timestamp: createdAt,
         kind: formatted.kind,
       });
@@ -546,7 +979,7 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
   return {
     chapters,
     summary,
-    resume: findResume(chapters),
+    resume: findResume(chapters, flowByChapterId),
     modulePassRate,
     assessmentsPassed,
     assessmentsTotal: assessments.length,

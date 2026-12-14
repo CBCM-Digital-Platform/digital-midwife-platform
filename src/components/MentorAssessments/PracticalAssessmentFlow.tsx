@@ -425,6 +425,7 @@ export function PracticalAssessmentFlow({
         `Practical Assessment: ${selectedChecklist.title}`,
         `Topic: ${selectedChecklist.procedure}`,
         `Format: ${modeLabel}`,
+        `[Checklist #${selectedChecklist.id}]`,
         notes.trim() ? `Notes: ${notes.trim()}` : null,
       ]
         .filter(Boolean)

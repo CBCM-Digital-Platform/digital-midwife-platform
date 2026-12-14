@@ -60,6 +60,10 @@ export interface ResumeTarget {
   progressPct: number;
   minutesLeft: number;
   verificationPending: boolean;
+  currentStage?: "PRE_EXAM" | "RESOURCE" | "POST_EXAM" | "PRACTICAL" | "COMPLETED";
+  stepLabel?: string;
+  headline?: string;
+  ctaLabel?: string;
 }
 
 export interface AssignedMentor {

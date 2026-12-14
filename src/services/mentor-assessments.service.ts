@@ -643,12 +643,93 @@ export async function finalizeAssessment(assessmentId: string | number): Promise
     await apiClient.post(ENDPOINTS.ASSESSMENTS.FINALIZE(id));
 }
 
+export interface ParsedAssessmentSummary {
+    title: string;
+    courseName: string;
+    topic: string | null;
+    deliveryMode: "In-Person" | "Virtual" | null;
+    notes: string | null;
+}
+
+/**
+ * Extracts structured assessment title, topic, delivery format, and notes from
+ * assessment metadata (supporting PracticalAssessmentFlow pipe-separated strings).
+ */
+export function parseAssessmentSummary(
+    assessment: Pick<MentorAssessment, "type" | "feedback" | "instructions" | "thematicAreaName">
+): ParsedAssessmentSummary {
+    const courseName = (assessment.thematicAreaName || assessment.type || "Assessment").trim();
+    const rawText = String(assessment.instructions || assessment.feedback || "")
+        .replace(/\s*\|\s*\[Checklist\s*#\d+\]/gi, "")
+        .replace(/\[Checklist\s*#\d+\]/gi, "")
+        .trim();
+
+    let title = "";
+    let topic: string | null = null;
+    let deliveryMode: "In-Person" | "Virtual" | null = null;
+    let notes: string | null = null;
+
+    if (rawText) {
+        const parts = rawText.split("|").map((p) => p.trim()).filter(Boolean);
+        for (const part of parts) {
+            const lower = part.toLowerCase();
+            if (lower.startsWith("practical assessment:")) {
+                title = part.slice("practical assessment:".length).trim();
+            } else if (lower.startsWith("practical osce:")) {
+                title = part.slice("practical osce:".length).trim();
+            } else if (lower.startsWith("topic:")) {
+                topic = part.slice("topic:".length).trim() || null;
+            } else if (lower.startsWith("format:") || lower.startsWith("delivery mode:")) {
+                const val = part.split(":").slice(1).join(":").trim().toLowerCase();
+                if (val.includes("virtual")) deliveryMode = "Virtual";
+                else if (val.includes("in-person") || val.includes("in_person") || val.includes("person")) {
+                    deliveryMode = "In-Person";
+                }
+            } else if (lower.startsWith("notes:")) {
+                notes = part.slice("notes:".length).trim() || null;
+            }
+        }
+    }
+
+    if (!deliveryMode) {
+        const typeLower = String(assessment.type || "").toLowerCase();
+        if (typeLower.includes("(virtual)")) deliveryMode = "Virtual";
+        else if (typeLower.includes("(in-person)")) deliveryMode = "In-Person";
+    }
+
+    if (!title) {
+        const cleanedType = String(assessment.type || "")
+            .replace(/\s*\((in-person|virtual)\)\s*$/i, "")
+            .trim();
+        title = cleanedType || courseName;
+    }
+
+    return {
+        title,
+        courseName,
+        topic,
+        deliveryMode,
+        notes,
+    };
+}
+
 export async function patchAssessment(
     assessmentId: string | number,
     data: { feedback?: string; prerequisites_met?: boolean }
 ): Promise<void> {
     const id = requireAssessmentId(assessmentId);
     await apiClient.patch(ENDPOINTS.ASSESSMENTS.DETAIL(id), data);
+}
+
+/**
+ * DELETE /api/v1/assessments/{id}
+ * Deletes a draft or pending assessment from the backend.
+ */
+export async function deleteAssessment(assessmentId: string | number): Promise<void> {
+    const id = requireAssessmentId(assessmentId);
+    await apiClient.delete(ENDPOINTS.ASSESSMENTS.DETAIL(id));
+    const remaining = getStoredAssessments().filter((item) => String(item.id) !== String(id));
+    saveStoredAssessments(remaining);
 }
 
 export async function syncAssessmentCriteria(assessmentId: string | number): Promise<unknown> {

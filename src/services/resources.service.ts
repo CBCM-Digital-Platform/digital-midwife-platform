@@ -827,9 +827,54 @@ export async function deleteResource(
 }
 
 /** Marks an assigned learner resource complete using the backend progress workflow. */
-export async function completeAssignedResource(resourceId: string | number): Promise<any> {
-  const response = await apiClient.post<any>(ENDPOINTS.LEARNING.MY_RESOURCE_COMPLETE(resourceId));
-  return response?.data ?? response;
+export async function completeAssignedResource(
+  resourceId: string | number,
+  cycleId?: number | null
+): Promise<any> {
+  let resolvedCycleId =
+    typeof cycleId === "number" && Number.isInteger(cycleId) && cycleId > 0
+      ? cycleId
+      : null;
+
+  if (!resolvedCycleId) {
+    const myRes = await apiClient.get<any>(ENDPOINTS.LEARNING.MY_RESOURCES).catch(() => null);
+    const items = Array.isArray(myRes?.data?.items)
+      ? myRes.data.items
+      : Array.isArray(myRes?.data)
+        ? myRes.data
+        : [];
+    const matched = items.find((item: any) => {
+      const rId = item?.resourceId ?? item?.resource_id ?? item?.resource?.id ?? item?.id;
+      return String(rId) === String(resourceId);
+    }) ?? items[0];
+    const cId = Number(
+      matched?.cycleId ?? matched?.cycle_id ?? matched?.assignment?.cycle_id ?? matched?.assignment?.cycleId
+    );
+    if (Number.isInteger(cId) && cId > 0) {
+      resolvedCycleId = cId;
+    }
+  }
+
+  const reqOpts = resolvedCycleId ? { params: { cycle_id: resolvedCycleId } } : undefined;
+  try {
+    const response = await apiClient.post<any>(
+      ENDPOINTS.LEARNING.MY_RESOURCE_COMPLETE(resourceId),
+      resolvedCycleId ? { cycle_id: resolvedCycleId } : undefined,
+      reqOpts
+    );
+    return response?.data ?? response;
+  } catch (err: any) {
+    const msg = String(err?.message || "").toLowerCase();
+    if (resolvedCycleId && (msg.includes("should not exist") || msg.includes("unexpected"))) {
+      const response = await apiClient.post<any>(
+        ENDPOINTS.LEARNING.MY_RESOURCE_COMPLETE(resourceId),
+        undefined,
+        reqOpts
+      );
+      return response?.data ?? response;
+    }
+    throw err;
+  }
 }
 
 /** Downloads an assigned resource through the authenticated mentee endpoint. */

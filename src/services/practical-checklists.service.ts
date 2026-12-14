@@ -427,29 +427,63 @@ export async function getAssessmentPracticalChecklists(
     ? `${ENDPOINTS.ASSESSMENTS.PRACTICAL_CHECKLIST(numericId)}?procedure=${encodeURIComponent(options.procedure)}`
     : ENDPOINTS.ASSESSMENTS.PRACTICAL_CHECKLIST(numericId);
 
-  let checklists: PracticalChecklist[] = [];
-  try {
-    const response = await apiClient.get<unknown>(endpoint);
-    const unwrapped = unwrap(response);
-    checklists = extractChecklistList(unwrapped)
+  const areaNum = Number(options?.thematicAreaId);
+  const hasArea = Number.isInteger(areaNum) && areaNum > 0;
+
+  const [assessmentChkOutcome, areaPublishedOutcome] = await Promise.allSettled([
+    apiClient.get<unknown>(endpoint),
+    hasArea
+      ? getPracticalChecklists({
+          thematic_area_id: areaNum,
+          status: "published",
+          limit: 100,
+        })
+      : Promise.resolve([] as PracticalChecklist[]),
+  ]);
+
+  let assessmentChecklists: PracticalChecklist[] = [];
+  if (assessmentChkOutcome.status === "fulfilled") {
+    const unwrapped = unwrap(assessmentChkOutcome.value);
+    assessmentChecklists = extractChecklistList(unwrapped)
       .map((item) => normalizeChecklist(item))
       .filter((c) => c.id > 0);
-  } catch (err) {
-    const thematicAreaNum = Number(options?.thematicAreaId);
-    if (!Number.isInteger(thematicAreaNum) || thematicAreaNum < 1) {
-      throw err;
+  } else if (!hasArea) {
+    throw assessmentChkOutcome.reason;
+  }
+
+  let areaChecklists: PracticalChecklist[] =
+    areaPublishedOutcome.status === "fulfilled" ? areaPublishedOutcome.value : [];
+
+  // Fallback without status filter if published query returned empty
+  if (hasArea && areaChecklists.length === 0 && assessmentChecklists.length === 0) {
+    areaChecklists = await getPracticalChecklists({
+      thematic_area_id: areaNum,
+      limit: 100,
+    }).catch(() => []);
+  }
+
+  // Merge both lists by ID so newly created Super Admin checklists under the thematic area
+  // are never hidden by an older seeded list on /assessments/{id}/practical-checklist,
+  // while preserving any saved evaluation responses from /assessments/{id}/practical-checklist.
+  const mergedMap = new Map<number, PracticalChecklist>();
+  for (const chk of areaChecklists) {
+    mergedMap.set(chk.id, chk);
+  }
+  for (const chk of assessmentChecklists) {
+    const existing = mergedMap.get(chk.id);
+    if (existing) {
+      mergedMap.set(chk.id, {
+        ...existing,
+        ...chk,
+        items: chk.items.length > 0 ? chk.items : existing.items,
+        evaluation: chk.evaluation ?? existing.evaluation ?? null,
+      });
+    } else {
+      mergedMap.set(chk.id, chk);
     }
   }
 
-  if (checklists.length === 0 && options?.thematicAreaId) {
-    const areaNum = Number(options.thematicAreaId);
-    if (Number.isInteger(areaNum) && areaNum > 0) {
-      checklists = await getPracticalChecklists({
-        thematic_area_id: areaNum,
-        status: "published",
-      });
-    }
-  }
+  const checklists = Array.from(mergedMap.values()).sort((a, b) => b.id - a.id);
 
   const enriched = await Promise.all(
     checklists.map(async (chk) => {
@@ -468,6 +502,96 @@ export async function getAssessmentPracticalChecklists(
   );
 
   return enriched;
+}
+
+/**
+ * Selects the practical checklist(s) relevant to a given assessment, prioritizing:
+ * 1. Explicit `[Checklist #<id>]` tag
+ * 2. Exact title match in instructions/feedback
+ * 3. Checklists that already have saved evaluation responses
+ * 4. Matching procedure/topic
+ */
+export function selectPracticalChecklistsForAssessment(
+  list: PracticalChecklist[],
+  meta: { feedback?: string | null; instructions?: string | null; type?: string | null }
+): { scoped: PracticalChecklist[]; preferred: PracticalChecklist | null } {
+  if (list.length === 0) {
+    return { scoped: [], preferred: null };
+  }
+
+  const combinedText = `${meta.instructions ?? ""} | ${meta.feedback ?? ""}`;
+  const combinedLower = combinedText.toLowerCase();
+
+  // 1. Deterministic checklist ID tag match
+  const idMatch = combinedText.match(/\[Checklist\s*#(\d+)\]/i);
+  if (idMatch) {
+    const targetId = Number(idMatch[1]);
+    const byId = list.find((c) => c.id === targetId);
+    if (byId) {
+      return { scoped: [byId], preferred: byId };
+    }
+  }
+
+  // Extract parsed title and topic if structured summary was used
+  let parsedTitle = "";
+  let parsedTopic = "";
+  for (const part of combinedText.split("|")) {
+    const trimmed = part.trim();
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith("practical assessment:")) {
+      parsedTitle = trimmed.slice("practical assessment:".length).trim().toLowerCase();
+    } else if (lower.startsWith("practical osce:")) {
+      parsedTitle = trimmed.slice("practical osce:".length).trim().toLowerCase();
+    } else if (lower.startsWith("topic:")) {
+      parsedTopic = trimmed.slice("topic:".length).trim().toLowerCase();
+    }
+  }
+
+  // 2. Title match BEFORE procedure match (exact match first, then substring)
+  const byTitle =
+    (parsedTitle
+      ? list.find((c) => c.title.trim().toLowerCase() === parsedTitle)
+      : undefined) ??
+    list.find(
+      (c) =>
+        c.title &&
+        c.title.trim().length > 0 &&
+        (parsedTitle
+          ? parsedTitle.includes(c.title.trim().toLowerCase()) ||
+            c.title.trim().toLowerCase().includes(parsedTitle)
+          : combinedLower.includes(c.title.trim().toLowerCase()))
+    );
+  if (byTitle) {
+    return { scoped: [byTitle], preferred: byTitle };
+  }
+
+  // 3. Any checklist that already carries saved evaluation responses for this assessment
+  const withEval = list.filter(
+    (c) => Boolean(c.evaluation?.submitted_at) || (c.evaluation?.responses.length ?? 0) > 0
+  );
+  if (withEval.length === 1) {
+    return { scoped: [withEval[0]], preferred: withEval[0] };
+  }
+
+  // 4. Procedure / topic fallback (keep all matching so mentor can switch if multiple share topic)
+  const byProc = list.filter(
+    (c) =>
+      c.procedure &&
+      c.procedure.trim().length > 0 &&
+      (parsedTopic
+        ? c.procedure.trim().toLowerCase() === parsedTopic ||
+          parsedTopic.includes(c.procedure.trim().toLowerCase())
+        : combinedLower.includes(c.procedure.trim().toLowerCase()))
+  );
+  if (byProc.length > 0) {
+    const preferred =
+      byProc.find((c) => (c.evaluation?.responses.length ?? 0) > 0) ?? byProc[0];
+    return { scoped: byProc, preferred };
+  }
+
+  const preferred =
+    withEval[0] ?? list[0];
+  return { scoped: list, preferred };
 }
 
 /**

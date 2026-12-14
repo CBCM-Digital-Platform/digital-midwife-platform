@@ -27,7 +27,8 @@ export function HeroBanner({
 
           <p className="mt-2 text-sm text-white/80">
             {resume
-              ? `Currently taking "${resume.moduleTitle}". Continue below to complete your resources and assessments.`
+              ? resume.headline ||
+                `Currently taking "${resume.moduleTitle}". Continue below to complete your resources and assessments.`
               : "Explore your assigned learning modules below or check back when your mentor grants you module access."}
           </p>
 
@@ -36,7 +37,7 @@ export function HeroBanner({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-[10px] font-semibold uppercase tracking-wide text-[#FDD028]">
-                    Currently Taking in {resume.moduleTitle}
+                    {resume.stepLabel || `Currently Taking in ${resume.moduleTitle}`}
                   </p>
                   <p className="mt-0.5 truncate text-sm font-semibold text-white">
                     {resume.lessonTitle}
@@ -63,9 +64,15 @@ export function HeroBanner({
               </div>
 
               <p className="text-[11px] text-white/75">
-                {resume.lessonsTotal > 0
-                  ? `${resume.lessonsDone} of ${resume.lessonsTotal} resources completed in this module`
-                  : "Module progress synced with learning pathway"}
+                {resume.currentStage === "PRE_EXAM"
+                  ? `Pre-Exam required before unlocking ${resume.moduleTitle} materials`
+                  : resume.currentStage === "POST_EXAM"
+                    ? `${resume.lessonsDone} of ${resume.lessonsTotal} resources completed · Final Post-Exam stage`
+                    : resume.currentStage === "PRACTICAL"
+                      ? "Theoretical exams completed · Practical checklist evaluation pending"
+                      : resume.lessonsTotal > 0
+                        ? `${resume.lessonsDone} of ${resume.lessonsTotal} resources completed in ${resume.moduleTitle}`
+                        : "Module progress synced with learning pathway"}
               </p>
             </div>
           )}
@@ -77,7 +84,7 @@ export function HeroBanner({
               href={resume.href || "/learning/modules"}
               className="rounded-lg bg-[#FDD028] px-5 py-3 text-center text-sm font-bold text-gray-900 hover:bg-[#f0c41f]"
             >
-              Continue Resource
+              {resume.ctaLabel || "Continue Resource"}
             </Link>
           )}
           <Link

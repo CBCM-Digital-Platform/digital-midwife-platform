@@ -45,6 +45,7 @@ import {
 } from "@/services/mentor-assessments.service";
 import {
   getAssessmentPracticalChecklists,
+  selectPracticalChecklistsForAssessment,
   submitAssessmentPracticalEvaluation,
   type PracticalChecklist,
   type PracticalEvaluationItemStatus,
@@ -210,23 +211,19 @@ export function AssessmentGradingClient({
         if (list.length === 0) {
           setPracticalChecklists([]);
         } else {
-          const feedbackLower = String(assessment?.feedback ?? "").toLowerCase();
-          const matchedSpecific =
-            feedbackLower.includes("practical assessment:") ||
-            feedbackLower.includes("practical osce:")
-              ? list.find(
-                  (c) =>
-                    (c.title && feedbackLower.includes(c.title.toLowerCase())) ||
-                    (c.procedure && feedbackLower.includes(c.procedure.toLowerCase()))
-                )
-              : undefined;
-          const scopedList = matchedSpecific ? [matchedSpecific] : list;
-          const preferred = matchedSpecific ?? list[0];
+          const { scoped: scopedList, preferred } = selectPracticalChecklistsForAssessment(
+            list,
+            {
+              feedback: assessment?.feedback,
+              instructions: assessment?.instructions,
+              type: assessment?.type,
+            }
+          );
 
           setPracticalChecklists(scopedList);
           setChecklistsError(null);
           setSelectedChecklistId((prev) =>
-            prev && scopedList.some((c) => c.id === prev) ? prev : preferred.id
+            prev && scopedList.some((c) => c.id === prev) ? prev : preferred?.id ?? scopedList[0]?.id ?? null
           );
 
           const initialMap: Record<number, PracticalEvaluationResponseRecord> = {};
@@ -247,11 +244,12 @@ export function AssessmentGradingClient({
           }
           setItemResponses((prev) => ({ ...initialMap, ...prev }));
 
-          if (preferred.items.length > 0) {
+          const activeTemplate = preferred ?? scopedList[0];
+          if (activeTemplate && activeTemplate.items.length > 0) {
             setChecklist((prev) =>
               prev.length > 0
                 ? prev
-                : preferred.items.map((item) => ({
+                : activeTemplate.items.map((item) => ({
                     item: item.item_text,
                     checked:
                       item.id !== undefined &&
@@ -275,7 +273,7 @@ export function AssessmentGradingClient({
     return () => {
       isMounted = false;
     };
-  }, [assessmentId, assessment?.thematicAreaId, assessment?.feedback]);
+  }, [assessmentId, assessment?.thematicAreaId, assessment?.feedback, assessment?.instructions, assessment?.type]);
 
   // Fetch assessment details on mount if not provided or if id changes
   useEffect(() => {
@@ -1081,8 +1079,12 @@ export function AssessmentGradingClient({
             </CardHeader>
             <CardContent className="space-y-3 pt-2">
               <div className="rounded-lg bg-gray-50 p-4 text-sm text-gray-800 leading-relaxed border border-gray-100 whitespace-pre-wrap">
-                {assessment.instructions?.trim() ||
+                {(assessment.instructions?.trim() ||
                   assessment.feedback?.trim() ||
+                  "")
+                  .replace(/\s*\|\s*\[Checklist\s*#\d+\]/gi, "")
+                  .replace(/\[Checklist\s*#\d+\]/gi, "")
+                  .trim() ||
                   activeChecklist?.description?.trim() ||
                   (activeChecklist
                     ? `Observe and evaluate practical competency for ${activeChecklist.title}${

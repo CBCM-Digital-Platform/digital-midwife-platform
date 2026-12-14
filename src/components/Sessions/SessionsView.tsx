@@ -229,6 +229,9 @@ export function SessionsView({
                 : await createSession({
                     ...values,
                     assignmentId,
+                    ...(initialScheduleRequest?.fromAssessment && initialScheduleRequest.assessmentId
+                        ? { preparationNotes: `[Assessment #${initialScheduleRequest.assessmentId}]` }
+                        : {}),
                     status: "scheduled",
                 });
 

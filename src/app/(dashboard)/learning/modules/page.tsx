@@ -4,6 +4,10 @@ import { redirect } from "next/navigation";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { getModules } from "@/services/learning.service";
 import { getThematicAreas } from "@/services/thematic-areas.service";
+import {
+  getMenteeCourseFlowContext,
+  type MenteeCourseFlowContext,
+} from "@/services/mentee-module-flow.service";
 import { LearningModulesListClient } from "@/components/LearningModules/LearningModulesListClient";
 
 export const metadata = {
@@ -42,10 +46,45 @@ export default async function LearningModulesPage({
     getThematicAreas().catch(() => []),
   ]);
 
+  const isMentee =
+    rawRole === "mentee" ||
+    (!rawRole.includes("admin") && rawRole !== "mentor");
+
+  const initialCourseFlows: Record<string, MenteeCourseFlowContext> = {};
+  if (isMentee && modules.length > 0) {
+    const grouped = new Map<string, { areaId: number; moduleIds: Array<string | number> }>();
+    for (const mod of modules) {
+      const areaIdNum = Number(mod.thematicAreaId);
+      const key =
+        Number.isFinite(areaIdNum) && areaIdNum > 0
+          ? `id:${areaIdNum}`
+          : `name:${(mod.thematicAreaName || "Clinical Midwifery").trim().toLowerCase()}`;
+      const existing = grouped.get(key) ?? {
+        areaId: Number.isFinite(areaIdNum) && areaIdNum > 0 ? areaIdNum : 0,
+        moduleIds: [],
+      };
+      existing.moduleIds.push(mod.id);
+      grouped.set(key, existing);
+    }
+
+    const flowOutcomes = await Promise.allSettled(
+      Array.from(grouped.entries()).map(async ([key, entry]) => {
+        const ctx = await getMenteeCourseFlowContext(entry.areaId, entry.moduleIds);
+        return [key, ctx] as const;
+      })
+    );
+    for (const outcome of flowOutcomes) {
+      if (outcome.status === "fulfilled") {
+        initialCourseFlows[outcome.value[0]] = outcome.value[1];
+      }
+    }
+  }
+
   return (
     <LearningModulesListClient
       initialModules={modules}
       initialThematicAreas={thematicAreas}
+      initialCourseFlows={initialCourseFlows}
       initialSelectedAreaId={areaIdParam}
       userRole={user?.role || "mentee"}
       currentUserId={user?.id || user?.userId}

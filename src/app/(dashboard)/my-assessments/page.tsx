@@ -1,5 +1,7 @@
 import { getAssessments } from "@/services/mentor-assessments.service";
+import { getSessions } from "@/services/sessions.service";
 import { AssessmentsView } from "@/components/MentorAssessments/AssessmentsView";
+import type { ClinicalSession } from "@/types/clinical-session";
 import type { MentorAssessment } from "@/types/mentor-assessment";
 
 export const dynamic = "force-dynamic";
@@ -28,9 +30,15 @@ export default async function MyAssessmentsPage({
       : "overview";
 
   let assessments: MentorAssessment[] = [];
+  let sessions: ClinicalSession[] = [];
   let loadError: string | null = null;
   try {
-    assessments = await getAssessments();
+    const [assessmentList, sessionList] = await Promise.all([
+      getAssessments(),
+      getSessions(undefined, 100).catch(() => [] as ClinicalSession[]),
+    ]);
+    assessments = assessmentList;
+    sessions = sessionList;
   } catch (error) {
     console.error("Could not load assessments:", error);
     loadError = "Unable to load assessments from the backend. Please try again later.";
@@ -46,8 +54,9 @@ export default async function MyAssessmentsPage({
 
   return (
     <AssessmentsView
-      key={`${assessments.map((a) => a.id).join(",")}-${initialSection}-${thematicAreaIdParam ?? ""}-${moduleIdParam ?? ""}`}
+      key={`${assessments.map((a) => a.id).join(",")}-${sessions.length}-${initialSection}-${thematicAreaIdParam ?? ""}-${moduleIdParam ?? ""}`}
       assessments={assessments}
+      sessions={sessions}
       loadError={loadError}
       initialNotice={initialNotice}
       initialSection={initialSection}

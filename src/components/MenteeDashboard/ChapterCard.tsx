@@ -116,8 +116,8 @@ export function ChapterCard({ chapter }: { chapter: Chapter }) {
 
             {open && !locked && (
                 <div id={`chapter-${chapter.id}`} className="space-y-2 border-t border-gray-100 px-5 pb-5 pt-4">
-                    {chapter.modules.map((m) => (
-                        <ModuleRow key={m.id} module={m} />
+                    {chapter.modules.map((m, idx) => (
+                        <ModuleRow key={`${m.id}-${idx}`} module={m} />
                     ))}
                 </div>
             )}
