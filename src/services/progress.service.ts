@@ -1,19 +1,24 @@
-import { apiClient, ApiError } from "@/lib/api-client";
+import { apiClient } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
+import {
+  getMenteeAssignedModules,
+  getThematicAreaNameMap,
+  resolveThematicAreaTitle,
+} from "@/services/learning.service";
+import {
+  confirmModuleTrainingCompletion,
+  getMenteeCourseFlowContext,
+} from "@/services/mentee-module-flow.service";
+import { getAssessmentsForMentee } from "@/services/mentor-assessments.service";
+import { getMyMentees } from "@/services/my-mentees.service";
 import type {
-  AggregateTrendPoint,
   CompetencyBreakdownItem,
-  CreateKnowledgeSnapshotInput,
-  KnowledgeSnapshot,
-  MenteeCompetencyBreakdown,
-  MenteeProgressTrends,
+  MenteeCourseProgressSummary,
+  MenteeModuleProgressDetail,
   MenteeTrendPoint,
-  PaginatedSnapshots,
+  ModuleResourceProgressItem,
   ProgressFilterOption,
-  ProgressLookupMaps,
   ProgressPageData,
-  ProgressSummary,
-  ProgressTrends,
 } from "@/types/progress";
 
 type RawRecord = Record<string, unknown>;
@@ -24,12 +29,16 @@ function asRecord(value: unknown): RawRecord {
     : {};
 }
 
+function asArray(value: unknown): RawRecord[] {
+  return Array.isArray(value) ? value.map((item) => asRecord(item)) : [];
+}
+
 function asString(value: unknown): string | null {
   if (typeof value === "string") {
     const trimmed = value.trim();
     return trimmed ? trimmed : null;
   }
-  if (typeof value === "number" && !Number.isNaN(value)) {
+  if (typeof value === "number" && Number.isFinite(value)) {
     return String(value);
   }
   return null;
@@ -44,10 +53,25 @@ function asNumber(value: unknown): number | null {
   return null;
 }
 
+function parsePositiveInt(value: unknown): number | null {
+  const num = asNumber(value);
+  return num !== null && Number.isInteger(num) && num > 0 ? num : null;
+}
+
 function unwrapData(res: unknown): unknown {
-  const root = asRecord(res);
-  if (root.data !== undefined) return root.data;
-  return res;
+  let current = res;
+  for (let i = 0; i < 3; i++) {
+    if (Array.isArray(current) || current === null || typeof current !== "object") {
+      return current;
+    }
+    const rec = current as RawRecord;
+    if (rec.data !== undefined && rec.data !== current) {
+      current = rec.data;
+      continue;
+    }
+    break;
+  }
+  return current;
 }
 
 function unwrapList(res: unknown): RawRecord[] {
@@ -55,331 +79,282 @@ function unwrapList(res: unknown): RawRecord[] {
   if (Array.isArray(unwrapped)) return unwrapped.map(asRecord);
   const rec = asRecord(unwrapped);
   const root = asRecord(res);
-  const candidates = [
+  for (const candidate of [
     rec.items,
-    rec.snapshots,
+    rec.modules,
     rec.users,
-    rec.facilities,
     rec.cycles,
     rec.thematic_areas,
     rec.thematicAreas,
     root.items,
-    root.snapshots,
     root.users,
-  ];
-  for (const candidate of candidates) {
+  ]) {
     if (Array.isArray(candidate)) return candidate.map(asRecord);
   }
   return [];
 }
 
-function normalizeSnapshot(
-  raw: unknown,
-  lookups?: ProgressLookupMaps,
-): KnowledgeSnapshot {
-  const rec = asRecord(raw);
-  const thematicId = asNumber(rec.thematic_area_id ?? rec.thematicAreaId);
-  const cycleId = asNumber(rec.cycle_id ?? rec.cycleId) ?? 0;
-  const facilityId = asNumber(rec.facility_id ?? rec.facilityId) ?? 0;
+function isNonModuleCourseItem(r: RawRecord): boolean {
+  const cat = String(r.category ?? r.resource_type ?? r.type ?? "").toUpperCase();
+  const stage = String(r.examination_stage ?? r.examinationStage ?? "").toUpperCase();
+  const title = String(r.title ?? r.name ?? "").toLowerCase();
+  return (
+    cat === "PARTICIPANT_MANUAL" ||
+    cat === "FACILITATOR_GUIDE" ||
+    cat === "PRACTICAL_ASSESSMENT" ||
+    cat === "EXAMINATION" ||
+    cat === "PRETEST" ||
+    cat === "POST_TEST" ||
+    cat === "ANSWER_KEY" ||
+    stage === "PRE_TEST" ||
+    stage === "PRETEST" ||
+    stage === "POST_TEST" ||
+    title.includes("participant manual") ||
+    title.includes("facilitator guide") ||
+    title.includes("answer key") ||
+    title.includes("practical assessment") ||
+    title.includes("osce")
+  );
+}
 
-  const embeddedArea = asRecord(rec.thematic_area ?? rec.thematicArea);
-  const embeddedCycle = asRecord(rec.cycle);
-  const embeddedFacility = asRecord(rec.facility);
-
-  const thematicAreaName =
-    asString(embeddedArea.name) ??
-    asString(rec.thematic_area_name ?? rec.thematicAreaName) ??
-    (thematicId !== null ? lookups?.thematicAreas[String(thematicId)] ?? null : null);
-
-  const cycleName =
-    asString(embeddedCycle.name) ??
-    asString(rec.cycle_name ?? rec.cycleName) ??
-    (cycleId > 0 ? lookups?.cycles[String(cycleId)] ?? null : null);
-
-  const facilityName =
-    asString(embeddedFacility.name) ??
-    asString(rec.facility_name ?? rec.facilityName) ??
-    (facilityId > 0 ? lookups?.facilities[String(facilityId)] ?? null : null);
-
-  return {
-    id: asNumber(rec.id) ?? 0,
-    mentee_id: asNumber(rec.mentee_id ?? rec.menteeId) ?? 0,
-    facility_id: facilityId,
-    cycle_id: cycleId,
-    thematic_area_id: thematicId,
-    score: asNumber(rec.score) ?? 0,
-    competency_level: asString(rec.competency_level ?? rec.competencyLevel),
-    triggered_by: asNumber(rec.triggered_by ?? rec.triggeredBy),
-    recorded_at: asString(rec.recorded_at ?? rec.recordedAt ?? rec.created_at) ?? "",
-    thematicAreaName,
-    cycleName,
-    facilityName,
-  };
+function competencyLevelForPct(pct: number): string {
+  if (pct >= 80) return "proficient";
+  if (pct >= 60) return "competent";
+  if (pct > 0) return "in_progress";
+  return "not_started";
 }
 
 /**
- * GET /api/v1/progress/mentees/{menteeId}/knowledge-snapshots
- * Retrieves all snapshots for a specific mentee in chronological order.
- * Falls back to GET /api/v1/progress/knowledge-snapshots?mentee_id=... if the
- * mentee-specific route fails with a server error.
+ * Fetches live module completion progress for one assigned module using:
+ * - GET /api/v1/learning/my/modules/{moduleId}
+ * - GET /api/v1/learning/my/modules/{moduleId}/progress
+ * - GET /api/v1/learning/my/modules/{moduleId}/resources/progress
  */
-export async function getMenteeKnowledgeSnapshots(
-  menteeId: string | number,
-  lookups?: ProgressLookupMaps,
-): Promise<KnowledgeSnapshot[]> {
-  try {
-    const res = await apiClient.get<unknown>(ENDPOINTS.PROGRESS.MENTEE_SNAPSHOTS(menteeId));
-    const unwrapped = unwrapData(res);
-    const list = Array.isArray(unwrapped)
-      ? unwrapped
-      : Array.isArray(asRecord(unwrapped).items)
-      ? (asRecord(unwrapped).items as unknown[])
-      : Array.isArray(asRecord(unwrapped).snapshots)
-      ? (asRecord(unwrapped).snapshots as unknown[])
-      : [];
+export async function getMyModuleProgress(
+  moduleId: string | number,
+  options?: {
+    cycleId?: number | null;
+    fallbackTitle?: string;
+    fallbackAreaId?: number | null;
+    areaNameMap?: Map<string, string>;
+    cycleNameMap?: Map<string, string>;
+  }
+): Promise<MenteeModuleProgressDetail | null> {
+  const numericModuleId = parsePositiveInt(moduleId);
+  if (!numericModuleId) return null;
 
-    return list.map((item) => normalizeSnapshot(item, lookups));
-  } catch (primaryErr) {
-    try {
-      const paginated = await getKnowledgeSnapshots(
-        { mentee_id: Number(menteeId), limit: 100 },
-        lookups,
-      );
-      return paginated.items;
-    } catch {
-      throw primaryErr;
+  const cycleParams = options?.cycleId
+    ? { cycleId: options.cycleId, cycle_id: options.cycleId }
+    : undefined;
+
+  const [detailRes, progressRes, resourcesProgRes] = await Promise.allSettled([
+    apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_MODULE_DETAIL(numericModuleId), {
+      params: cycleParams,
+    }),
+    apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_MODULE_PROGRESS(numericModuleId), {
+      params: cycleParams,
+    }),
+    apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_MODULE_RESOURCES_PROGRESS(numericModuleId), {
+      params: cycleParams,
+    }),
+  ]);
+
+  const detailData =
+    detailRes.status === "fulfilled" ? asRecord(unwrapData(detailRes.value)) : {};
+  const progressData =
+    progressRes.status === "fulfilled" ? asRecord(unwrapData(progressRes.value)) : {};
+  const resourcesProgData =
+    resourcesProgRes.status === "fulfilled" ? asRecord(unwrapData(resourcesProgRes.value)) : {};
+
+  if (
+    Object.keys(detailData).length === 0 &&
+    Object.keys(progressData).length === 0 &&
+    Object.keys(resourcesProgData).length === 0
+  ) {
+    return null;
+  }
+
+  const mergedMod = asRecord(
+    Object.keys(asRecord(detailData.module)).length > 0
+      ? detailData.module
+      : Object.keys(asRecord(progressData.module)).length > 0
+        ? progressData.module
+        : resourcesProgData.module
+  );
+
+  const cycleId =
+    parsePositiveInt(
+      resourcesProgData.cycleId ??
+        resourcesProgData.cycle_id ??
+        progressData.cycleId ??
+        progressData.cycle_id ??
+        detailData.cycleId ??
+        detailData.cycle_id
+    ) ??
+    options?.cycleId ??
+    null;
+
+  const rawAreaObj = asRecord(
+    mergedMod.thematicArea ??
+      mergedMod.thematic_area ??
+      detailData.thematicArea ??
+      progressData.thematicArea
+  );
+  const thematicAreaId =
+    parsePositiveInt(
+      mergedMod.thematicAreaId ??
+        mergedMod.thematic_area_id ??
+        detailData.thematicAreaId ??
+        detailData.thematic_area_id ??
+        progressData.thematicAreaId ??
+        progressData.thematic_area_id ??
+        rawAreaObj.id
+    ) ??
+    options?.fallbackAreaId ??
+    0;
+
+  const rawAreaName =
+    asString(rawAreaObj.name ?? rawAreaObj.title) ??
+    asString(mergedMod.thematicAreaName ?? mergedMod.thematic_area_name);
+  const thematicAreaName = resolveThematicAreaTitle(
+    thematicAreaId > 0 ? thematicAreaId : undefined,
+    rawAreaName ?? undefined,
+    options?.areaNameMap
+  );
+
+  // Merge resource completion lists across /resources/progress, /progress, and /my/modules/{id}
+  const resourceMap = new Map<number, ModuleResourceProgressItem>();
+  for (const list of [
+    asArray(detailData.resources),
+    asArray(progressData.resources),
+    asArray(resourcesProgData.resources),
+  ]) {
+    for (const r of list) {
+      if (isNonModuleCourseItem(r)) continue;
+      const rId = parsePositiveInt(r.id ?? r.resourceId ?? r.resource_id);
+      if (!rId) continue;
+      const existing = resourceMap.get(rId);
+      const completed = Boolean(r.completed ?? r.isCompleted ?? existing?.completed);
+      const completedAt =
+        asString(r.completedAt ?? r.completed_at) ?? existing?.completedAt ?? null;
+      const title =
+        asString(r.title ?? r.name) ?? existing?.title ?? `Resource #${rId}`;
+      resourceMap.set(rId, {
+        id: rId,
+        title,
+        completed,
+        completedAt,
+      });
     }
   }
-}
 
-/**
- * GET /api/v1/progress/mentees/{menteeId}/competencies
- * Returns the latest competency scores by thematic area for a specific mentee.
- */
-export async function getMenteeCompetencies(
-  menteeId: string | number,
-  lookups?: ProgressLookupMaps,
-): Promise<MenteeCompetencyBreakdown> {
-  const res = await apiClient.get<unknown>(ENDPOINTS.PROGRESS.MENTEE_COMPETENCIES(menteeId));
-  const data = asRecord(unwrapData(res));
-  const rawList = Array.isArray(data.latest_competencies)
-    ? data.latest_competencies
-    : Array.isArray(data.competencies)
-    ? data.competencies
-    : [];
+  const resources = Array.from(resourceMap.values());
+  const rawTotalReq =
+    asNumber(
+      resourcesProgData.totalRequiredResources ??
+        progressData.totalRequiredResources ??
+        detailData.totalRequiredResources
+    ) ?? resources.length;
+  const rawCompletedReq =
+    asNumber(
+      resourcesProgData.completedRequiredResources ??
+        progressData.completedRequiredResources ??
+        detailData.completedRequiredResources
+    ) ?? resources.filter((r) => r.completed).length;
 
-  const latest_competencies: CompetencyBreakdownItem[] = rawList.map((item) => {
-    const rec = asRecord(item);
-    const thematicId = asNumber(rec.thematic_area_id ?? rec.thematicAreaId);
-    const embeddedArea = asRecord(rec.thematic_area ?? rec.thematicArea);
-    const thematicAreaName =
-      asString(embeddedArea.name) ??
-      asString(rec.thematic_area_name ?? rec.thematicAreaName) ??
-      (thematicId !== null ? lookups?.thematicAreas[String(thematicId)] ?? null : null);
+  const totalResources = resources.length > 0 ? resources.length : rawTotalReq;
+  const completedResources =
+    resources.length > 0
+      ? resources.filter((r) => r.completed).length
+      : rawCompletedReq;
+  const incompleteResources = Math.max(0, totalResources - completedResources);
 
-    return {
-      thematic_area_id: thematicId,
-      thematicAreaName,
-      score: asNumber(rec.score) ?? 0,
-      competency_level: asString(rec.competency_level ?? rec.competencyLevel),
-      recorded_at: asString(rec.recorded_at ?? rec.recordedAt) ?? "",
-    };
-  });
+  const rawStatus = String(
+    progressData.status ??
+      resourcesProgData.status ??
+      detailData.status ??
+      "not_started"
+  ).toLowerCase();
+  const completedAt =
+    asString(
+      progressData.completedAt ??
+        progressData.completed_at ??
+        detailData.completedAt ??
+        detailData.completed_at ??
+        resourcesProgData.completedAt ??
+        resourcesProgData.completed_at
+    ) ?? null;
+  const startedAt =
+    asString(
+      progressData.startedAt ??
+        progressData.started_at ??
+        detailData.startedAt ??
+        detailData.started_at
+    ) ?? null;
+  const lastAccessedAt =
+    asString(
+      progressData.lastAccessedAt ??
+        progressData.last_accessed_at ??
+        detailData.lastAccessedAt ??
+        detailData.last_accessed_at
+    ) ?? null;
+
+  const completed = rawStatus === "completed" || Boolean(completedAt);
+  const apiPct = asNumber(
+    resourcesProgData.completionPercentage ??
+      progressData.completionPercentage ??
+      detailData.completionPercentage
+  );
+  const completionPercentage = completed
+    ? 100
+    : totalResources > 0
+      ? Math.round((completedResources / totalResources) * 100)
+      : apiPct !== null
+        ? Math.round(apiPct)
+        : 0;
 
   return {
-    mentee_id: asNumber(data.mentee_id) ?? Number(menteeId),
-    latest_competencies,
+    moduleId: numericModuleId,
+    cycleId,
+    cycleName: cycleId ? options?.cycleNameMap?.get(String(cycleId)) ?? null : null,
+    thematicAreaId,
+    thematicAreaName,
+    title:
+      asString(mergedMod.title ?? detailData.title ?? progressData.title) ??
+      options?.fallbackTitle ??
+      `Module #${numericModuleId}`,
+    status: completed
+      ? "completed"
+      : completionPercentage > 0 || rawStatus === "in_progress"
+        ? "in_progress"
+        : rawStatus,
+    completed,
+    completionPercentage,
+    completedResources,
+    totalResources,
+    incompleteResources,
+    startedAt,
+    completedAt,
+    lastAccessedAt,
+    resources,
   };
 }
 
 /**
- * GET /api/v1/progress/mentees/{menteeId}/trends
- * Returns historical progress trends for a specific mentee grouped by thematic area and date.
+ * POST /api/v1/learning/my/modules/{moduleId}/confirm-completion
+ * Confirms completion of a learning module once required resources are finished.
  */
-export async function getMenteeProgressTrends(
-  menteeId: string | number,
-  params?: { start_date?: string; end_date?: string },
-  lookups?: ProgressLookupMaps,
-): Promise<MenteeProgressTrends> {
-  const res = await apiClient.get<unknown>(ENDPOINTS.PROGRESS.MENTEE_TRENDS(menteeId), {
-    params: {
-      start_date: params?.start_date || undefined,
-      end_date: params?.end_date || undefined,
-    },
-  });
-  const data = asRecord(unwrapData(res));
-  const rawTrends = Array.isArray(data.trends) ? data.trends : [];
-
-  const trends: MenteeTrendPoint[] = rawTrends.map((item) => {
-    const rec = asRecord(item);
-    const thematicId = asNumber(rec.thematic_area_id ?? rec.thematicAreaId);
-    const embeddedArea = asRecord(rec.thematic_area ?? rec.thematicArea);
-    const thematicAreaName =
-      asString(embeddedArea.name) ??
-      asString(rec.thematic_area_name ?? rec.thematicAreaName) ??
-      (thematicId !== null ? lookups?.thematicAreas[String(thematicId)] ?? null : null);
-
-    return {
-      thematic_area_id: thematicId,
-      thematicAreaName,
-      date: asString(rec.date) ?? "",
-      score: asNumber(rec.score) ?? 0,
-      competency_level: asString(rec.competency_level ?? rec.competencyLevel),
-    };
-  });
-
-  return {
-    mentee_id: asNumber(data.mentee_id) ?? Number(menteeId),
-    trends,
-    total_snapshots: asNumber(data.total_snapshots) ?? trends.length,
-  };
-}
-
-/**
- * GET /api/v1/progress/trends
- * Returns historical aggregate progress trends grouped by date (Admin / Facility Admin scope).
- */
-export async function getProgressTrends(params?: {
-  facility_id?: number;
-  cycle_id?: number;
-  thematic_area_id?: number;
-  start_date?: string;
-  end_date?: string;
-}): Promise<ProgressTrends> {
-  const res = await apiClient.get<unknown>(ENDPOINTS.PROGRESS.TRENDS, {
-    params: {
-      facility_id: params?.facility_id,
-      cycle_id: params?.cycle_id,
-      thematic_area_id: params?.thematic_area_id,
-      start_date: params?.start_date || undefined,
-      end_date: params?.end_date || undefined,
-    },
-  });
-  const data = asRecord(unwrapData(res));
-  const rawTrends = Array.isArray(data.trends) ? data.trends : [];
-
-  const trends: AggregateTrendPoint[] = rawTrends.map((item) => {
-    const rec = asRecord(item);
-    return {
-      date: asString(rec.date) ?? "",
-      average_score: asNumber(rec.average_score) ?? 0,
-      snapshot_count: asNumber(rec.snapshot_count) ?? 0,
-    };
-  });
-
-  const dateRangeRec = asRecord(data.date_range);
-
-  return {
-    trends,
-    total_snapshots: asNumber(data.total_snapshots) ?? 0,
-    date_range: {
-      start: asString(dateRangeRec.start),
-      end: asString(dateRangeRec.end),
-    },
-  };
-}
-
-/**
- * GET /api/v1/progress/knowledge-snapshots
- * Lists paginated knowledge-score snapshots (Admin / Facility Admin scope).
- */
-export async function getKnowledgeSnapshots(
-  params?: {
-    page?: number;
-    limit?: number;
-    mentee_id?: number;
-    facility_id?: number;
-    cycle_id?: number;
-    thematic_area_id?: number;
-  },
-  lookups?: ProgressLookupMaps,
-): Promise<PaginatedSnapshots> {
-  const res = await apiClient.get<unknown>(ENDPOINTS.PROGRESS.KNOWLEDGE_SNAPSHOTS, {
-    params: {
-      page: params?.page ?? 1,
-      limit: params?.limit ?? 20,
-      mentee_id: params?.mentee_id,
-      facility_id: params?.facility_id,
-      cycle_id: params?.cycle_id,
-      thematic_area_id: params?.thematic_area_id,
-    },
-  });
-  const data = asRecord(unwrapData(res));
-  const rawItems = Array.isArray(data.items)
-    ? data.items
-    : Array.isArray(unwrapData(res))
-    ? (unwrapData(res) as unknown[])
-    : [];
-
-  return {
-    items: rawItems.map((item) => normalizeSnapshot(item, lookups)),
-    total: asNumber(data.total) ?? rawItems.length,
-    page: asNumber(data.page) ?? params?.page ?? 1,
-    limit: asNumber(data.limit) ?? params?.limit ?? 20,
-    totalPages: asNumber(data.totalPages) ?? 1,
-  };
-}
-
-/**
- * POST /api/v1/progress/knowledge-snapshots
- * Records a new knowledge-score snapshot for a mentee.
- */
-export async function createKnowledgeSnapshot(
-  payload: CreateKnowledgeSnapshotInput,
-  lookups?: ProgressLookupMaps,
-): Promise<KnowledgeSnapshot> {
-  const res = await apiClient.post<unknown>(ENDPOINTS.PROGRESS.KNOWLEDGE_SNAPSHOTS, payload);
-  return normalizeSnapshot(unwrapData(res), lookups);
-}
-
-/**
- * GET /api/v1/progress/knowledge-snapshots/{id}
- * Retrieves a specific snapshot by ID.
- */
-export async function getKnowledgeSnapshotById(
-  id: string | number,
-  lookups?: ProgressLookupMaps,
-): Promise<KnowledgeSnapshot> {
-  const res = await apiClient.get<unknown>(ENDPOINTS.PROGRESS.KNOWLEDGE_SNAPSHOT_DETAIL(id));
-  return normalizeSnapshot(unwrapData(res), lookups);
-}
-
-/**
- * GET /api/v1/progress/summary
- * Returns aggregated progress metrics including average score and competency distribution.
- */
-export async function getProgressSummary(params?: {
-  facility_id?: number;
-  cycle_id?: number;
-  thematic_area_id?: number;
-}): Promise<ProgressSummary> {
-  const res = await apiClient.get<unknown>(ENDPOINTS.PROGRESS.SUMMARY, {
-    params: {
-      facility_id: params?.facility_id,
-      cycle_id: params?.cycle_id,
-      thematic_area_id: params?.thematic_area_id,
-    },
-  });
-  const data = asRecord(unwrapData(res));
-  const rawDist = asRecord(data.competency_distribution);
-  const competency_distribution: Record<string, number> = {};
-  for (const [k, v] of Object.entries(rawDist)) {
-    const num = asNumber(v);
-    if (num !== null) competency_distribution[k] = num;
-  }
-
-  return {
-    total_snapshots: asNumber(data.total_snapshots) ?? 0,
-    average_score: asNumber(data.average_score) ?? 0,
-    competency_distribution,
-  };
+export async function confirmMyModuleCompletion(
+  moduleId: string | number,
+  cycleId?: number | null
+): Promise<{ success: boolean; message: string }> {
+  return confirmModuleTrainingCompletion(moduleId, cycleId);
 }
 
 async function resolveSessionContext(): Promise<{
   id: number | null;
   name: string | null;
   role: string;
-  facilityId: number | null;
 }> {
   try {
     if (typeof window === "undefined") {
@@ -391,7 +366,6 @@ async function resolveSessionContext(): Promise<{
         id: asNumber(user.id ?? user.userId),
         name: asString(user.name),
         role: asString(user.role) ?? "mentee",
-        facilityId: asNumber(user.facility_id ?? user.facilityId),
       };
     }
 
@@ -402,25 +376,22 @@ async function resolveSessionContext(): Promise<{
       id: asNumber(user.id ?? user.userId),
       name: asString(user.name),
       role: asString(user.role) ?? "mentee",
-      facilityId: asNumber(user.facility_id ?? user.facilityId),
     };
   } catch {
-    return { id: null, name: null, role: "mentee", facilityId: null };
+    return { id: null, name: null, role: "mentee" };
   }
 }
 
 /**
- * Fetches live Progress data scoped appropriately to the signed-in user's role.
- * Strictly backend-backed with zero dummy or fallback mock records.
+ * Loads live Module Completion progress for /progress using:
+ * - GET /api/v1/learning/my/modules
+ * - GET /api/v1/learning/my/modules/{moduleId}
+ * - GET /api/v1/learning/my/modules/{moduleId}/progress
+ * - GET /api/v1/learning/my/modules/{moduleId}/resources/progress
  */
 export async function getProgressPageData(options?: {
   menteeId?: number | null;
-  startDate?: string;
-  endDate?: string;
-  facilityId?: number;
-  cycleId?: number;
   thematicAreaId?: number;
-  page?: number;
 }): Promise<ProgressPageData> {
   const sessionCtx = await resolveSessionContext();
 
@@ -428,9 +399,12 @@ export async function getProgressPageData(options?: {
   try {
     const meRes = await apiClient.get<unknown>("/api/v1/users/me");
     const unwrapped = asRecord(unwrapData(meRes));
-    meRecord = Object.keys(asRecord(unwrapped.user)).length > 0 ? asRecord(unwrapped.user) : unwrapped;
+    meRecord =
+      Object.keys(asRecord(unwrapped.user)).length > 0
+        ? asRecord(unwrapped.user)
+        : unwrapped;
   } catch {
-    // Use session context if /users/me is unavailable
+    // Fall back to session context
   }
 
   const userRole = asString(meRecord.role) ?? sessionCtx.role;
@@ -439,199 +413,384 @@ export async function getProgressPageData(options?: {
   const isMentor = normalizedRole === "mentor";
   const selfUserId = asNumber(meRecord.id) ?? sessionCtx.id;
   const selfName = asString(meRecord.full_name ?? meRecord.name) ?? sessionCtx.name;
-  const selfFacilityId = asNumber(meRecord.facility_id ?? meRecord.facilityId) ?? sessionCtx.facilityId;
 
-  // Load lookup catalogs in parallel from live backend
-  const [areasRes, cyclesRes, facilitiesRes, menteesRes] = await Promise.allSettled([
-    apiClient.get<unknown>("/api/v1/thematic-areas?limit=100"),
+  const [areaMapOutcome, cyclesOutcome, menteesOutcome] = await Promise.allSettled([
+    getThematicAreaNameMap(),
     apiClient.get<unknown>("/api/v1/mentorship-cycles?limit=50"),
-    apiClient.get<unknown>("/api/v1/facilities?limit=100"),
-    isAdminScope || isMentor
-      ? apiClient.get<unknown>("/api/v1/users?role=mentee&limit=100")
-      : Promise.resolve(null),
+    isMentor
+      ? getMyMentees()
+      : isAdminScope
+        ? apiClient.get<unknown>("/api/v1/users?role=mentee&limit=100")
+        : Promise.resolve(null),
   ]);
 
-  const lookups: ProgressLookupMaps = {
-    thematicAreas: {},
-    cycles: {},
-    facilities: {},
-  };
-
-  const thematicAreaOptions: ProgressFilterOption[] = [];
-  if (areasRes.status === "fulfilled") {
-    for (const a of unwrapList(areasRes.value)) {
-      const id = asNumber(a.id);
-      const name = asString(a.name ?? a.title);
-      if (id !== null && name) {
-        lookups.thematicAreas[String(id)] = name;
-        thematicAreaOptions.push({ id, name });
-      }
-    }
-  }
-
-  const cycleOptions: ProgressFilterOption[] = [];
-  if (cyclesRes.status === "fulfilled") {
-    for (const c of unwrapList(cyclesRes.value)) {
-      const id = asNumber(c.id);
+  const areaNameMap =
+    areaMapOutcome.status === "fulfilled"
+      ? areaMapOutcome.value
+      : new Map<string, string>();
+  const cycleNameMap = new Map<string, string>();
+  if (cyclesOutcome.status === "fulfilled") {
+    for (const c of unwrapList(cyclesOutcome.value)) {
+      const id = parsePositiveInt(c.id);
       const name = asString(c.name);
-      if (id !== null && name) {
-        lookups.cycles[String(id)] = name;
-        cycleOptions.push({ id, name });
-      }
-    }
-  }
-
-  const facilityOptions: ProgressFilterOption[] = [];
-  if (facilitiesRes.status === "fulfilled") {
-    for (const f of unwrapList(facilitiesRes.value)) {
-      const id = asNumber(f.id);
-      const name = asString(f.name);
-      if (id !== null && name) {
-        lookups.facilities[String(id)] = name;
-        facilityOptions.push({ id, name });
-      }
+      if (id && name) cycleNameMap.set(String(id), name);
     }
   }
 
   const menteeOptions: ProgressFilterOption[] = [];
-  if (menteesRes.status === "fulfilled" && menteesRes.value) {
-    for (const m of unwrapList(menteesRes.value)) {
-      const id = asNumber(m.id);
-      const name = asString(m.full_name ?? m.name ?? m.email);
-      if (id !== null && name) {
-        menteeOptions.push({
-          id,
-          name,
-          facility_id: asNumber(m.facility_id ?? m.facilityId),
-        });
+  if (menteesOutcome.status === "fulfilled" && menteesOutcome.value) {
+    if (Array.isArray(menteesOutcome.value)) {
+      for (const m of menteesOutcome.value) {
+        const id = parsePositiveInt(m.id);
+        if (id && m.name) {
+          menteeOptions.push({ id, name: m.name });
+        }
+      }
+    } else {
+      for (const m of unwrapList(menteesOutcome.value)) {
+        const id = parsePositiveInt(m.id);
+        const name = asString(m.full_name ?? m.name ?? m.email);
+        if (id && name) {
+          menteeOptions.push({ id, name });
+        }
       }
     }
   }
 
-  // Determine target menteeId for mentee-scoped calls
-  const targetMenteeId = isAdminScope || isMentor ? options?.menteeId ?? null : selfUserId;
+  const targetMenteeId =
+    isAdminScope || isMentor
+      ? options?.menteeId ?? menteeOptions[0]?.id ?? null
+      : selfUserId;
   const targetMenteeName =
     targetMenteeId === selfUserId
       ? selfName
       : menteeOptions.find((m) => m.id === targetMenteeId)?.name ?? null;
 
   const errors: string[] = [];
-  let snapshots: KnowledgeSnapshot[] = [];
-  let competencies: CompetencyBreakdownItem[] = [];
-  let menteeTrends: MenteeProgressTrends | null = null;
-  let summary: ProgressSummary | null = null;
-  let aggregateTrends: ProgressTrends | null = null;
-  let paginatedSnapshots: PaginatedSnapshots | null = null;
+  let modules: MenteeModuleProgressDetail[] = [];
+  const courseProgress: MenteeCourseProgressSummary[] = [];
+  const competencies: CompetencyBreakdownItem[] = [];
+  const trendPoints: MenteeTrendPoint[] = [];
 
-  const scopedFacilityId =
-    options?.facilityId ??
-    (normalizedRole.includes("facilityadmin") ? selfFacilityId ?? undefined : undefined);
+  if (!isAdminScope && !isMentor) {
+    try {
+      const myModulesRes = await apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_MODULES);
+      const rawModuleRecords = unwrapList(myModulesRes);
 
-  if (targetMenteeId) {
-    const [snapRes, compRes, trendsRes] = await Promise.allSettled([
-      getMenteeKnowledgeSnapshots(targetMenteeId, lookups),
-      getMenteeCompetencies(targetMenteeId, lookups),
-      getMenteeProgressTrends(
-        targetMenteeId,
-        { start_date: options?.startDate, end_date: options?.endDate },
-        lookups,
-      ),
-    ]);
+      const seenIds = new Set<number>();
+      const moduleRequests: Array<{
+        moduleId: number;
+        cycleId: number | null;
+        title?: string;
+        areaId?: number | null;
+      }> = [];
 
-    if (compRes.status === "fulfilled") {
-      competencies = compRes.value.latest_competencies;
-    } else if (compRes.reason instanceof Error && !(compRes.reason instanceof ApiError && compRes.reason.status === 404)) {
-      errors.push(compRes.reason.message);
+      for (const entry of rawModuleRecords) {
+        const nestedMod = asRecord(entry.module);
+        const modId = parsePositiveInt(
+          entry.moduleId ?? entry.module_id ?? nestedMod.id ?? entry.id
+        );
+        if (!modId || seenIds.has(modId)) continue;
+        seenIds.add(modId);
+        moduleRequests.push({
+          moduleId: modId,
+          cycleId: parsePositiveInt(entry.cycleId ?? entry.cycle_id),
+          title: asString(nestedMod.title ?? entry.title) ?? undefined,
+          areaId: parsePositiveInt(
+            nestedMod.thematicAreaId ??
+              nestedMod.thematic_area_id ??
+              entry.thematicAreaId ??
+              entry.thematic_area_id
+          ),
+        });
+      }
+
+      const resolvedModules = await Promise.all(
+        moduleRequests.map((req) =>
+          getMyModuleProgress(req.moduleId, {
+            cycleId: req.cycleId,
+            fallbackTitle: req.title,
+            fallbackAreaId: req.areaId,
+            areaNameMap,
+            cycleNameMap,
+          })
+        )
+      );
+
+      modules = resolvedModules.filter(
+        (m): m is MenteeModuleProgressDetail => m !== null
+      );
+
+      // Group modules by Thematic Area and enrich with live course exam/practical stage flow
+      const areaGroups = new Map<
+        number,
+        { areaId: number; areaName: string; cycleId: number | null; modules: MenteeModuleProgressDetail[] }
+      >();
+      for (const mod of modules) {
+        const key = mod.thematicAreaId;
+        const existing = areaGroups.get(key);
+        if (existing) {
+          existing.modules.push(mod);
+          if (!existing.cycleId && mod.cycleId) existing.cycleId = mod.cycleId;
+        } else {
+          areaGroups.set(key, {
+            areaId: key,
+            areaName: mod.thematicAreaName,
+            cycleId: mod.cycleId,
+            modules: [mod],
+          });
+        }
+      }
+
+      const flowResults = await Promise.allSettled(
+        Array.from(areaGroups.values()).map(async (group) => {
+          const flow = await getMenteeCourseFlowContext(
+            group.areaId,
+            group.modules.map((m) => m.moduleId)
+          );
+          return [group.areaId, flow] as const;
+        })
+      );
+      const flowByAreaId = new Map<number, Awaited<ReturnType<typeof getMenteeCourseFlowContext>>>();
+      for (const outcome of flowResults) {
+        if (outcome.status === "fulfilled") {
+          flowByAreaId.set(outcome.value[0], outcome.value[1]);
+        }
+      }
+
+      for (const group of areaGroups.values()) {
+        const flow = flowByAreaId.get(group.areaId);
+        const modulesCompleted = group.modules.filter((m) => m.completed).length;
+        const totalModules = group.modules.length;
+        const resourcesCompleted = group.modules.reduce(
+          (acc, m) => acc + m.completedResources,
+          0
+        );
+        const totalResources = group.modules.reduce(
+          (acc, m) => acc + m.totalResources,
+          0
+        );
+        const completionPercentage =
+          totalModules > 0 && modulesCompleted === totalModules
+            ? 100
+            : totalResources > 0
+              ? Math.round((resourcesCompleted / totalResources) * 100)
+              : totalModules > 0
+                ? Math.round(
+                    group.modules.reduce((acc, m) => acc + m.completionPercentage, 0) /
+                      totalModules
+                  )
+                : 0;
+
+        courseProgress.push({
+          thematicAreaId: group.areaId,
+          thematicAreaName: group.areaName,
+          cycleId: flow?.cycleId ?? group.cycleId,
+          stage: (flow?.stage ?? 1) as 1 | 2 | 3 | 4,
+          preTestScore: flow?.pretestScore ?? null,
+          postTestScore: flow?.postTestScore ?? null,
+          practicalScore: flow?.practicalScore ?? null,
+          modulesCompleted,
+          totalModules,
+          resourcesCompleted,
+          totalResources,
+          completionPercentage,
+          modules: group.modules,
+        });
+
+        const latestTimestamp =
+          group.modules
+            .map((m) => m.completedAt || m.lastAccessedAt || m.startedAt)
+            .filter((t): t is string => Boolean(t))
+            .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] ??
+          new Date().toISOString();
+
+        const masteryScore =
+          flow?.practicalScore ??
+          flow?.postTestScore ??
+          flow?.pretestScore ??
+          completionPercentage;
+
+        competencies.push({
+          thematic_area_id: group.areaId > 0 ? group.areaId : null,
+          thematicAreaName: group.areaName,
+          score: masteryScore,
+          competency_level: competencyLevelForPct(masteryScore),
+          recorded_at: latestTimestamp,
+        });
+
+        if (flow?.pretestScore !== null && flow?.pretestScore !== undefined) {
+          const ts =
+            flow.pretestCompletedAt &&
+            flow.pretestCompletedAt !== "submitted" &&
+            !Number.isNaN(new Date(flow.pretestCompletedAt).getTime())
+              ? flow.pretestCompletedAt
+              : latestTimestamp;
+          trendPoints.push({
+            thematic_area_id: group.areaId > 0 ? group.areaId : null,
+            thematicAreaName: `${group.areaName} (Pre-Exam)`,
+            date: ts,
+            score: flow.pretestScore,
+            competency_level: competencyLevelForPct(flow.pretestScore),
+          });
+        }
+
+        for (const mod of group.modules) {
+          const modTs = mod.completedAt || mod.lastAccessedAt || mod.startedAt;
+          if (!modTs && mod.completionPercentage === 0) continue;
+          trendPoints.push({
+            thematic_area_id: group.areaId > 0 ? group.areaId : null,
+            thematicAreaName: mod.title,
+            date: modTs || new Date().toISOString(),
+            score: mod.completionPercentage,
+            competency_level: competencyLevelForPct(mod.completionPercentage),
+          });
+        }
+
+        if (flow?.postTestScore !== null && flow?.postTestScore !== undefined) {
+          const ts =
+            flow.postTestCompletedAt &&
+            flow.postTestCompletedAt !== "submitted" &&
+            !Number.isNaN(new Date(flow.postTestCompletedAt).getTime())
+              ? flow.postTestCompletedAt
+              : latestTimestamp;
+          trendPoints.push({
+            thematic_area_id: group.areaId > 0 ? group.areaId : null,
+            thematicAreaName: `${group.areaName} (Post-Exam)`,
+            date: ts,
+            score: flow.postTestScore,
+            competency_level: competencyLevelForPct(flow.postTestScore),
+          });
+        }
+
+        if (flow?.practicalScore !== null && flow?.practicalScore !== undefined) {
+          trendPoints.push({
+            thematic_area_id: group.areaId > 0 ? group.areaId : null,
+            thematicAreaName: `${group.areaName} (Practical)`,
+            date: latestTimestamp,
+            score: flow.practicalScore,
+            competency_level: competencyLevelForPct(flow.practicalScore),
+          });
+        }
+      }
+    } catch (err) {
+      errors.push(
+        err instanceof Error ? err.message : "Unable to load your module completion progress."
+      );
     }
+  } else if (targetMenteeId) {
+    // Mentor / Admin view of a mentee using GET /api/v1/learning/mentees/{menteeId}/modules + assessments
+    try {
+      const [assignedMods, menteeAssessments] = await Promise.all([
+        getMenteeAssignedModules(targetMenteeId).catch(() => []),
+        getAssessmentsForMentee(String(targetMenteeId)).catch(() => []),
+      ]);
 
-    if (trendsRes.status === "fulfilled") {
-      menteeTrends = trendsRes.value;
-    } else if (trendsRes.reason instanceof Error && !(trendsRes.reason instanceof ApiError && trendsRes.reason.status === 404)) {
-      errors.push(trendsRes.reason.message);
-    }
+      modules = assignedMods.map((rec) => {
+        const areaId = rec.thematicAreaId ?? 0;
+        const areaName = resolveThematicAreaTitle(
+          areaId > 0 ? areaId : undefined,
+          undefined,
+          areaNameMap
+        );
+        const completed =
+          rec.status === "completed" ||
+          Boolean(rec.completedAt) ||
+          rec.completionPercentage >= 100;
+        return {
+          moduleId: rec.moduleId,
+          cycleId: rec.cycleId,
+          cycleName: rec.cycleId ? cycleNameMap.get(String(rec.cycleId)) ?? null : null,
+          thematicAreaId: areaId,
+          thematicAreaName: areaName,
+          title: `Module #${rec.moduleId}`,
+          status: completed ? "completed" : rec.status,
+          completed,
+          completionPercentage: completed ? 100 : Math.round(rec.completionPercentage),
+          completedResources: 0,
+          totalResources: 0,
+          incompleteResources: 0,
+          startedAt: rec.assignedAt,
+          completedAt: rec.completedAt,
+          lastAccessedAt: rec.lastAccessedAt,
+          resources: [],
+        };
+      });
 
-    if (snapRes.status === "fulfilled") {
-      snapshots = snapRes.value;
-    } else if (trendsRes.status === "fulfilled" && compRes.status === "fulfilled") {
-      // Backend /mentees/{id}/knowledge-snapshots failed (e.g. TypeError: snapshots.map is not a function);
-      // reconstruct chronological snapshot rows from live /mentees/{id}/trends without failing the page.
-      snapshots = trendsRes.value.trends.map((t) => ({
-        id: 0,
-        mentee_id: Number(targetMenteeId),
-        facility_id: selfFacilityId ?? 0,
-        cycle_id: 0,
-        thematic_area_id: t.thematic_area_id,
-        score: t.score,
-        competency_level: t.competency_level,
-        triggered_by: null,
-        recorded_at: t.date,
-        thematicAreaName: t.thematicAreaName ?? null,
-        cycleName: null,
-        facilityName: null,
-      }));
-    } else if (snapRes.reason instanceof Error) {
-      errors.push(snapRes.reason.message);
+      const byArea = new Map<number, MenteeModuleProgressDetail[]>();
+      for (const m of modules) {
+        const list = byArea.get(m.thematicAreaId) ?? [];
+        list.push(m);
+        byArea.set(m.thematicAreaId, list);
+      }
+
+      for (const [areaId, mods] of byArea.entries()) {
+        const areaName = mods[0]?.thematicAreaName ?? resolveThematicAreaTitle(areaId, undefined, areaNameMap);
+        const areaAssessment = menteeAssessments.find(
+          (a) => !a.thematicAreaId || Number(a.thematicAreaId) === areaId
+        );
+        const modulesCompleted = mods.filter((m) => m.completed).length;
+        const avgPct =
+          mods.length > 0
+            ? Math.round(mods.reduce((acc, m) => acc + m.completionPercentage, 0) / mods.length)
+            : 0;
+
+        courseProgress.push({
+          thematicAreaId: areaId,
+          thematicAreaName: areaName,
+          cycleId: mods[0]?.cycleId ?? null,
+          stage:
+            areaAssessment?.postTestScore !== null && areaAssessment?.postTestScore !== undefined
+              ? 4
+              : modulesCompleted === mods.length && mods.length > 0
+                ? 3
+                : 2,
+          preTestScore: areaAssessment?.preTestScore ?? null,
+          postTestScore: areaAssessment?.postTestScore ?? null,
+          practicalScore: areaAssessment?.practicalScore ?? null,
+          modulesCompleted,
+          totalModules: mods.length,
+          resourcesCompleted: 0,
+          totalResources: 0,
+          completionPercentage: avgPct,
+          modules: mods,
+        });
+
+        competencies.push({
+          thematic_area_id: areaId > 0 ? areaId : null,
+          thematicAreaName: areaName,
+          score: areaAssessment?.practicalScore ?? areaAssessment?.postTestScore ?? avgPct,
+          competency_level: competencyLevelForPct(avgPct),
+          recorded_at: new Date().toISOString(),
+        });
+      }
+    } catch (err) {
+      errors.push(
+        err instanceof Error ? err.message : "Unable to load mentee progress."
+      );
     }
-  } else if (!isAdminScope && !isMentor) {
-    errors.push("Unable to identify your mentee user ID from the active session.");
   }
 
-  if (isAdminScope) {
-    const [sumRes, aggTrendsRes, listRes] = await Promise.allSettled([
-      getProgressSummary({
-        facility_id: scopedFacilityId,
-        cycle_id: options?.cycleId,
-        thematic_area_id: options?.thematicAreaId,
-      }),
-      getProgressTrends({
-        facility_id: scopedFacilityId,
-        cycle_id: options?.cycleId,
-        thematic_area_id: options?.thematicAreaId,
-        start_date: options?.startDate,
-        end_date: options?.endDate,
-      }),
-      getKnowledgeSnapshots(
-        {
-          page: options?.page ?? 1,
-          limit: 20,
-          mentee_id: options?.menteeId ?? undefined,
-          facility_id: scopedFacilityId,
-          cycle_id: options?.cycleId,
-          thematic_area_id: options?.thematicAreaId,
-        },
-        lookups,
-      ),
-    ]);
-
-    if (sumRes.status === "fulfilled") summary = sumRes.value;
-    else if (sumRes.reason instanceof Error) errors.push(sumRes.reason.message);
-
-    if (aggTrendsRes.status === "fulfilled") aggregateTrends = aggTrendsRes.value;
-    else if (aggTrendsRes.reason instanceof Error) errors.push(aggTrendsRes.reason.message);
-
-    if (listRes.status === "fulfilled") {
-      paginatedSnapshots = listRes.value;
-      if (!targetMenteeId) snapshots = listRes.value.items;
-    } else if (listRes.reason instanceof Error) {
-      errors.push(listRes.reason.message);
+  const thematicAreaMap = new Map<number, string>();
+  for (const cp of courseProgress) {
+    if (cp.thematicAreaId > 0) {
+      thematicAreaMap.set(cp.thematicAreaId, cp.thematicAreaName);
     }
   }
+  const thematicAreaOptions: ProgressFilterOption[] = Array.from(
+    thematicAreaMap.entries()
+  ).map(([id, name]) => ({ id, name }));
 
   return {
     role: userRole,
     isAdminScope,
     menteeId: targetMenteeId,
     menteeName: targetMenteeName,
-    snapshots,
+    courseProgress,
+    modules,
     competencies,
-    menteeTrends,
-    summary,
-    aggregateTrends,
-    paginatedSnapshots,
-    lookups,
+    trendPoints,
     menteeOptions,
-    cycleOptions,
-    facilityOptions,
     thematicAreaOptions,
     error: errors.length > 0 ? errors[0] : null,
   };

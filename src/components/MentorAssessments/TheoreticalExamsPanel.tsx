@@ -72,6 +72,8 @@ interface ThematicExamGroup {
 interface TheoreticalExamsPanelProps {
   onBack: () => void;
   initialThematicAreaId?: string;
+  initialStage?: "PRETEST" | "POST_TEST";
+  initialMenteeId?: string;
 }
 
 function classifyExamStage(item: ModuleContent): "PRETEST" | "POST_TEST" | "UNIFIED" {
@@ -90,12 +92,16 @@ function classifyExamStage(item: ModuleContent): "PRETEST" | "POST_TEST" | "UNIF
 export function TheoreticalExamsPanel({
   onBack,
   initialThematicAreaId,
+  initialStage,
+  initialMenteeId,
 }: TheoreticalExamsPanelProps) {
   const [selectedAreaId, setSelectedAreaId] = useState<number | null>(() => {
     const parsed = Number(initialThematicAreaId);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   });
-  const [stageTab, setStageTab] = useState<"PRETEST" | "POST_TEST">("PRETEST");
+  const [stageTab, setStageTab] = useState<"PRETEST" | "POST_TEST">(
+    initialStage === "POST_TEST" ? "POST_TEST" : "PRETEST"
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [examsApiWarning, setExamsApiWarning] = useState<string | null>(null);
@@ -1119,16 +1125,29 @@ export function TheoreticalExamsPanel({
                           const grantKey = `api-post:${exam.id}:${mentee.id}`;
                           const modulesDone = status?.requiredModules.completedRequiredModuleCount ?? 0;
                           const modulesTotal = status?.requiredModules.requiredModuleCount ?? 0;
+                          const isHighlightedMentee =
+                            Boolean(initialMenteeId) &&
+                            String(mentee.id) === String(initialMenteeId);
 
                           return (
                             <div
                               key={mentee.id}
-                              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3"
+                              className={cn(
+                                "flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3",
+                                isHighlightedMentee && !status?.accessGranted && "bg-emerald-50/60"
+                              )}
                             >
                               <div className="min-w-0">
-                                <p className="text-sm font-semibold text-gray-900 truncate">
-                                  {mentee.name}
-                                </p>
+                                <div className="flex items-center gap-2">
+                                  <p className="text-sm font-semibold text-gray-900 truncate">
+                                    {mentee.name}
+                                  </p>
+                                  {isHighlightedMentee && !status?.accessGranted && (
+                                    <Badge className="bg-amber-100 text-amber-900 border border-amber-200 text-[10px]">
+                                      Action Needed
+                                    </Badge>
+                                  )}
+                                </div>
                                 {status ? (
                                   <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                                     <Badge

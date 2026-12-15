@@ -184,7 +184,16 @@ export function normalizeLearningModule(
     status,
     isPublished: raw.isPublished ?? raw.is_published ?? module.isPublished ?? module.is_published ?? (status === "published"),
     isAuthorized: raw.isAuthorized ?? raw.is_authorized ?? module.isAuthorized ?? module.is_authorized ?? (status === "published"),
-    order: raw.order ?? raw.orderNumber ?? raw.sort_order ?? module.order_number ?? 1,
+    order:
+      raw.order ??
+      raw.orderIndex ??
+      raw.order_index ??
+      raw.orderNumber ??
+      raw.sort_order ??
+      raw.moduleNumber ??
+      raw.module_number ??
+      module.order_number ??
+      1,
     contentsCount: raw.contents_count ?? (contents ? contents.length : undefined),
     contents,
     createdAt: raw.created_at || raw.createdAt || new Date().toISOString(),
@@ -677,10 +686,14 @@ export async function getModules(filters?: GetModulesFilters): Promise<LearningM
     if (myList.length > 0) {
       return hydrateMissingModuleThematicAreas(myList, areaMap, myResList);
     }
-  } catch {}
-
-  // Return strictly database records: empty if none exist
-  return [];
+    return [];
+  } catch (err: any) {
+    const status = err?.status ?? err?.response?.status;
+    if (status === 403 || status === 404) {
+      return [];
+    }
+    throw err;
+  }
 }
 
 /**
@@ -863,6 +876,51 @@ export async function getThematicAreaGuidesAndManuals(
   return collected;
 }
 
+export async function getMenteeParticipantManuals(): Promise<
+  Array<{ content: ModuleContent; thematicAreaId?: number | string }>
+> {
+  const collected: Array<{ content: ModuleContent; thematicAreaId?: number | string }> = [];
+  const seen = new Set<string>();
+  try {
+    const myRes = await apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_RESOURCES);
+    const items = extractLearningArray(myRes, ["resources"]);
+    for (const item of items) {
+      const resItem = (
+        item?.resource && typeof item.resource === "object" ? item.resource : item
+      ) as Record<string, unknown>;
+      const resolvedId = resItem?.id ?? item?.resource_id ?? item?.resourceId ?? item?.id;
+      const category = (resItem?.category ?? resItem?.resource_type ?? resItem?.type ?? item?.category) as string | undefined;
+      const titleRaw = (resItem?.title ?? resItem?.name ?? item?.title ?? item?.name) as string | undefined;
+      const cat = String(category || "").toUpperCase();
+      const title = String(titleRaw || "").toLowerCase();
+      if (cat !== "PARTICIPANT_MANUAL" && !title.includes("participant manual")) continue;
+
+      const thematicObj = (resItem?.thematicArea ?? resItem?.thematic_area ?? item?.thematicArea) as Record<string, unknown> | undefined;
+      const itemAreaId = parsePositiveInt(
+        resItem?.thematic_area_id ??
+          resItem?.thematicAreaId ??
+          thematicObj?.id ??
+          item?.thematic_area_id ??
+          item?.thematicAreaId
+      );
+      const norm = normalizeModuleContent({
+        ...resItem,
+        id: resolvedId,
+        category,
+        title: titleRaw,
+      });
+      const key = String(norm.id || norm.title).toLowerCase().trim();
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        collected.push({ content: norm, thematicAreaId: itemAreaId ?? undefined });
+      }
+    }
+  } catch {
+    // Only applicable to authenticated mentees
+  }
+  return collected;
+}
+
 /**
  * GET /api/v1/learning/modules/{moduleId}/contents
  * Fetches the materials/contents attached to a specific module.
@@ -875,21 +933,49 @@ export async function getModuleContents(
   const collectedContents: ModuleContent[] = [];
   const seenKeys = new Set<string>();
 
-  // Fetch resources explicitly linked to this module in the database.
-  try {
-    const resRes = await apiClient.get<any>(ENDPOINTS.LEARNING.RESOURCES_BY_MODULE(numericModuleId));
-    const rawRes = resRes?.data?.data || resRes?.data?.items || resRes?.data || resRes?.items || resRes;
-    const resList = Array.isArray(rawRes) ? rawRes : [];
-    for (const item of resList) {
-      const normalized = normalizeModuleContent(item, moduleId);
+  const pushItems = (list: Array<Record<string, any>>) => {
+    for (const item of list) {
+      const resItem =
+        item?.resource && typeof item.resource === "object" ? item.resource : item;
+      const normalized = normalizeModuleContent(
+        { ...resItem, id: resItem?.id ?? item?.resource_id ?? item?.resourceId ?? item?.id, completed: item?.completed ?? resItem?.completed },
+        moduleId
+      );
       const key = String(normalized.id || normalized.title).toLowerCase().trim();
-      if (!seenKeys.has(key)) {
+      if (key && !seenKeys.has(key)) {
         seenKeys.add(key);
         collectedContents.push(normalized);
       }
     }
+  };
+
+  // Fetch resources explicitly linked to this module in the database.
+  try {
+    const resRes = await apiClient.get<any>(ENDPOINTS.LEARNING.RESOURCES_BY_MODULE(numericModuleId));
+    pushItems(extractLearningArray(resRes, ["resources"]));
   } catch {
-    // An unavailable endpoint produces an empty database-backed material list.
+    // Mentees may not have /api/v1/resources access; fall back to mentee progress endpoints below.
+  }
+
+  // For mentees (including completed modules), load resources from mentee progress / detail endpoints
+  if (collectedContents.length === 0) {
+    const [progRes, resProgRes, detailRes] = await Promise.allSettled([
+      apiClient.get<any>(ENDPOINTS.LEARNING.MY_MODULE_PROGRESS(numericModuleId)),
+      apiClient.get<any>(ENDPOINTS.LEARNING.MY_MODULE_RESOURCES_PROGRESS(numericModuleId)),
+      apiClient.get<any>(ENDPOINTS.LEARNING.MY_MODULE_DETAIL(numericModuleId)),
+    ]);
+    for (const outcome of [progRes, resProgRes, detailRes]) {
+      if (outcome.status !== "fulfilled" || !outcome.value) continue;
+      const payload = outcome.value?.data?.data ?? outcome.value?.data ?? outcome.value;
+      const modObj = payload?.module;
+      const items = [
+        ...extractLearningArray(payload?.resources ?? payload?.contents),
+        ...extractLearningArray(modObj?.resources ?? modObj?.contents),
+      ];
+      if (items.length > 0) {
+        pushItems(items);
+      }
+    }
   }
 
   // Merge thematic-area Participant Manuals & Facilitator Guides when thematicAreaId is provided.
@@ -1032,6 +1118,12 @@ export function isAssessmentMaterial(item: {
   return false;
 }
 
+function emitNotificationsRefresh(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("notifications:refresh"));
+  }
+}
+
 /**
  * POST /api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access
  * Grants a mentee module access (cycle is resolved automatically by the backend).
@@ -1048,6 +1140,7 @@ export async function grantModuleAccessToMentee(
   await apiClient.post<unknown>(
     ENDPOINTS.LEARNING.MODULE_MENTEE_ACCESS(numericModuleId, numericMenteeId)
   );
+  emitNotificationsRefresh();
 }
 
 /**
@@ -1066,6 +1159,7 @@ export async function revokeModuleAccessToMentee(
   await apiClient.delete<unknown>(
     ENDPOINTS.LEARNING.MODULE_MENTEE_ACCESS(numericModuleId, numericMenteeId)
   );
+  emitNotificationsRefresh();
 }
 
 export interface ModuleAssignedMenteeStatus {
@@ -1120,6 +1214,82 @@ export async function getModuleAssignedMentees(
       };
     })
     .filter((item): item is ModuleAssignedMenteeStatus => item !== null);
+}
+
+export interface MenteeModuleProgressRecord {
+  moduleId: number;
+  menteeId: number;
+  status: string;
+  completionPercentage: number;
+  completedAt: string | null;
+  lastAccessedAt: string | null;
+  assignedAt: string | null;
+  thematicAreaId: number | null;
+  cycleId: number | null;
+}
+
+/**
+ * GET /api/v1/learning/mentees/{menteeId}/modules
+ * Lists learning modules assigned to a mentee along with completion progress.
+ */
+export async function getMenteeAssignedModules(
+  menteeId: string | number
+): Promise<MenteeModuleProgressRecord[]> {
+  const numericMenteeId = parsePositiveInt(menteeId);
+  if (!numericMenteeId) return [];
+
+  const res = await apiClient.get<unknown>(
+    ENDPOINTS.LEARNING.MENTEE_MODULES(numericMenteeId)
+  );
+  const rec = (res && typeof res === "object" ? res : {}) as Record<string, unknown>;
+  const dataVal = rec.data !== undefined ? rec.data : res;
+  const rawList = Array.isArray(dataVal)
+    ? dataVal
+    : Array.isArray((dataVal as Record<string, unknown>)?.items)
+      ? ((dataVal as Record<string, unknown>).items as unknown[])
+      : [];
+
+  return rawList
+    .map((entry): MenteeModuleProgressRecord | null => {
+      const row = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+      const modObj =
+        row.module && typeof row.module === "object"
+          ? (row.module as Record<string, unknown>)
+          : {};
+      const moduleId = parsePositiveInt(
+        row.moduleId ?? row.module_id ?? modObj.id
+      );
+      if (!moduleId) return null;
+      const pct = Number(
+        row.completionPercentage ?? row.completion_percentage ?? 0
+      );
+      return {
+        moduleId,
+        menteeId: parsePositiveInt(row.menteeId ?? row.mentee_id) ?? numericMenteeId,
+        status: String(row.status ?? "not_started").toLowerCase(),
+        completionPercentage: Number.isFinite(pct) ? pct : 0,
+        completedAt:
+          typeof (row.completedAt ?? row.completed_at) === "string"
+            ? String(row.completedAt ?? row.completed_at)
+            : null,
+        lastAccessedAt:
+          typeof (row.lastAccessedAt ?? row.last_accessed_at) === "string"
+            ? String(row.lastAccessedAt ?? row.last_accessed_at)
+            : null,
+        assignedAt:
+          typeof (row.assignedAt ?? row.assigned_at) === "string"
+            ? String(row.assignedAt ?? row.assigned_at)
+            : null,
+        thematicAreaId: parsePositiveInt(
+          row.thematicAreaId ??
+            row.thematic_area_id ??
+            modObj.thematicAreaId ??
+            modObj.thematic_area_id
+        ),
+        cycleId: parsePositiveInt(row.cycleId ?? row.cycle_id),
+      };
+    })
+    .filter((item): item is MenteeModuleProgressRecord => item !== null);
 }
 
 /**

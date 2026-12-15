@@ -34,6 +34,8 @@ export interface Chapter {
   modules: CurriculumModule[];
 }
 
+import type { MenteeCourseFlowContext } from "@/services/mentee-module-flow.service";
+
 export interface CurriculumSummary {
   lessonsDone: number;
   lessonsTotal: number;
@@ -114,4 +116,5 @@ export interface MenteeDashboardData {
   handbook: Handbook | null;
   recentActivities: MenteeActivityItem[];
   upcomingSessions: MenteeScheduleItem[];
+  courseFlows?: Record<string, MenteeCourseFlowContext>;
 }

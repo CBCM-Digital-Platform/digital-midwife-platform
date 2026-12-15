@@ -1,16 +1,8 @@
-export interface KnowledgeSnapshot {
+export interface ModuleResourceProgressItem {
   id: number;
-  mentee_id: number;
-  facility_id: number;
-  cycle_id: number;
-  thematic_area_id: number | null;
-  score: number;
-  competency_level: string | null;
-  triggered_by: number | null;
-  recorded_at: string;
-  thematicAreaName?: string | null;
-  cycleName?: string | null;
-  facilityName?: string | null;
+  title: string;
+  completed: boolean;
+  completedAt: string | null;
 }
 
 export interface CompetencyBreakdownItem {
@@ -21,11 +13,6 @@ export interface CompetencyBreakdownItem {
   recorded_at: string;
 }
 
-export interface MenteeCompetencyBreakdown {
-  mentee_id: number;
-  latest_competencies: CompetencyBreakdownItem[];
-}
-
 export interface MenteeTrendPoint {
   thematic_area_id: number | null;
   thematicAreaName?: string | null;
@@ -34,54 +21,39 @@ export interface MenteeTrendPoint {
   competency_level: string | null;
 }
 
-export interface MenteeProgressTrends {
-  mentee_id: number;
-  trends: MenteeTrendPoint[];
-  total_snapshots: number;
+export interface MenteeModuleProgressDetail {
+  moduleId: number;
+  cycleId: number | null;
+  cycleName?: string | null;
+  thematicAreaId: number;
+  thematicAreaName: string;
+  title: string;
+  status: string;
+  completed: boolean;
+  completionPercentage: number;
+  completedResources: number;
+  totalResources: number;
+  incompleteResources: number;
+  startedAt: string | null;
+  completedAt: string | null;
+  lastAccessedAt: string | null;
+  resources: ModuleResourceProgressItem[];
 }
 
-export interface AggregateTrendPoint {
-  date: string;
-  average_score: number;
-  snapshot_count: number;
-}
-
-export interface ProgressTrends {
-  trends: AggregateTrendPoint[];
-  total_snapshots: number;
-  date_range: {
-    start: string | null;
-    end: string | null;
-  };
-}
-
-export interface ProgressSummary {
-  total_snapshots: number;
-  average_score: number;
-  competency_distribution: Record<string, number>;
-}
-
-export interface PaginatedSnapshots {
-  items: KnowledgeSnapshot[];
-  total: number;
-  page: number;
-  limit: number;
-  totalPages: number;
-}
-
-export interface CreateKnowledgeSnapshotInput {
-  mentee_id: number;
-  facility_id: number;
-  cycle_id: number;
-  thematic_area_id?: number;
-  score: number;
-  competency_level?: string;
-}
-
-export interface ProgressLookupMaps {
-  thematicAreas: Record<string, string>;
-  cycles: Record<string, string>;
-  facilities: Record<string, string>;
+export interface MenteeCourseProgressSummary {
+  thematicAreaId: number;
+  thematicAreaName: string;
+  cycleId: number | null;
+  stage: 1 | 2 | 3 | 4;
+  preTestScore: number | null;
+  postTestScore: number | null;
+  practicalScore: number | null;
+  modulesCompleted: number;
+  totalModules: number;
+  resourcesCompleted: number;
+  totalResources: number;
+  completionPercentage: number;
+  modules: MenteeModuleProgressDetail[];
 }
 
 export interface ProgressFilterOption {
@@ -95,16 +67,11 @@ export interface ProgressPageData {
   isAdminScope: boolean;
   menteeId: number | null;
   menteeName: string | null;
-  snapshots: KnowledgeSnapshot[];
+  courseProgress: MenteeCourseProgressSummary[];
+  modules: MenteeModuleProgressDetail[];
   competencies: CompetencyBreakdownItem[];
-  menteeTrends: MenteeProgressTrends | null;
-  summary: ProgressSummary | null;
-  aggregateTrends: ProgressTrends | null;
-  paginatedSnapshots: PaginatedSnapshots | null;
-  lookups: ProgressLookupMaps;
+  trendPoints: MenteeTrendPoint[];
   menteeOptions: ProgressFilterOption[];
-  cycleOptions: ProgressFilterOption[];
-  facilityOptions: ProgressFilterOption[];
   thematicAreaOptions: ProgressFilterOption[];
   error: string | null;
 }

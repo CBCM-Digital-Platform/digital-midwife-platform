@@ -18,11 +18,22 @@ export interface PracticalChecklistItem {
 
 export interface CreatePracticalChecklistPayload {
   thematic_area_id: number;
+  module_id: number;
   procedure: string;
   title: string;
   description?: string;
   reference_file_id?: number | null;
   items: PracticalChecklistItem[];
+}
+
+export interface UpdatePracticalChecklistPayload {
+  thematic_area_id?: number;
+  module_id?: number;
+  procedure?: string;
+  title?: string;
+  description?: string;
+  reference_file_id?: number | null;
+  items?: PracticalChecklistItem[];
 }
 
 export interface PracticalEvaluationResponseRecord {
@@ -63,6 +74,7 @@ export interface SubmitPracticalEvaluationPayload {
   checklist_id: number;
   responses: PracticalEvaluationResponseRecord[];
   practical_score?: number;
+  practical_feedback?: string;
   submit?: boolean;
 }
 
@@ -299,9 +311,28 @@ export async function archivePracticalChecklist(
 }
 
 /**
+ * Uploads an optional reference document to POST /api/v1/uploads and returns its file_id.
+ */
+export async function uploadChecklistReferenceFile(file: File): Promise<number> {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("context", "resource");
+
+  const uploadRes = await apiClient.post<any>(ENDPOINTS.UPLOADS.BASE, formData, {
+    timeout: 300_000,
+  });
+  const uploaded = uploadRes?.data ?? uploadRes;
+  const uploadedId = Number(uploaded?.id ?? uploaded?.file?.id ?? uploaded?.upload?.id);
+  if (!Number.isInteger(uploadedId) || uploadedId < 1) {
+    throw new Error("Reference file upload succeeded without returning a valid file ID.");
+  }
+  return uploadedId;
+}
+
+/**
  * POST /api/v1/practical-checklists
- * Creates a versioned practical assessment checklist template and publishes it by default
- * so it is immediately available in Mentor Assessments.
+ * Creates a versioned practical assessment checklist template tied to a thematic area & module,
+ * and publishes it by default so it is immediately available in Mentor Assessments.
  */
 export async function createPracticalChecklist(
   payload: CreatePracticalChecklistPayload,
@@ -309,6 +340,9 @@ export async function createPracticalChecklist(
 ): Promise<PracticalChecklist> {
   if (!payload.thematic_area_id || payload.thematic_area_id < 1) {
     throw new Error("A valid clinical thematic area is required for the practical checklist.");
+  }
+  if (!payload.module_id || payload.module_id < 1) {
+    throw new Error("A valid learning module is required for the practical checklist.");
   }
   if (!payload.procedure || !payload.procedure.trim()) {
     throw new Error("Clinical procedure name is required.");
@@ -336,6 +370,7 @@ export async function createPracticalChecklist(
 
   const requestBody = {
     thematic_area_id: Number(payload.thematic_area_id),
+    module_id: Number(payload.module_id),
     procedure: payload.procedure.trim(),
     title: payload.title.trim(),
     ...(payload.description && payload.description.trim()
@@ -348,9 +383,11 @@ export async function createPracticalChecklist(
   const response = await apiClient.post<unknown>(ENDPOINTS.PRACTICAL_CHECKLISTS.BASE, requestBody);
   const created = normalizeChecklist(unwrap(response), {
     thematic_area_id: Number(payload.thematic_area_id),
+    module_id: Number(payload.module_id),
     procedure: payload.procedure.trim(),
     title: payload.title.trim(),
     description: payload.description,
+    reference_file_id: payload.reference_file_id ?? null,
     status: "draft",
     items: normalizedItems,
   });
@@ -364,6 +401,7 @@ export async function createPracticalChecklist(
     return {
       ...created,
       ...published,
+      module_id: published.module_id ?? Number(payload.module_id),
       items: published.items.length > 0 ? published.items : created.items,
       status: published.status || "published",
     };
@@ -373,17 +411,38 @@ export async function createPracticalChecklist(
 }
 
 /**
+ * PATCH /api/v1/practical-checklists/{id}
+ * Updates a draft practical checklist template.
+ */
+export async function updatePracticalChecklist(
+  id: string | number,
+  payload: UpdatePracticalChecklistPayload
+): Promise<PracticalChecklist> {
+  const numericId = Number(id);
+  if (!Number.isInteger(numericId) || numericId < 1) {
+    throw new Error("A valid practical checklist ID is required.");
+  }
+  const response = await apiClient.patch<unknown>(
+    ENDPOINTS.PRACTICAL_CHECKLISTS.DETAIL(numericId),
+    payload
+  );
+  return normalizeChecklist(unwrap(response), { id: numericId });
+}
+
+/**
  * GET /api/v1/practical-checklists
- * Lists practical checklists filtered optionally by thematic area, procedure, or status.
+ * Lists practical checklists filtered optionally by thematic area, module, procedure, or status.
  */
 export async function getPracticalChecklists(params?: {
   thematic_area_id?: number;
+  module_id?: number;
   procedure?: string;
   status?: string;
   limit?: number;
 }): Promise<PracticalChecklist[]> {
   const query = new URLSearchParams();
   if (params?.thematic_area_id) query.set("thematic_area_id", String(params.thematic_area_id));
+  if (params?.module_id) query.set("module_id", String(params.module_id));
   if (params?.procedure) query.set("procedure", params.procedure);
   if (params?.status) query.set("status", params.status);
   query.set("limit", String(params?.limit ?? 100));
@@ -623,6 +682,9 @@ export async function submitAssessmentPracticalEvaluation(
     })),
     ...(payload.practical_score !== undefined
       ? { practical_score: Number(payload.practical_score) }
+      : {}),
+    ...(payload.practical_feedback && payload.practical_feedback.trim()
+      ? { practical_feedback: payload.practical_feedback.trim() }
       : {}),
     ...(payload.submit !== undefined ? { submit: Boolean(payload.submit) } : {}),
   };

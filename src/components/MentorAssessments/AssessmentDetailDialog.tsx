@@ -510,13 +510,17 @@ export function AssessmentDetailDialog({
                 {/* Footer Actions */}
                 <div className="flex items-center justify-between border-t border-gray-200 bg-gray-50 px-6 py-3.5">
                     <div className="flex items-center gap-4">
-                        <Link
-                            href={`/my-assessments/${assessment.id}`}
-                            onClick={onClose}
-                            className="text-xs font-semibold text-[#194611] hover:underline flex items-center gap-1"
-                        >
-                            {isAlreadyEvaluated ? "Open Full Evaluation Page →" : "Evaluate Assessment →"}
-                        </Link>
+                        {(!isAlreadyEvaluated || assessment.status === "NEEDS_REVIEW") && (
+                            <Link
+                                href={`/my-assessments/${assessment.id}`}
+                                onClick={onClose}
+                                className="text-xs font-semibold text-[#194611] hover:underline flex items-center gap-1"
+                            >
+                                {assessment.status === "NEEDS_REVIEW"
+                                    ? "Re-Evaluate Assessment →"
+                                    : "Evaluate Assessment →"}
+                            </Link>
+                        )}
                     </div>
 
                     <button

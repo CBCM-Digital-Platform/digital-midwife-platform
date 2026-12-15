@@ -6,8 +6,10 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  Info,
   Loader2,
   Play,
+  XCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,6 +24,7 @@ interface TimedExamRunnerProps {
   submitResult: ExamStageResult | null;
   submitLabel?: string;
   onSubmitAnswers: (answers: ExamSubmissionAnswer[]) => Promise<ExamStageResult>;
+  onDone?: () => void;
 }
 
 function formatCountdown(totalSeconds: number): string {
@@ -40,6 +43,7 @@ export function TimedExamRunner({
   submitResult,
   submitLabel = "Submit Examination",
   onSubmitAnswers,
+  onDone,
 }: TimedExamRunnerProps) {
   // Derive standard exam duration (2 minutes per question, bounded 5..60 mins)
   const initialDurationSeconds = useMemo(() => {
@@ -109,23 +113,154 @@ export function TimedExamRunner({
   };
 
   if (submitResult) {
+    const breakdownMap = new Map(
+      (submitResult.questionResults ?? []).map((item) => [item.questionId, item])
+    );
+    const hasPerQuestionBreakdown = breakdownMap.size > 0;
+    const correctCount = Array.from(breakdownMap.values()).filter(
+      (r) => r.isCorrect === true
+    ).length;
+    const wrongCount = Array.from(breakdownMap.values()).filter(
+      (r) => r.isCorrect === false
+    ).length;
+
     return (
       <div className="space-y-4">
         <div className="p-4 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <p className="font-bold text-sm flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4 text-[#194611]" />
-              Examination Submitted ({submitResult.stage})
+              {submitResult.stage === "PRE_TEST" ? "Pre-Exam" : "Post-Exam"} Submitted
             </p>
             <p className="text-xs">
-              Score: <strong>{Math.round(submitResult.percentage)}%</strong> (
+              Final Score: <strong>{Math.round(submitResult.percentage)}%</strong> (
               {submitResult.earnedMarks} / {submitResult.totalMarks} marks)
+              {hasPerQuestionBreakdown && (
+                <>
+                  {" "}
+                  · <span className="text-emerald-800 font-semibold">{correctCount} Right</span> ·{" "}
+                  <span className="text-red-700 font-semibold">{wrongCount} Wrong</span>
+                </>
+              )}
             </p>
           </div>
           <Badge className="bg-[#194611] text-white text-xs w-fit">
-            Completed
+            Completed (One-Time Review)
           </Badge>
         </div>
+
+        {!hasPerQuestionBreakdown && (
+          <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/70 text-amber-900 text-xs flex items-start gap-2">
+            <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <span>
+              Your official score has been recorded above. Per-question right/wrong indicators are not included in the backend submission response yet.
+            </span>
+          </div>
+        )}
+
+        <div className="space-y-3 max-h-[48vh] overflow-y-auto pr-1">
+          {bank.questions.map((question, qIndex) => {
+            const selectedId =
+              breakdownMap.get(question.id)?.selectedOptionId ??
+              selectedAnswers[question.id] ??
+              null;
+            const breakdown = breakdownMap.get(question.id);
+            const isCorrect = breakdown?.isCorrect ?? null;
+            const correctOption = breakdown?.correctOptionId
+              ? question.options.find((opt) => opt.id === breakdown.correctOptionId) ?? null
+              : null;
+
+            return (
+              <div
+                key={question.id}
+                className={cn(
+                  "p-3.5 rounded-xl border space-y-2.5",
+                  isCorrect === true
+                    ? "border-emerald-200 bg-emerald-50/40"
+                    : isCorrect === false
+                      ? "border-red-200 bg-red-50/40"
+                      : "border-gray-200 bg-gray-50/60"
+                )}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-xs sm:text-sm font-semibold text-gray-900">
+                    <span className="text-[#194611] mr-1.5">{qIndex + 1}.</span>
+                    {question.prompt}
+                  </p>
+                  {isCorrect === true ? (
+                    <Badge className="bg-emerald-100 text-[#194611] border border-emerald-200 text-[10px] shrink-0">
+                      <CheckCircle2 className="w-3 h-3 mr-1" />
+                      Right
+                    </Badge>
+                  ) : isCorrect === false ? (
+                    <Badge className="bg-red-100 text-red-800 border border-red-200 text-[10px] shrink-0">
+                      <XCircle className="w-3 h-3 mr-1" />
+                      Wrong
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" className="text-[10px] shrink-0 bg-white text-gray-600">
+                      Submitted
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {question.options.map((option) => {
+                    const isSelectedOpt = selectedId === option.id;
+                    const isCorrectOpt = breakdown?.correctOptionId === option.id;
+                    return (
+                      <div
+                        key={option.id}
+                        className={cn(
+                          "px-3 py-2 rounded-lg border text-xs flex items-center justify-between gap-2",
+                          isCorrectOpt
+                            ? "border-emerald-300 bg-emerald-50 text-emerald-900 font-semibold"
+                            : isSelectedOpt && isCorrect === false
+                              ? "border-red-300 bg-red-50 text-red-900 font-semibold"
+                              : isSelectedOpt
+                                ? "border-[#194611] bg-emerald-50/70 text-[#194611] font-semibold"
+                                : "border-gray-200 bg-white text-gray-600"
+                        )}
+                      >
+                        <span>
+                          <strong className="mr-1">{option.label}.</strong>
+                          {option.text}
+                        </span>
+                        {isCorrectOpt && (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                        )}
+                        {isSelectedOpt && isCorrect === false && !isCorrectOpt && (
+                          <XCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {isCorrect === false && (correctOption || breakdown?.correctAnswerLabel || breakdown?.correctAnswerText) && (
+                  <p className="text-[11px] font-semibold text-emerald-800">
+                    Correct Answer:{" "}
+                    {correctOption
+                      ? `${correctOption.label}. ${correctOption.text}`
+                      : `${breakdown?.correctAnswerLabel ? `${breakdown.correctAnswerLabel}. ` : ""}${breakdown?.correctAnswerText ?? ""}`}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {onDone && (
+          <div className="pt-2 border-t border-gray-100 flex justify-end">
+            <Button
+              type="button"
+              onClick={onDone}
+              className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-9 px-5 rounded-xl cursor-pointer"
+            >
+              Done
+            </Button>
+          </div>
+        )}
       </div>
     );
   }

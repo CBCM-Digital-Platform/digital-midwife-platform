@@ -14,6 +14,7 @@ export const dynamic = "force-dynamic";
 
 interface ModuleDetailPageProps {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }
 
 export async function generateMetadata({ params }: ModuleDetailPageProps) {
@@ -31,8 +32,16 @@ export async function generateMetadata({ params }: ModuleDetailPageProps) {
   };
 }
 
-export default async function LearningModuleDetailPage({ params }: ModuleDetailPageProps) {
+export default async function LearningModuleDetailPage({
+  params,
+  searchParams,
+}: ModuleDetailPageProps) {
   const { id } = await params;
+  const resolvedSearchParams = searchParams ? await searchParams : {};
+  const rawGrantMentee = resolvedSearchParams.grantAccessMenteeId;
+  const grantAccessMenteeId = Array.isArray(rawGrantMentee)
+    ? rawGrantMentee[0]
+    : rawGrantMentee;
   const session = await getServerSession(authOptions);
   const user = session?.user as any;
   const rawRole = String(user?.role || "mentee").toLowerCase().replace(/[-_\s]/g, "");
@@ -89,6 +98,7 @@ export default async function LearningModuleDetailPage({ params }: ModuleDetailP
       module={module}
       initialContents={finalContents}
       userRole={userRole}
+      initialGrantAccessMenteeId={grantAccessMenteeId}
     />
   );
 }

@@ -1,41 +1,34 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Activity,
   AlertCircle,
   Award,
-  BarChart3,
-  Calendar,
-  Eye,
-  Filter,
+  BookOpen,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Layers,
   Loader2,
-  Plus,
   RefreshCw,
-  TrendingDown,
-  TrendingUp,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { ProgressChart, type ProgressChartPoint } from "@/components/Progress/ProgressChart";
 import { CompetencyChart } from "@/components/Progress/CompetencyChart";
 import {
-  createKnowledgeSnapshot,
-  getKnowledgeSnapshotById,
+  confirmMyModuleCompletion,
   getProgressPageData,
 } from "@/services/progress.service";
-import type { KnowledgeSnapshot, ProgressPageData } from "@/types/progress";
+import type {
+  MenteeModuleProgressDetail,
+  ProgressPageData,
+} from "@/types/progress";
 import { cn } from "@/lib/utils";
 
 function formatDateTime(dateStr?: string | null): string {
@@ -51,16 +44,12 @@ function formatDateTime(dateStr?: string | null): string {
   });
 }
 
-function levelBadgeStyle(level?: string | null): string {
-  const l = (level || "").toLowerCase();
-  if (l === "advanced" || l === "proficient" || l === "mastery") {
-    return "bg-emerald-50 text-emerald-800 border-emerald-200";
+function statusBadgeStyle(status: string, completed: boolean): string {
+  if (completed || status === "completed") {
+    return "bg-emerald-100 text-[#194611] border-emerald-200";
   }
-  if (l === "intermediate" || l === "qualified" || l === "competent") {
+  if (status === "in_progress") {
     return "bg-[#FDD028]/25 text-amber-950 border-[#FDD028]/60";
-  }
-  if (l === "beginner" || l === "novice" || l === "remediation") {
-    return "bg-amber-50 text-amber-800 border-amber-200";
   }
   return "bg-gray-100 text-gray-700 border-gray-200";
 }
@@ -68,71 +57,31 @@ function levelBadgeStyle(level?: string | null): string {
 export function ProgressView({ initialData }: { initialData: ProgressPageData }) {
   const [data, setData] = useState<ProgressPageData>(initialData);
   const [isLoading, setIsLoading] = useState(false);
-
-  // Filters
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
   const [selectedThematicAreaId, setSelectedThematicAreaId] = useState<string>("all");
   const [selectedMenteeId, setSelectedMenteeId] = useState<string>(
-    initialData.menteeId ? String(initialData.menteeId) : "",
+    initialData.menteeId ? String(initialData.menteeId) : ""
   );
-  const [selectedCycleId, setSelectedCycleId] = useState<string>("all");
-  const [selectedFacilityId, setSelectedFacilityId] = useState<string>("all");
-  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [expandedModuleIds, setExpandedModuleIds] = useState<Record<number, boolean>>({});
+  const [confirmingModuleId, setConfirmingModuleId] = useState<number | null>(null);
+  const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(
+    null
+  );
 
-  // Snapshot detail dialog (powered by GET /api/v1/progress/knowledge-snapshots/{id})
-  const [detailSnapshot, setDetailSnapshot] = useState<KnowledgeSnapshot | null>(null);
-  const [isLoadingDetail, setIsLoadingDetail] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const [isDetailOpen, setIsDetailOpen] = useState(false);
+  useEffect(() => {
+    setData(initialData);
+  }, [initialData]);
 
-  // Admin: Record Snapshot modal (powered by POST /api/v1/progress/knowledge-snapshots)
-  const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const [formMenteeId, setFormMenteeId] = useState<string>(
-    initialData.menteeOptions[0]?.id ? String(initialData.menteeOptions[0].id) : "",
-  );
-  const [formFacilityId, setFormFacilityId] = useState<string>(
-    initialData.facilityOptions[0]?.id ? String(initialData.facilityOptions[0].id) : "",
-  );
-  const [formCycleId, setFormCycleId] = useState<string>(
-    initialData.cycleOptions[0]?.id ? String(initialData.cycleOptions[0].id) : "",
-  );
-  const [formAreaId, setFormAreaId] = useState<string>(
-    initialData.thematicAreaOptions[0]?.id ? String(initialData.thematicAreaOptions[0].id) : "",
-  );
-  const [formScore, setFormScore] = useState<string>("");
-  const [formLevel, setFormLevel] = useState<string>("");
-  const [createError, setCreateError] = useState<string | null>(null);
-  const [isCreating, setIsCreating] = useState(false);
+  const isMentorOrAdmin = data.isAdminScope || data.role.toLowerCase().includes("mentor");
 
-  const fetchFiltered = async (overrides?: {
-    menteeId?: string;
-    startDate?: string;
-    endDate?: string;
-    cycleId?: string;
-    facilityId?: string;
-    thematicAreaId?: string;
-    page?: number;
-  }) => {
+  const handleRefresh = async (overrides?: { menteeId?: string; thematicAreaId?: string }) => {
     setIsLoading(true);
     try {
       const mIdStr = overrides?.menteeId !== undefined ? overrides.menteeId : selectedMenteeId;
-      const sDate = overrides?.startDate !== undefined ? overrides.startDate : startDate;
-      const eDate = overrides?.endDate !== undefined ? overrides.endDate : endDate;
-      const cIdStr = overrides?.cycleId !== undefined ? overrides.cycleId : selectedCycleId;
-      const fIdStr = overrides?.facilityId !== undefined ? overrides.facilityId : selectedFacilityId;
       const tIdStr =
         overrides?.thematicAreaId !== undefined ? overrides.thematicAreaId : selectedThematicAreaId;
-      const pg = overrides?.page ?? currentPage;
-
       const fresh = await getProgressPageData({
         menteeId: mIdStr ? Number(mIdStr) : null,
-        startDate: sDate || undefined,
-        endDate: eDate || undefined,
-        cycleId: cIdStr !== "all" ? Number(cIdStr) : undefined,
-        facilityId: fIdStr !== "all" ? Number(fIdStr) : undefined,
         thematicAreaId: tIdStr !== "all" ? Number(tIdStr) : undefined,
-        page: pg,
       });
       setData(fresh);
     } finally {
@@ -140,165 +89,110 @@ export function ProgressView({ initialData }: { initialData: ProgressPageData })
     }
   };
 
-  const handleOpenSnapshotDetail = async (snap: KnowledgeSnapshot) => {
-    setDetailSnapshot(snap);
-    setDetailError(null);
-    setIsDetailOpen(true);
-    if (!snap.id) return;
-
-    setIsLoadingDetail(true);
+  const handleConfirmModule = async (mod: MenteeModuleProgressDetail) => {
+    setConfirmingModuleId(mod.moduleId);
+    setFeedback(null);
     try {
-      const fresh = await getKnowledgeSnapshotById(snap.id, data.lookups);
-      setDetailSnapshot(fresh);
+      const res = await confirmMyModuleCompletion(mod.moduleId, mod.cycleId);
+      setFeedback({
+        type: "success",
+        text: res.message || `Confirmed completion for "${mod.title}".`,
+      });
+      await handleRefresh();
     } catch (err) {
-      setDetailError(
-        err instanceof Error ? err.message : "Could not load full snapshot details.",
-      );
+      setFeedback({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Complete all required resources before confirming module completion.",
+      });
     } finally {
-      setIsLoadingDetail(false);
+      setConfirmingModuleId(null);
     }
   };
 
-  const handleCreateSnapshot = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setCreateError(null);
-    const scoreNum = Number(formScore);
-    if (!formMenteeId || !formFacilityId || !formCycleId) {
-      setCreateError("Mentee, facility, and mentorship cycle are required.");
-      return;
-    }
-    if (formScore.trim() === "" || Number.isNaN(scoreNum) || scoreNum < 0 || scoreNum > 100) {
-      setCreateError("Score must be a number between 0 and 100.");
-      return;
-    }
-
-    setIsCreating(true);
-    try {
-      await createKnowledgeSnapshot(
-        {
-          mentee_id: Number(formMenteeId),
-          facility_id: Number(formFacilityId),
-          cycle_id: Number(formCycleId),
-          thematic_area_id: formAreaId ? Number(formAreaId) : undefined,
-          score: scoreNum,
-          competency_level: formLevel.trim() || undefined,
-        },
-        data.lookups,
-      );
-      setIsCreateOpen(false);
-      setFormScore("");
-      setFormLevel("");
-      await fetchFiltered({ page: 1 });
-    } catch (err) {
-      setCreateError(
-        err instanceof Error ? err.message : "Failed to create knowledge-score snapshot.",
-      );
-    } finally {
-      setIsCreating(false);
-    }
+  const toggleModuleExpanded = (moduleId: number) => {
+    setExpandedModuleIds((prev) => ({ ...prev, [moduleId]: !prev[moduleId] }));
   };
 
-  const isMenteeDetailMode = Boolean(data.menteeId);
-
-  // Available thematic area options derived from snapshots/competencies or catalog
-  const localAreaFilterOptions = useMemo(() => {
-    if (data.thematicAreaOptions.length > 0) return data.thematicAreaOptions;
-    const map = new Map<number, string>();
-    for (const c of data.competencies) {
-      if (c.thematic_area_id !== null) {
-        map.set(
-          c.thematic_area_id,
-          c.thematicAreaName || `Thematic Area #${c.thematic_area_id}`,
-        );
-      }
-    }
-    for (const s of data.snapshots) {
-      if (s.thematic_area_id !== null) {
-        map.set(
-          s.thematic_area_id,
-          s.thematicAreaName || `Thematic Area #${s.thematic_area_id}`,
-        );
-      }
-    }
-    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [data.competencies, data.snapshots, data.thematicAreaOptions]);
-
-  // Scoped snapshots after client thematic-area filtering
-  const filteredSnapshots = useMemo(() => {
-    if (selectedThematicAreaId === "all") return data.snapshots;
-    return data.snapshots.filter(
-      (s) => String(s.thematic_area_id ?? "") === selectedThematicAreaId,
+  const filteredCourses = useMemo(() => {
+    if (selectedThematicAreaId === "all") return data.courseProgress;
+    return data.courseProgress.filter(
+      (cp) => String(cp.thematicAreaId) === selectedThematicAreaId
     );
-  }, [data.snapshots, selectedThematicAreaId]);
+  }, [data.courseProgress, selectedThematicAreaId]);
 
-  // Build chart points strictly from backend trend endpoints (with snapshot fallback only if trends empty)
+  const filteredModules = useMemo(() => {
+    if (selectedThematicAreaId === "all") return data.modules;
+    return data.modules.filter(
+      (m) => String(m.thematicAreaId) === selectedThematicAreaId
+    );
+  }, [data.modules, selectedThematicAreaId]);
+
+  const filteredCompetencies = useMemo(() => {
+    if (selectedThematicAreaId === "all") return data.competencies;
+    return data.competencies.filter(
+      (c) => String(c.thematic_area_id ?? "") === selectedThematicAreaId
+    );
+  }, [data.competencies, selectedThematicAreaId]);
+
   const chartPoints: ProgressChartPoint[] = useMemo(() => {
-    if (isMenteeDetailMode && data.menteeTrends) {
-      return data.menteeTrends.trends
-        .filter(
-          (t) =>
-            selectedThematicAreaId === "all" ||
-            String(t.thematic_area_id ?? "") === selectedThematicAreaId,
-        )
-        .map((t) => ({
-          date: t.date,
-          score: t.score,
-          label:
-            t.thematicAreaName ||
-            (t.thematic_area_id !== null ? `Area #${t.thematic_area_id}` : null),
-          competencyLevel: t.competency_level,
-        }));
-    }
-
-    if (data.aggregateTrends) {
-      return data.aggregateTrends.trends.map((t) => ({
+    return data.trendPoints
+      .filter(
+        (t) =>
+          selectedThematicAreaId === "all" ||
+          String(t.thematic_area_id ?? "") === selectedThematicAreaId
+      )
+      .map((t) => ({
         date: t.date,
-        score: t.average_score,
-        label: `${t.snapshot_count} snapshot${t.snapshot_count === 1 ? "" : "s"}`,
-        count: t.snapshot_count,
+        score: t.score,
+        label: t.thematicAreaName,
+        competencyLevel: t.competency_level,
       }));
-    }
+  }, [data.trendPoints, selectedThematicAreaId]);
 
-    return [];
-  }, [data.aggregateTrends, data.menteeTrends, isMenteeDetailMode, selectedThematicAreaId]);
-
-  // Compute real KPI metrics
   const kpis = useMemo(() => {
-    if (!isMenteeDetailMode && data.summary) {
-      return {
-        avgScore: data.summary.total_snapshots > 0 ? `${data.summary.average_score.toFixed(1)}%` : "—",
-        totalSnapshots: data.summary.total_snapshots,
-        latestScore: "—",
-        latestLevel: null as string | null,
-        deltaLabel: null as number | null,
-        competencyAreasCount: Object.keys(data.summary.competency_distribution).length,
-      };
+    const totalModules = filteredModules.length;
+    const completedModules = filteredModules.filter((m) => m.completed).length;
+    const totalResources = filteredModules.reduce((acc, m) => acc + m.totalResources, 0);
+    const completedResources = filteredModules.reduce(
+      (acc, m) => acc + m.completedResources,
+      0
+    );
+    const overallPct =
+      totalResources > 0
+        ? Math.round((completedResources / totalResources) * 100)
+        : totalModules > 0
+          ? Math.round(
+              filteredModules.reduce((acc, m) => acc + m.completionPercentage, 0) /
+                totalModules
+            )
+          : 0;
+
+    const recordedExamScores: number[] = [];
+    for (const cp of filteredCourses) {
+      if (cp.preTestScore !== null) recordedExamScores.push(cp.preTestScore);
+      if (cp.postTestScore !== null) recordedExamScores.push(cp.postTestScore);
+      if (cp.practicalScore !== null) recordedExamScores.push(cp.practicalScore);
     }
-
-    const sortedSnaps = [...filteredSnapshots].sort((a, b) => {
-      const ta = new Date(a.recorded_at).getTime();
-      const tb = new Date(b.recorded_at).getTime();
-      return (Number.isNaN(ta) ? 0 : ta) - (Number.isNaN(tb) ? 0 : tb);
-    });
-
-    const total = sortedSnaps.length;
-    const avg =
-      total > 0
-        ? `${(sortedSnaps.reduce((sum, s) => sum + s.score, 0) / total).toFixed(1)}%`
+    const avgAssessmentScore =
+      recordedExamScores.length > 0
+        ? `${Math.round(
+            recordedExamScores.reduce((a, b) => a + b, 0) / recordedExamScores.length
+          )}%`
         : "—";
-    const latest = total > 0 ? sortedSnaps[total - 1] : null;
-    const first = total > 1 ? sortedSnaps[0] : null;
-    const delta = latest && first ? Number((latest.score - first.score).toFixed(1)) : null;
 
     return {
-      avgScore: avg,
-      totalSnapshots: data.menteeTrends?.total_snapshots ?? total,
-      latestScore: latest ? `${latest.score.toFixed(1)}%` : "—",
-      latestLevel: latest?.competency_level ?? null,
-      deltaLabel: delta,
-      competencyAreasCount: data.competencies.length,
+      overallPct,
+      totalModules,
+      completedModules,
+      totalResources,
+      completedResources,
+      avgAssessmentScore,
+      recordedScoresCount: recordedExamScores.length,
     };
-  }, [data.competencies.length, data.menteeTrends?.total_snapshots, data.summary, filteredSnapshots, isMenteeDetailMode]);
+  }, [filteredCourses, filteredModules]);
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -306,52 +200,50 @@ export function ProgressView({ initialData }: { initialData: ProgressPageData })
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-[#194611] tracking-tight">
-            {data.isAdminScope
-              ? "Progress & Knowledge Tracking"
-              : data.menteeName
-              ? `${data.menteeName} — Progress`
-              : "My Progress"}
+            {isMentorOrAdmin
+              ? data.menteeName
+                ? `${data.menteeName} — Module & Course Progress`
+                : "Mentee Learning Progress"
+              : "My Learning Progress"}
           </h1>
           <p className="text-sm text-gray-500 mt-1 max-w-2xl">
-            Track knowledge-score snapshots, competency mastery by thematic area, and chronological
-            assessment trends from live program records.
+            Live module completion, required resource progress, and examination milestones across your clinical courses.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void fetchFiltered()}
-            disabled={isLoading}
-            className="border-gray-200 bg-white text-gray-700 hover:bg-gray-50 cursor-pointer"
-          >
-            <RefreshCw className={cn("h-4 w-4 mr-1.5", isLoading && "animate-spin")} />
-            {isLoading ? "Updating..." : "Refresh"}
-          </Button>
-          {data.isAdminScope && (
-            <Button
-              type="button"
-              onClick={() => {
-                setCreateError(null);
-                setIsCreateOpen(true);
-              }}
-              className="bg-[#194611] hover:bg-[#13360d] text-white cursor-pointer"
-            >
-              <Plus className="h-4 w-4 mr-1.5" />
-              Record Snapshot
-            </Button>
-          )}
-        </div>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => void handleRefresh()}
+          disabled={isLoading}
+          className="border-gray-200 bg-white text-gray-700 hover:bg-gray-50 cursor-pointer w-fit"
+        >
+          <RefreshCw className={cn("h-4 w-4 mr-1.5", isLoading && "animate-spin")} />
+          {isLoading ? "Updating..." : "Refresh"}
+        </Button>
       </div>
 
-      {/* Live Error Banner */}
+      {/* Feedback & Errors */}
+      {feedback && (
+        <div
+          className={cn(
+            "rounded-xl border px-4 py-3 text-xs font-medium flex items-center gap-2",
+            feedback.type === "success"
+              ? "border-emerald-300 bg-emerald-50 text-emerald-950"
+              : "border-red-200 bg-red-50 text-red-800"
+          )}
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{feedback.text}</span>
+        </div>
+      )}
+
       {data.error && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
           <div className="flex items-start gap-2.5">
             <AlertCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
             <div>
-              <p className="font-semibold">Unable to load some progress metrics</p>
+              <p className="font-semibold">Unable to load some progress details</p>
               <p className="text-xs text-red-700 mt-0.5">{data.error}</p>
             </div>
           </div>
@@ -359,7 +251,7 @@ export function ProgressView({ initialData }: { initialData: ProgressPageData })
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => void fetchFiltered()}
+            onClick={() => void handleRefresh()}
             disabled={isLoading}
             className="border-red-300 bg-white text-red-700 hover:bg-red-100 shrink-0 cursor-pointer"
           >
@@ -369,97 +261,42 @@ export function ProgressView({ initialData }: { initialData: ProgressPageData })
       )}
 
       {/* Filter Bar */}
-      <Card className="bg-white border border-gray-200 shadow-xs">
-        <CardContent className="p-4">
-          <div className="flex flex-wrap items-end gap-3">
-            {(data.isAdminScope || data.role.toLowerCase().includes("mentor")) &&
-              data.menteeOptions.length > 0 && (
-                <div className="min-w-[200px] flex-1 space-y-1">
-                  <Label className="text-xs font-semibold text-gray-600">Mentee</Label>
-                  <select
-                    value={selectedMenteeId}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSelectedMenteeId(val);
-                      setCurrentPage(1);
-                      void fetchFiltered({ menteeId: val, page: 1 });
-                    }}
-                    className="h-9 w-full rounded-md border border-gray-200 bg-white px-2.5 text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#194611]"
-                  >
-                    {data.isAdminScope && <option value="">All Mentees (Cohort Summary)</option>}
-                    {!data.isAdminScope && <option value="">Select a mentee...</option>}
-                    {data.menteeOptions.map((m) => (
-                      <option key={m.id} value={String(m.id)}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-            {data.isAdminScope && data.facilityOptions.length > 1 && (
-              <div className="min-w-[170px] space-y-1">
-                <Label className="text-xs font-semibold text-gray-600">Facility</Label>
+      {(data.thematicAreaOptions.length > 0 ||
+        (isMentorOrAdmin && data.menteeOptions.length > 0)) && (
+        <Card className="bg-white border border-gray-200 shadow-xs">
+          <CardContent className="p-4 flex flex-wrap items-end gap-4">
+            {isMentorOrAdmin && data.menteeOptions.length > 0 && (
+              <div className="min-w-[200px] flex-1 max-w-xs space-y-1">
+                <Label className="text-xs font-semibold text-gray-600">Mentee</Label>
                 <select
-                  value={selectedFacilityId}
+                  value={selectedMenteeId}
                   onChange={(e) => {
                     const val = e.target.value;
-                    setSelectedFacilityId(val);
-                    setCurrentPage(1);
-                    void fetchFiltered({ facilityId: val, page: 1 });
+                    setSelectedMenteeId(val);
+                    setSelectedThematicAreaId("all");
+                    void handleRefresh({ menteeId: val, thematicAreaId: "all" });
                   }}
                   className="h-9 w-full rounded-md border border-gray-200 bg-white px-2.5 text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#194611]"
                 >
-                  <option value="all">All Facilities</option>
-                  {data.facilityOptions.map((f) => (
-                    <option key={f.id} value={String(f.id)}>
-                      {f.name}
+                  {data.menteeOptions.map((m) => (
+                    <option key={m.id} value={String(m.id)}>
+                      {m.name}
                     </option>
                   ))}
                 </select>
               </div>
             )}
 
-            {data.isAdminScope && data.cycleOptions.length > 0 && (
-              <div className="min-w-[160px] space-y-1">
-                <Label className="text-xs font-semibold text-gray-600">Cycle</Label>
-                <select
-                  value={selectedCycleId}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setSelectedCycleId(val);
-                    setCurrentPage(1);
-                    void fetchFiltered({ cycleId: val, page: 1 });
-                  }}
-                  className="h-9 w-full rounded-md border border-gray-200 bg-white px-2.5 text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#194611]"
-                >
-                  <option value="all">All Cycles</option>
-                  {data.cycleOptions.map((c) => (
-                    <option key={c.id} value={String(c.id)}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {localAreaFilterOptions.length > 0 && (
-              <div className="min-w-[180px] space-y-1">
+            {data.thematicAreaOptions.length > 0 && (
+              <div className="min-w-[200px] flex-1 max-w-xs space-y-1">
                 <Label className="text-xs font-semibold text-gray-600">Thematic Area</Label>
                 <select
                   value={selectedThematicAreaId}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setSelectedThematicAreaId(val);
-                    if (data.isAdminScope && !selectedMenteeId) {
-                      setCurrentPage(1);
-                      void fetchFiltered({ thematicAreaId: val, page: 1 });
-                    }
-                  }}
+                  onChange={(e) => setSelectedThematicAreaId(e.target.value)}
                   className="h-9 w-full rounded-md border border-gray-200 bg-white px-2.5 text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#194611]"
                 >
                   <option value="all">All Thematic Areas</option>
-                  {localAreaFilterOptions.map((a) => (
+                  {data.thematicAreaOptions.map((a) => (
                     <option key={a.id} value={String(a.id)}>
                       {a.name}
                     </option>
@@ -467,68 +304,9 @@ export function ProgressView({ initialData }: { initialData: ProgressPageData })
                 </select>
               </div>
             )}
-
-            <div className="space-y-1">
-              <Label className="text-xs font-semibold text-gray-600 flex items-center gap-1">
-                <Calendar className="h-3 w-3" /> Start Date
-              </Label>
-              <Input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="h-9 text-xs w-36 bg-white"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <Label className="text-xs font-semibold text-gray-600 flex items-center gap-1">
-                <Calendar className="h-3 w-3" /> End Date
-              </Label>
-              <Input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="h-9 text-xs w-36 bg-white"
-              />
-            </div>
-
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void fetchFiltered({ page: 1 })}
-                disabled={isLoading}
-                className="h-9 bg-[#194611] hover:bg-[#13360d] text-white text-xs cursor-pointer"
-              >
-                <Filter className="h-3.5 w-3.5 mr-1.5" />
-                Apply
-              </Button>
-              {(startDate || endDate || selectedThematicAreaId !== "all") && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setStartDate("");
-                    setEndDate("");
-                    setSelectedThematicAreaId("all");
-                    void fetchFiltered({
-                      startDate: "",
-                      endDate: "",
-                      thematicAreaId: "all",
-                      page: 1,
-                    });
-                  }}
-                  disabled={isLoading}
-                  className="h-9 text-xs border-gray-200 cursor-pointer"
-                >
-                  Reset
-                </Button>
-              )}
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -536,58 +314,14 @@ export function ProgressView({ initialData }: { initialData: ProgressPageData })
           <CardContent className="p-5">
             <div className="flex items-center justify-between">
               <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                Average Knowledge Score
+                Overall Completion
               </p>
               <span className="h-8 w-8 rounded-lg bg-emerald-50 text-[#194611] flex items-center justify-center">
-                <BarChart3 className="h-4 w-4" />
-              </span>
-            </div>
-            <p className="mt-2 text-2xl font-bold text-gray-900">{kpis.avgScore}</p>
-            <p className="mt-1 text-xs text-gray-500">Across recorded snapshots</p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-white border border-gray-200 shadow-xs">
-          <CardContent className="p-5">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                {isMenteeDetailMode ? "Latest Recorded Score" : "Competency Tiers"}
-              </p>
-              <span className="h-8 w-8 rounded-lg bg-[#FDD028]/25 text-amber-900 flex items-center justify-center">
-                <Award className="h-4 w-4" />
-              </span>
-            </div>
-            <div className="mt-2 flex items-center gap-2">
-              <p className="text-2xl font-bold text-gray-900">
-                {isMenteeDetailMode ? kpis.latestScore : kpis.competencyAreasCount}
-              </p>
-              {isMenteeDetailMode && kpis.latestLevel && (
-                <Badge
-                  variant="outline"
-                  className={cn("text-xs capitalize", levelBadgeStyle(kpis.latestLevel))}
-                >
-                  {kpis.latestLevel}
-                </Badge>
-              )}
-            </div>
-            <p className="mt-1 text-xs text-gray-500">
-              {isMenteeDetailMode ? "Most recent assessment snapshot" : "Active competency categories"}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-white border border-gray-200 shadow-xs">
-          <CardContent className="p-5">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                Total Snapshots
-              </p>
-              <span className="h-8 w-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
                 <Activity className="h-4 w-4" />
               </span>
             </div>
-            <p className="mt-2 text-2xl font-bold text-gray-900">{kpis.totalSnapshots}</p>
-            <p className="mt-1 text-xs text-gray-500">Chronological evaluations logged</p>
+            <p className="mt-2 text-2xl font-bold text-gray-900">{kpis.overallPct}%</p>
+            <p className="mt-1 text-xs text-gray-500">Across assigned modules</p>
           </CardContent>
         </Card>
 
@@ -595,451 +329,386 @@ export function ProgressView({ initialData }: { initialData: ProgressPageData })
           <CardContent className="p-5">
             <div className="flex items-center justify-between">
               <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                {kpis.deltaLabel !== null ? "Score Progression" : "Areas Assessed"}
+                Modules Completed
               </p>
               <span className="h-8 w-8 rounded-lg bg-emerald-50 text-[#194611] flex items-center justify-center">
-                {kpis.deltaLabel !== null && kpis.deltaLabel < 0 ? (
-                  <TrendingDown className="h-4 w-4 text-amber-600" />
-                ) : (
-                  <TrendingUp className="h-4 w-4" />
-                )}
+                <Layers className="h-4 w-4" />
               </span>
             </div>
-            <p
-              className={cn(
-                "mt-2 text-2xl font-bold",
-                kpis.deltaLabel !== null
-                  ? kpis.deltaLabel >= 0
-                    ? "text-emerald-700"
-                    : "text-amber-700"
-                  : "text-gray-900",
-              )}
-            >
-              {kpis.deltaLabel !== null
-                ? `${kpis.deltaLabel >= 0 ? "+" : ""}${kpis.deltaLabel}%`
-                : kpis.competencyAreasCount}
+            <p className="mt-2 text-2xl font-bold text-gray-900">
+              {kpis.completedModules} / {kpis.totalModules}
             </p>
+            <p className="mt-1 text-xs text-gray-500">Confirmed module completions</p>
+          </CardContent>
+        </Card>
+
+        <Card className="bg-white border border-gray-200 shadow-xs">
+          <CardContent className="p-5">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                Required Resources
+              </p>
+              <span className="h-8 w-8 rounded-lg bg-[#FDD028]/25 text-amber-900 flex items-center justify-center">
+                <BookOpen className="h-4 w-4" />
+              </span>
+            </div>
+            <p className="mt-2 text-2xl font-bold text-gray-900">
+              {kpis.completedResources} / {kpis.totalResources}
+            </p>
+            <p className="mt-1 text-xs text-gray-500">Completed study materials</p>
+          </CardContent>
+        </Card>
+
+        <Card className="bg-white border border-gray-200 shadow-xs">
+          <CardContent className="p-5">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                Avg. Exam &amp; Practical
+              </p>
+              <span className="h-8 w-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
+                <Award className="h-4 w-4" />
+              </span>
+            </div>
+            <p className="mt-2 text-2xl font-bold text-gray-900">{kpis.avgAssessmentScore}</p>
             <p className="mt-1 text-xs text-gray-500">
-              {kpis.deltaLabel !== null
-                ? "Change from first to latest snapshot"
-                : "Thematic areas with competency scores"}
+              {kpis.recordedScoresCount > 0
+                ? `Across ${kpis.recordedScoresCount} graded milestone${kpis.recordedScoresCount === 1 ? "" : "s"}`
+                : "No exam or practical scores yet"}
             </p>
           </CardContent>
         </Card>
       </div>
 
-      {/* Charts Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <ProgressChart
-          title={isMenteeDetailMode ? "Score Progression Over Time" : "Cohort Average Score Trend"}
-          description={
-            isMenteeDetailMode
-              ? "Historical knowledge scores grouped by date and thematic area."
-              : "Historical average scores across recorded snapshots."
-          }
-          points={chartPoints}
-        />
-
-        <CompetencyChart
-          competencies={data.competencies}
-          distribution={data.summary?.competency_distribution}
-          isAggregateView={!isMenteeDetailMode && data.isAdminScope}
-        />
-      </div>
-
-      {/* Snapshots History Table */}
+      {/* Live Course & Module Completion Breakdown */}
       <Card className="bg-white border border-gray-200 shadow-xs">
         <CardHeader className="border-b border-gray-100 pb-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <CardTitle className="text-base font-bold text-gray-900">
-                Knowledge-Score Snapshots ({filteredSnapshots.length})
+              <CardTitle className="text-base font-bold text-gray-900 flex items-center gap-2">
+                <BookOpen className="h-4 w-4 text-[#194611]" />
+                Course &amp; Module Completion
               </CardTitle>
               <CardDescription>
-                Detailed log of every knowledge-score snapshot returned by the backend.
+                Required resources and confirmation status per module.
               </CardDescription>
             </div>
+            {!isMentorOrAdmin && (
+              <Link
+                href="/learning/modules"
+                className="text-xs font-semibold text-[#194611] hover:underline"
+              >
+                Open Learning Materials →
+              </Link>
+            )}
           </div>
         </CardHeader>
-        <CardContent className="pt-4">
-          {filteredSnapshots.length === 0 ? (
+        <CardContent className="pt-4 space-y-4">
+          {filteredCourses.length === 0 ? (
             <div className="rounded-xl border border-dashed border-gray-200 bg-gray-50/60 py-10 px-4 text-center">
-              <Activity className="h-8 w-8 text-gray-400 mx-auto mb-2" />
-              <p className="text-sm font-medium text-gray-700">No knowledge-score snapshots yet</p>
+              <BookOpen className="h-8 w-8 text-gray-400 mx-auto mb-2" />
+              <p className="text-sm font-medium text-gray-700">No assigned modules yet</p>
               <p className="text-xs text-gray-500 mt-1">
-                Snapshots appear here as exams, assessments, or manual evaluations are recorded.
+                Once your mentor grants module access, your resource and module completion progress will appear here.
               </p>
             </div>
           ) : (
-            <>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left">
-                  <thead>
-                    <tr className="border-b border-gray-200 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
-                      <th className="py-3 px-3">Recorded At</th>
-                      <th className="py-3 px-3">Thematic Area</th>
-                      <th className="py-3 px-3">Cycle</th>
-                      <th className="py-3 px-3">Score</th>
-                      <th className="py-3 px-3">Competency Level</th>
-                      <th className="py-3 px-3 text-right">Details</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {filteredSnapshots.map((snap, idx) => (
-                      <tr
-                        key={`${snap.id}-${snap.recorded_at}-${idx}`}
-                        className="hover:bg-gray-50/70 transition"
-                      >
-                        <td className="py-3 px-3 text-xs text-gray-700 whitespace-nowrap">
-                          {formatDateTime(snap.recorded_at)}
-                        </td>
-                        <td className="py-3 px-3 font-medium text-gray-900">
-                          {snap.thematicAreaName ||
-                            (snap.thematic_area_id !== null
-                              ? `Thematic Area #${snap.thematic_area_id}`
-                              : "General")}
-                        </td>
-                        <td className="py-3 px-3 text-xs text-gray-600">
-                          {snap.cycleName || (snap.cycle_id ? `Cycle #${snap.cycle_id}` : "—")}
-                        </td>
-                        <td className="py-3 px-3">
-                          <div className="flex items-center gap-2 min-w-[110px]">
-                            <div className="h-2 w-16 rounded-full bg-gray-200 overflow-hidden">
-                              <div
-                                className="h-full rounded-full bg-[#194611]"
-                                style={{ width: `${Math.max(0, Math.min(100, snap.score))}%` }}
-                              />
-                            </div>
-                            <span className="font-bold text-[#194611] text-xs">
-                              {snap.score.toFixed(1)}%
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-3 px-3">
-                          {snap.competency_level ? (
-                            <Badge
-                              variant="outline"
-                              className={cn(
-                                "text-[11px] capitalize",
-                                levelBadgeStyle(snap.competency_level),
-                              )}
-                            >
-                              {snap.competency_level.replace(/[_-]+/g, " ")}
-                            </Badge>
-                          ) : (
-                            <span className="text-xs text-gray-400">—</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 text-right">
-                          {snap.id > 0 ? (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => void handleOpenSnapshotDetail(snap)}
-                              className="h-7 px-2.5 text-xs text-[#194611] hover:bg-emerald-50 cursor-pointer"
-                            >
-                              <Eye className="h-3.5 w-3.5 mr-1" />
-                              View
-                            </Button>
-                          ) : (
-                            <span className="text-xs text-gray-400">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+            filteredCourses.map((cp) => {
+              const stageLabel =
+                cp.stage === 4
+                  ? "Stage 4 · Practical Ready / Done"
+                  : cp.stage === 3
+                    ? "Stage 3 · Post-Exam"
+                    : cp.stage === 2
+                      ? "Stage 2 · Studying Modules"
+                      : "Stage 1 · Baseline Pre-Exam";
 
-              {!isMenteeDetailMode &&
-                data.paginatedSnapshots &&
-                data.paginatedSnapshots.totalPages > 1 && (
-                  <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between text-xs text-gray-600">
-                    <span>
-                      Page {data.paginatedSnapshots.page} of {data.paginatedSnapshots.totalPages} (
-                      {data.paginatedSnapshots.total} total)
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        type="button"
+              return (
+                <div
+                  key={`${cp.thematicAreaId}-${cp.thematicAreaName}`}
+                  className="rounded-xl border border-gray-200 bg-gray-50/50 p-4 space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-gray-900">{cp.thematicAreaName}</h3>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        {cp.modulesCompleted} of {cp.totalModules} modules completed ·{" "}
+                        {cp.resourcesCompleted} of {cp.totalResources} required resources done
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge
                         variant="outline"
-                        size="sm"
-                        disabled={currentPage <= 1 || isLoading}
-                        onClick={() => {
-                          const next = currentPage - 1;
-                          setCurrentPage(next);
-                          void fetchFiltered({ page: next });
-                        }}
-                        className="h-7 text-xs cursor-pointer"
+                        className="text-[10px] bg-white text-[#194611] border-emerald-200"
                       >
-                        Previous
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={
-                          currentPage >= data.paginatedSnapshots.totalPages || isLoading
-                        }
-                        onClick={() => {
-                          const next = currentPage + 1;
-                          setCurrentPage(next);
-                          void fetchFiltered({ page: next });
-                        }}
-                        className="h-7 text-xs cursor-pointer"
-                      >
-                        Next
-                      </Button>
+                        {stageLabel}
+                      </Badge>
+                      {cp.preTestScore !== null && (
+                        <Badge className="bg-emerald-50 text-[#194611] border border-emerald-200 text-[10px]">
+                          Pre-Exam: {Math.round(cp.preTestScore)}%
+                        </Badge>
+                      )}
+                      {cp.postTestScore !== null && (
+                        <Badge className="bg-emerald-100 text-[#194611] border border-emerald-200 text-[10px]">
+                          Post-Exam: {Math.round(cp.postTestScore)}%
+                        </Badge>
+                      )}
+                      {cp.practicalScore !== null && (
+                        <Badge className="bg-[#194611] text-white text-[10px]">
+                          Practical: {Math.round(cp.practicalScore)}%
+                        </Badge>
+                      )}
                     </div>
                   </div>
-                )}
-            </>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-gray-600">
+                      <span>Course Progress</span>
+                      <span className="text-[#194611]">{cp.completionPercentage}%</span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-gray-200 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#194611] transition-all duration-300"
+                        style={{ width: `${cp.completionPercentage}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {cp.modules.map((mod) => {
+                      const isExpanded = Boolean(expandedModuleIds[mod.moduleId]);
+                      const readyToConfirm =
+                        !isMentorOrAdmin &&
+                        !mod.completed &&
+                        mod.totalResources > 0 &&
+                        mod.incompleteResources === 0;
+
+                      return (
+                        <div
+                          key={mod.moduleId}
+                          className="rounded-xl border border-gray-200 bg-white p-3.5 space-y-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <Link
+                                href={`/learning/modules/${mod.moduleId}`}
+                                className="text-sm font-semibold text-gray-900 hover:text-[#194611] hover:underline"
+                              >
+                                {mod.title}
+                              </Link>
+                              <p className="text-xs text-gray-500 mt-0.5">
+                                {mod.completedResources} of {mod.totalResources} required resources ·{" "}
+                                {mod.completionPercentage}% complete
+                              </p>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  "text-[10px] capitalize",
+                                  statusBadgeStyle(mod.status, mod.completed)
+                                )}
+                              >
+                                {mod.completed ? (
+                                  <>
+                                    <CheckCircle2 className="h-3 w-3 mr-1" />
+                                    Completed
+                                  </>
+                                ) : mod.status === "in_progress" ? (
+                                  <>
+                                    <Clock className="h-3 w-3 mr-1" />
+                                    In Progress
+                                  </>
+                                ) : (
+                                  "Not Started"
+                                )}
+                              </Badge>
+
+                              {readyToConfirm && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={confirmingModuleId === mod.moduleId}
+                                  onClick={() => void handleConfirmModule(mod)}
+                                  className="h-7 bg-[#194611] hover:bg-[#13360d] text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  {confirmingModuleId === mod.moduleId ? (
+                                    <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                                  ) : (
+                                    <CheckCircle2 className="h-3 w-3 mr-1" />
+                                  )}
+                                  Confirm Completion
+                                </Button>
+                              )}
+
+                              {mod.resources.length > 0 && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => toggleModuleExpanded(mod.moduleId)}
+                                  className="h-7 px-2 text-xs text-gray-600 cursor-pointer"
+                                >
+                                  {isExpanded ? (
+                                    <>
+                                      Hide Resources
+                                      <ChevronUp className="h-3.5 w-3.5 ml-1" />
+                                    </>
+                                  ) : (
+                                    <>
+                                      Resources ({mod.resources.length})
+                                      <ChevronDown className="h-3.5 w-3.5 ml-1" />
+                                    </>
+                                  )}
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="h-1.5 w-full rounded-full bg-gray-100 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-[#194611] transition-all duration-300"
+                              style={{ width: `${mod.completionPercentage}%` }}
+                            />
+                          </div>
+
+                          {isExpanded && mod.resources.length > 0 && (
+                            <div className="pt-2 border-t border-gray-100 space-y-1.5">
+                              {mod.resources.map((res) => (
+                                <div
+                                  key={res.id}
+                                  className="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-md bg-gray-50/70"
+                                >
+                                  <span
+                                    className={cn(
+                                      "truncate",
+                                      res.completed ? "text-gray-900 font-medium" : "text-gray-600"
+                                    )}
+                                  >
+                                    {res.title}
+                                  </span>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    {res.completedAt && (
+                                      <span className="text-[11px] text-gray-400">
+                                        {formatDateTime(res.completedAt)}
+                                      </span>
+                                    )}
+                                    <Badge
+                                      variant="outline"
+                                      className={cn(
+                                        "text-[10px]",
+                                        res.completed
+                                          ? "bg-emerald-50 text-[#194611] border-emerald-200"
+                                          : "bg-white text-gray-500 border-gray-200"
+                                      )}
+                                    >
+                                      {res.completed ? "Done" : "Pending"}
+                                    </Badge>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })
           )}
         </CardContent>
       </Card>
 
-      {/* Snapshot Detail Modal (GET /api/v1/progress/knowledge-snapshots/{id}) */}
-      <Dialog open={isDetailOpen} onOpenChange={setIsDetailOpen}>
-        <DialogContent className="bg-white sm:max-w-md rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-bold text-[#194611]">
-              Knowledge-Score Snapshot #{detailSnapshot?.id}
-            </DialogTitle>
-            <DialogDescription>
-              Verified snapshot record retrieved from the backend progress service.
-            </DialogDescription>
-          </DialogHeader>
+      {/* Charts Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <ProgressChart
+          title="Learning & Score Progression"
+          description="Chronological progression across module completions and exam results."
+          points={chartPoints}
+        />
 
-          {isLoadingDetail ? (
-            <div className="py-8 flex items-center justify-center text-sm text-gray-500 gap-2">
-              <Loader2 className="h-4 w-4 animate-spin text-[#194611]" />
-              Loading snapshot details...
+        <CompetencyChart competencies={filteredCompetencies} />
+      </div>
+
+      {/* Module Completion History Table */}
+      <Card className="bg-white border border-gray-200 shadow-xs">
+        <CardHeader className="border-b border-gray-100 pb-4">
+          <CardTitle className="text-base font-bold text-gray-900">
+            Module Completion Log ({filteredModules.length})
+          </CardTitle>
+          <CardDescription>
+            Status, required resource counts, and completion timestamps per module.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="pt-4">
+          {filteredModules.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-gray-200 bg-gray-50/60 py-8 px-4 text-center text-xs text-gray-500">
+              No module progress records found yet.
             </div>
-          ) : detailSnapshot ? (
-            <div className="space-y-3 text-sm pt-2">
-              {detailError && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
-                  {detailError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-lg bg-gray-50 border border-gray-100 p-3">
-                  <p className="text-[11px] uppercase font-semibold text-gray-500">Score</p>
-                  <p className="text-lg font-bold text-[#194611] mt-0.5">
-                    {detailSnapshot.score.toFixed(1)}%
-                  </p>
-                </div>
-                <div className="rounded-lg bg-gray-50 border border-gray-100 p-3">
-                  <p className="text-[11px] uppercase font-semibold text-gray-500">
-                    Competency Level
-                  </p>
-                  <p className="text-sm font-semibold text-gray-900 mt-1 capitalize">
-                    {detailSnapshot.competency_level?.replace(/[_-]+/g, " ") || "—"}
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-2 rounded-lg border border-gray-100 p-3.5 text-xs">
-                <div className="flex justify-between gap-2">
-                  <span className="text-gray-500">Thematic Area</span>
-                  <span className="font-medium text-gray-900">
-                    {detailSnapshot.thematicAreaName ||
-                      (detailSnapshot.thematic_area_id !== null
-                        ? `Thematic Area #${detailSnapshot.thematic_area_id}`
-                        : "General")}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-gray-500">Mentorship Cycle</span>
-                  <span className="font-medium text-gray-900">
-                    {detailSnapshot.cycleName || `Cycle #${detailSnapshot.cycle_id}`}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-gray-500">Facility</span>
-                  <span className="font-medium text-gray-900">
-                    {detailSnapshot.facilityName || `Facility #${detailSnapshot.facility_id}`}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-gray-500">Recorded At</span>
-                  <span className="font-medium text-gray-900">
-                    {formatDateTime(detailSnapshot.recorded_at)}
-                  </span>
-                </div>
-              </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead>
+                  <tr className="border-b border-gray-200 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                    <th className="py-3 px-3">Module</th>
+                    <th className="py-3 px-3">Thematic Area</th>
+                    <th className="py-3 px-3">Resources</th>
+                    <th className="py-3 px-3">Progress</th>
+                    <th className="py-3 px-3">Status</th>
+                    <th className="py-3 px-3">Completed At</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {filteredModules.map((mod) => (
+                    <tr key={mod.moduleId} className="hover:bg-gray-50/70 transition">
+                      <td className="py-3 px-3 font-medium text-gray-900">
+                        <Link
+                          href={`/learning/modules/${mod.moduleId}`}
+                          className="hover:text-[#194611] hover:underline"
+                        >
+                          {mod.title}
+                        </Link>
+                      </td>
+                      <td className="py-3 px-3 text-xs text-gray-600">{mod.thematicAreaName}</td>
+                      <td className="py-3 px-3 text-xs text-gray-700">
+                        {mod.completedResources} / {mod.totalResources}
+                      </td>
+                      <td className="py-3 px-3">
+                        <div className="flex items-center gap-2 min-w-[110px]">
+                          <div className="h-2 w-16 rounded-full bg-gray-200 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-[#194611]"
+                              style={{ width: `${mod.completionPercentage}%` }}
+                            />
+                          </div>
+                          <span className="font-bold text-[#194611] text-xs">
+                            {mod.completionPercentage}%
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-3 px-3">
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "text-[10px] capitalize",
+                            statusBadgeStyle(mod.status, mod.completed)
+                          )}
+                        >
+                          {mod.completed ? "Completed" : mod.status.replace(/[_-]+/g, " ")}
+                        </Badge>
+                      </td>
+                      <td className="py-3 px-3 text-xs text-gray-600 whitespace-nowrap">
+                        {formatDateTime(mod.completedAt)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          ) : null}
-
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setIsDetailOpen(false)}
-              className="cursor-pointer"
-            >
-              Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Admin Create Snapshot Modal (POST /api/v1/progress/knowledge-snapshots) */}
-      {data.isAdminScope && (
-        <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-          <DialogContent className="bg-white sm:max-w-lg rounded-2xl">
-            <DialogHeader>
-              <DialogTitle className="text-lg font-bold text-[#194611]">
-                Record Knowledge-Score Snapshot
-              </DialogTitle>
-              <DialogDescription>
-                Create a new competency score snapshot for a mentee in an active cycle.
-              </DialogDescription>
-            </DialogHeader>
-
-            <form onSubmit={handleCreateSnapshot} className="space-y-4 pt-2">
-              {createError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
-                  {createError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-gray-700">Mentee *</Label>
-                  <select
-                    value={formMenteeId}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setFormMenteeId(val);
-                      const chosen = data.menteeOptions.find((m) => String(m.id) === val);
-                      if (chosen?.facility_id) {
-                        setFormFacilityId(String(chosen.facility_id));
-                      }
-                    }}
-                    required
-                    className="h-9 w-full rounded-md border border-gray-200 bg-white px-2.5 text-xs"
-                  >
-                    <option value="">Select mentee...</option>
-                    {data.menteeOptions.map((m) => (
-                      <option key={m.id} value={String(m.id)}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-gray-700">Facility *</Label>
-                  <select
-                    value={formFacilityId}
-                    onChange={(e) => setFormFacilityId(e.target.value)}
-                    required
-                    className="h-9 w-full rounded-md border border-gray-200 bg-white px-2.5 text-xs"
-                  >
-                    <option value="">Select facility...</option>
-                    {data.facilityOptions.map((f) => (
-                      <option key={f.id} value={String(f.id)}>
-                        {f.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-gray-700">Mentorship Cycle *</Label>
-                  <select
-                    value={formCycleId}
-                    onChange={(e) => setFormCycleId(e.target.value)}
-                    required
-                    className="h-9 w-full rounded-md border border-gray-200 bg-white px-2.5 text-xs"
-                  >
-                    <option value="">Select cycle...</option>
-                    {data.cycleOptions.map((c) => (
-                      <option key={c.id} value={String(c.id)}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-gray-700">Thematic Area</Label>
-                  <select
-                    value={formAreaId}
-                    onChange={(e) => setFormAreaId(e.target.value)}
-                    className="h-9 w-full rounded-md border border-gray-200 bg-white px-2.5 text-xs"
-                  >
-                    <option value="">General / Unspecified</option>
-                    {data.thematicAreaOptions.map((a) => (
-                      <option key={a.id} value={String(a.id)}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-gray-700">Score (0–100) *</Label>
-                  <Input
-                    type="number"
-                    min={0}
-                    max={100}
-                    step="0.1"
-                    value={formScore}
-                    onChange={(e) => setFormScore(e.target.value)}
-                    placeholder="e.g. 85.5"
-                    required
-                    className="h-9 text-xs"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-gray-700">Competency Level</Label>
-                  <select
-                    value={formLevel}
-                    onChange={(e) => setFormLevel(e.target.value)}
-                    className="h-9 w-full rounded-md border border-gray-200 bg-white px-2.5 text-xs"
-                  >
-                    <option value="">Auto / None</option>
-                    <option value="beginner">Beginner</option>
-                    <option value="intermediate">Intermediate</option>
-                    <option value="proficient">Proficient</option>
-                    <option value="advanced">Advanced</option>
-                  </select>
-                </div>
-              </div>
-
-              <DialogFooter className="pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setIsCreateOpen(false)}
-                  className="cursor-pointer"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={isCreating}
-                  className="bg-[#194611] hover:bg-[#13360d] text-white cursor-pointer"
-                >
-                  {isCreating ? (
-                    <>
-                      <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
-                      Saving...
-                    </>
-                  ) : (
-                    "Save Snapshot"
-                  )}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
-      )}
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

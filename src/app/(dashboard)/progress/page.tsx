@@ -1,6 +1,8 @@
 import { ProgressView } from "@/components/Progress/ProgressView";
 import { getProgressPageData } from "@/services/progress.service";
 
+export const dynamic = "force-dynamic";
+
 export const metadata = {
   title: "Progress & Knowledge Tracking | Digital Midwife Mentoring Platform",
   description:

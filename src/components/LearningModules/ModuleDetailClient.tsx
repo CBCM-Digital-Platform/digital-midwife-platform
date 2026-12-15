@@ -40,10 +40,22 @@ import {
 import {
   archivePracticalChecklist,
   createPracticalChecklist,
+  getPracticalChecklistById,
   getPracticalChecklists,
   publishPracticalChecklist,
+  uploadChecklistReferenceFile,
   type PracticalChecklist,
 } from "@/services/practical-checklists.service";
+import {
+  getAssessmentById,
+  getAssessments,
+  parseAssessmentSummary,
+} from "@/services/mentor-assessments.service";
+import { getSessions } from "@/services/sessions.service";
+import { getAssignedMentors } from "@/services/mentee.service";
+import type { ClinicalSession } from "@/types/clinical-session";
+import type { AssignedMentor } from "@/types/mentee-dashboard";
+import type { MentorAssessment } from "@/types/mentor-assessment";
 import { getMyMentees } from "@/services/my-mentees.service";
 import type { MyMentee } from "@/types/my-mentee";
 import {
@@ -77,6 +89,7 @@ import {
   Download,
   ExternalLink,
   ShieldCheck,
+  Calendar,
   CheckCircle2,
   AlertCircle,
   AlertTriangle,
@@ -98,6 +111,7 @@ import {
   Pencil,
   Trash2,
   Lock,
+  MapPin,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ENDPOINTS } from "@/services/endpoints";
@@ -151,12 +165,14 @@ interface ModuleDetailClientProps {
   module: LearningModule;
   initialContents: ModuleContent[];
   userRole?: string;
+  initialGrantAccessMenteeId?: string;
 }
 
 export function ModuleDetailClient({
   module: initialModule,
   initialContents,
   userRole: propUserRole = "mentor",
+  initialGrantAccessMenteeId,
 }: ModuleDetailClientProps) {
   const router = useRouter();
 
@@ -189,9 +205,22 @@ export function ModuleDetailClient({
   const [publishingChecklistId, setPublishingChecklistId] = useState<number | null>(null);
 
   const refreshModuleChecklists = () => {
-    if (!isSuperAdmin || !currentModule?.thematicAreaId) return;
-    getPracticalChecklists({ thematic_area_id: Number(currentModule.thematicAreaId) })
-      .then((list) => setModuleChecklists(list))
+    if (!isSuperAdmin || !currentModule?.id) return;
+    getPracticalChecklists({
+      module_id: Number(currentModule.id),
+      thematic_area_id: currentModule.thematicAreaId
+        ? Number(currentModule.thematicAreaId)
+        : undefined,
+    })
+      .then((list) =>
+        setModuleChecklists(
+          list.filter(
+            (c) =>
+              !c.module_id ||
+              Number(c.module_id) === Number(currentModule.id)
+          )
+        )
+      )
       .catch(() => {
         // Ignore if checklist query is unavailable
       });
@@ -414,6 +443,23 @@ export function ModuleDetailClient({
   const [trainingConfirmed, setTrainingConfirmed] = useState(false);
   const [isTheoryLocked, setIsTheoryLocked] = useState(false);
   const [readyForPractical, setReadyForPractical] = useState(false);
+  const [menteeAssessments, setMenteeAssessments] = useState<MentorAssessment[]>([]);
+  const [menteeSessions, setMenteeSessions] = useState<ClinicalSession[]>([]);
+  const [menteeAreaChecklists, setMenteeAreaChecklists] = useState<PracticalChecklist[]>([]);
+  const [menteeMentors, setMenteeMentors] = useState<AssignedMentor[]>([]);
+  const [menteeDetailEntry, setMenteeDetailEntry] = useState<{
+    assessment: MentorAssessment;
+    summary: {
+      title: string;
+      courseName: string;
+      topic?: string | null;
+      deliveryMode?: string | null;
+      notes?: string | null;
+    };
+    linkedSession: ClinicalSession | null;
+  } | null>(null);
+  const [menteeDetailChecklist, setMenteeDetailChecklist] = useState<PracticalChecklist | null>(null);
+  const [isLoadingMenteeDetail, setIsLoadingMenteeDetail] = useState(false);
   const submittedPretestRef = useRef<{ examId: number; score: number } | null>(null);
   const submittedPostTestRef = useRef<{ examId: number; score: number } | null>(null);
 
@@ -430,11 +476,27 @@ export function ModuleDetailClient({
           ].filter((id): id is number => typeof id === "number" && id > 0)
         )
       );
-      const ctx = await getMenteeModuleFlowContext(currentModule.id, {
-        thematicAreaId: currentModule.thematicAreaId,
-        contentItems: contents,
-        knownExamIds: mergedKnownIds,
-      });
+      const [ctx, assessmentsList, sessionsList, checklistsList, mentorsList] = await Promise.all([
+        getMenteeModuleFlowContext(currentModule.id, {
+          thematicAreaId: currentModule.thematicAreaId,
+          contentItems: contents,
+          knownExamIds: mergedKnownIds,
+        }),
+        getAssessments().catch(() => [] as MentorAssessment[]),
+        getSessions(undefined, 100).catch(() => [] as ClinicalSession[]),
+        currentModule.thematicAreaId
+          ? getPracticalChecklists({
+              thematic_area_id: Number(currentModule.thematicAreaId),
+              status: "published",
+              limit: 100,
+            }).catch(() => [] as PracticalChecklist[])
+          : Promise.resolve([] as PracticalChecklist[]),
+        getAssignedMentors().catch(() => [] as AssignedMentor[]),
+      ]);
+      setMenteeAssessments(assessmentsList);
+      setMenteeSessions(sessionsList);
+      setMenteeAreaChecklists(checklistsList);
+      setMenteeMentors(mentorsList);
 
       const resolvedPretestScore =
         ctx.pretestScore ?? submittedPretestRef.current?.score ?? null;
@@ -505,7 +567,9 @@ export function ModuleDetailClient({
       setTrainingConfirmed(true);
       setFeedbackMessage({
         type: "success",
-        text: res.message || "Training completion confirmed. Your mentor has been notified and Post-Exam will unlock once approved.",
+        text:
+          res.message ||
+          "Module training completion confirmed. Your mentor has been notified to grant access to your next module or Post-Exam.",
       });
     } catch (err: unknown) {
       setFeedbackMessage({
@@ -610,7 +674,181 @@ export function ModuleDetailClient({
     );
   }, [contents, visibleContents, isMentee]);
 
-  const practicalTabBadgeCount = practicalAssessmentContents.length;
+  const assignedPracticalAssessments = useMemo(() => {
+    if (!isMentee) return [];
+    const currentModIdStr = String(currentModule.id);
+    const areaIdNum = Number(currentModule.thematicAreaId);
+    const normalizeTitle = (val?: string | null) =>
+      String(val ?? "")
+        .replace(/^\s*\[osce\]\s*/i, "")
+        .trim()
+        .toLowerCase();
+
+    const activeSessions = menteeSessions.filter(
+      (s) => s.status !== "cancelled" && s.status !== "no_show"
+    );
+
+    return menteeAssessments
+      .filter((a) => {
+        if (areaIdNum > 0 && a.thematicAreaId && Number(a.thematicAreaId) !== areaIdNum) {
+          return false;
+        }
+        const rawText = `${a.feedback ?? ""} ${a.instructions ?? ""}`;
+        const rawLower = rawText.toLowerCase();
+        const isPractical =
+          a.practicalScore !== null ||
+          rawLower.includes("[checklist #") ||
+          rawLower.includes("practical assessment");
+        if (!isPractical) return false;
+
+        const modMatch = rawText.match(/\[Module #(\d+)\]/i);
+        if (modMatch) {
+          return modMatch[1] === currentModIdStr;
+        }
+
+        const chkMatch = rawText.match(/\[Checklist #(\d+)\]/i);
+        if (chkMatch) {
+          const chkId = Number(chkMatch[1]);
+          const matchedChk = menteeAreaChecklists.find((c) => Number(c.id) === chkId);
+          if (matchedChk?.module_id && Number(matchedChk.module_id) > 0) {
+            return String(matchedChk.module_id) === currentModIdStr;
+          }
+          if (matchedChk && practicalAssessmentContents.length > 0) {
+            const chkTitle = normalizeTitle(matchedChk.title);
+            return practicalAssessmentContents.some((item) => {
+              const itemTitle = normalizeTitle(item.title);
+              return (
+                itemTitle === chkTitle ||
+                (chkTitle.length >= 5 &&
+                  (itemTitle.includes(chkTitle) || chkTitle.includes(itemTitle)))
+              );
+            });
+          }
+        }
+
+        if (practicalAssessmentContents.length > 0) {
+          const summary = parseAssessmentSummary(a);
+          const sTitle = normalizeTitle(summary.title);
+          return practicalAssessmentContents.some((item) => {
+            const itemTitle = normalizeTitle(item.title);
+            const itemDesc = String(item.description ?? "").toLowerCase();
+            return (
+              (sTitle && itemTitle === sTitle) ||
+              (sTitle.length >= 5 &&
+                (itemTitle.includes(sTitle) || sTitle.includes(itemTitle) || itemDesc.includes(sTitle)))
+            );
+          });
+        }
+
+        return true;
+      })
+      .map((assessment) => {
+        const summary = parseAssessmentSummary(assessment);
+        const cleanedNotes = summary.notes
+          ? summary.notes
+              .replace(/\[Checklist #\d+\]/gi, "")
+              .replace(/\[Module #\d+\]/gi, "")
+              .replace(/^\s*\|\s*|\s*\|\s*$/g, "")
+              .trim()
+          : "";
+        const idTag = `[assessment #${String(assessment.id).toLowerCase()}]`;
+        const linkedSession =
+          activeSessions.find(
+            (s) =>
+              String(s.preparationNotes ?? "").toLowerCase().includes(idTag) ||
+              String(s.sessionGoals ?? "").toLowerCase().includes(idTag)
+          ) ?? null;
+        return {
+          assessment,
+          summary: {
+            ...summary,
+            notes: cleanedNotes || undefined,
+          },
+          linkedSession,
+        };
+      });
+  }, [
+    isMentee,
+    menteeAssessments,
+    menteeSessions,
+    menteeAreaChecklists,
+    practicalAssessmentContents,
+    currentModule.id,
+    currentModule.thematicAreaId,
+  ]);
+
+  const handleOpenMenteeAssessmentDetail = async (entry: {
+    assessment: MentorAssessment;
+    summary: {
+      title: string;
+      courseName: string;
+      topic?: string | null;
+      deliveryMode?: string | null;
+      notes?: string | null;
+    };
+    linkedSession: ClinicalSession | null;
+  }) => {
+    setMenteeDetailEntry(entry);
+    setMenteeDetailChecklist(null);
+    setIsLoadingMenteeDetail(true);
+
+    const rawText = `${entry.assessment.feedback ?? ""} ${entry.assessment.instructions ?? ""}`;
+    const chkMatch = rawText.match(/\[Checklist #(\d+)\]/i);
+    const checklistId = chkMatch ? Number(chkMatch[1]) : null;
+    const localMatchedChecklist =
+      (checklistId
+        ? menteeAreaChecklists.find((c) => Number(c.id) === checklistId)
+        : null) ??
+      menteeAreaChecklists.find(
+        (c) =>
+          c.title.trim().toLowerCase() === entry.summary.title.trim().toLowerCase()
+      ) ??
+      null;
+
+    if (localMatchedChecklist) {
+      setMenteeDetailChecklist(localMatchedChecklist);
+    }
+
+    try {
+      const [freshAssessment, detailedChecklist] = await Promise.all([
+        getAssessmentById(entry.assessment.id).catch(() => null),
+        checklistId
+          ? getPracticalChecklistById(checklistId).catch(() => null)
+          : localMatchedChecklist?.id
+            ? getPracticalChecklistById(localMatchedChecklist.id).catch(() => null)
+            : Promise.resolve(null),
+      ]);
+      if (freshAssessment) {
+        const freshSummary = parseAssessmentSummary(freshAssessment);
+        const cleanedNotes = freshSummary.notes
+          ? freshSummary.notes
+              .replace(/\[Checklist #\d+\]/gi, "")
+              .replace(/\[Module #\d+\]/gi, "")
+              .replace(/^\s*\|\s*|\s*\|\s*$/g, "")
+              .trim()
+          : "";
+        setMenteeDetailEntry({
+          assessment: freshAssessment,
+          summary: {
+            ...freshSummary,
+            notes: cleanedNotes || entry.summary.notes,
+          },
+          linkedSession: entry.linkedSession,
+        });
+      }
+      if (detailedChecklist) {
+        setMenteeDetailChecklist(detailedChecklist);
+      }
+    } finally {
+      setIsLoadingMenteeDetail(false);
+    }
+  };
+
+  const practicalTabBadgeCount = isMentee
+    ? assignedPracticalAssessments.length
+    : isSuperAdmin
+      ? Math.max(moduleChecklists.length, practicalAssessmentContents.length)
+      : practicalAssessmentContents.length;
 
   // 4. Sequential Gating Logic per item (Participant Manual stays unlocked throughout the course)
   const isItemGated = (item: ModuleContent) => {
@@ -713,18 +951,62 @@ export function ModuleDetailClient({
   const [isLoadingModuleAccess, setIsLoadingModuleAccess] = useState(false);
   const [isSavingModuleAccess, setIsSavingModuleAccess] = useState(false);
   const [revokingMenteeId, setRevokingMenteeId] = useState<string | null>(null);
+  const [hasLoadedMentorAccessData, setHasLoadedMentorAccessData] = useState(false);
+  const hasAutoOpenedGrantModal = useRef(false);
 
   useEffect(() => {
-    if (isMentor) {
-      setIsLoadingMentees(true);
+    if (!isMentor) return;
+    let isActive = true;
+    setHasLoadedMentorAccessData(false);
+    setIsLoadingMentees(true);
+    Promise.all([
       getMyMentees()
-        .then((data) => setMyMentees(data || []))
-        .catch(() => setMyMentees([]))
-        .finally(() => setIsLoadingMentees(false));
-      void loadModuleGrantedMentees();
-    }
+        .then((data) => {
+          if (isActive) setMyMentees(data || []);
+        })
+        .catch(() => {
+          if (isActive) setMyMentees([]);
+        })
+        .finally(() => {
+          if (isActive) setIsLoadingMentees(false);
+        }),
+      loadModuleGrantedMentees(),
+    ]).finally(() => {
+      if (isActive) setHasLoadedMentorAccessData(true);
+    });
+    return () => {
+      isActive = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isMentor, currentModule.id]);
+
+  useEffect(() => {
+    if (
+      !isMentor ||
+      !initialGrantAccessMenteeId ||
+      !hasLoadedMentorAccessData ||
+      hasAutoOpenedGrantModal.current
+    ) {
+      return;
+    }
+    hasAutoOpenedGrantModal.current = true;
+    setIsModuleAccessModalOpen(true);
+    const matchingMentee = myMentees.find(
+      (m) => String(m.id) === String(initialGrantAccessMenteeId)
+    );
+    if (
+      matchingMentee &&
+      !moduleGrantedMenteeIds.has(String(matchingMentee.id))
+    ) {
+      setSelectedAccessMenteeIds([matchingMentee.id]);
+    }
+  }, [
+    isMentor,
+    initialGrantAccessMenteeId,
+    hasLoadedMentorAccessData,
+    myMentees,
+    moduleGrantedMenteeIds,
+  ]);
 
   const loadModuleGrantedMentees = async () => {
     setIsLoadingModuleAccess(true);
@@ -1093,54 +1375,34 @@ export function ModuleDetailClient({
       setMaterialModalError(null);
 
       try {
-        const checklistLines = [
-          `Clinical Procedure: ${effectiveProcedure}`,
-          `Total Observation Steps: ${validItems.length} (${validItems.filter((i) => i.is_critical).length} Critical)`,
-          ...validItems.map(
-            (item, idx) =>
-              `${idx + 1}. ${item.item_text} [${item.is_critical ? "CRITICAL - " : ""}${item.weight || 10} pts]`
-          ),
-        ];
-        const osceFile = newMaterialFile || createDocumentPdfFile(`OSCE_${effectiveProcedure}`, checklistLines);
+        const referenceFileId = newMaterialFile
+          ? await uploadChecklistReferenceFile(newMaterialFile)
+          : undefined;
 
-        // 1. Create & publish practical checklist on backend
-        await createPracticalChecklist({
-          thematic_area_id: Number(currentModule.thematicAreaId) || 1,
-          procedure: effectiveProcedure,
-          title: newMaterialTitle.trim(),
-          description: newMaterialDesc.trim() || undefined,
-          items: validItems.map((item) => ({
-            item_text: item.item_text.trim(),
-            is_required: true,
-            is_critical: item.is_critical,
-          })),
-        });
+        const createdChecklist = await createPracticalChecklist(
+          {
+            thematic_area_id: Number(currentModule.thematicAreaId) || 1,
+            module_id: Number(currentModule.id),
+            procedure: effectiveProcedure,
+            title: newMaterialTitle.trim(),
+            description: newMaterialDesc.trim() || undefined,
+            reference_file_id: referenceFileId,
+            items: validItems.map((item) => ({
+              item_text: item.item_text.trim(),
+              is_required: true,
+              is_critical: item.is_critical,
+            })),
+          },
+          { autoPublish: newMaterialIsPublished }
+        );
         refreshModuleChecklists();
 
-        // 2. Add as module content
-        const res = await addContent(currentModule.id, {
-          title: newMaterialTitle.trim(),
-          type: "document",
-          file: osceFile,
-          description: `OSCE Practical Checklist: ${effectiveProcedure}. ${newMaterialDesc.trim()}`,
-          category: "PRACTICAL_ASSESSMENT",
-          thematicAreaId: currentModule.thematicAreaId,
-          isRequired: false,
-          isPublished: newMaterialIsPublished,
-          isAuthorized: newMaterialIsAuthorized,
+        if (closeAfterSave) setIsAddMaterialOpen(false);
+        resetAddMaterialFields();
+        setFeedbackMessage({
+          type: "success",
+          text: `Practical Assessment "${createdChecklist.title}" created successfully!`,
         });
-
-        if (res.success && res.content) {
-          setContents((prev) => [...prev, res.content]);
-          if (closeAfterSave) setIsAddMaterialOpen(false);
-          resetAddMaterialFields();
-          setFeedbackMessage({
-            type: "success",
-            text: `Practical Assessment "${newMaterialTitle}" and OSCE checklist created successfully!`,
-          });
-        } else {
-          throw new Error(res.message || "Failed to attach practical assessment to module.");
-        }
       } catch (err: any) {
         setMaterialModalError(err?.message || "An error occurred while saving the practical assessment.");
       } finally {
@@ -1615,19 +1877,6 @@ export function ModuleDetailClient({
                 </Button>
               </>
             )}
-
-            {isMentee && (
-              <Link
-                href="/assessments"
-                className={cn(
-                  buttonVariants(),
-                  "bg-[#194611] hover:bg-[#13360d] text-white shadow-2xs font-semibold h-9 px-3.5 text-xs cursor-pointer"
-                )}
-              >
-                <Award className="w-4 h-4 mr-1.5" />
-                Request Assessment
-              </Link>
-            )}
           </div>
         </div>
 
@@ -1744,13 +1993,6 @@ export function ModuleDetailClient({
                   <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-rose-100 text-rose-800 font-semibold">
                     {practicalTabBadgeCount}
                   </span>
-                </TabsTrigger>
-              )}
-
-              {isMentee && (
-                <TabsTrigger value="competencies" className="gap-2 px-5 text-xs font-semibold cursor-pointer">
-                  <Award className="w-3.5 h-3.5" />
-                  <span>Clinical Competencies</span>
                 </TabsTrigger>
               )}
             </TabsList>
@@ -1886,95 +2128,278 @@ export function ModuleDetailClient({
               )}
             </div>
 
-            {isMentee && (
-              <div
-                className={cn(
-                  "rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3",
-                  readyForPractical || menteeStage === 4
-                    ? "border-emerald-200 bg-emerald-50/70"
-                    : "border-amber-200 bg-amber-50/60"
-                )}
-              >
+            {isMentee && menteeStage < 4 && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <p className="text-xs font-bold text-gray-900 flex items-center gap-1.5">
-                    {readyForPractical || menteeStage === 4 ? (
-                      <>
-                        <CheckCircle2 className="w-4 h-4 text-[#194611]" />
-                        Ready for Mentor Observation
-                      </>
-                    ) : (
-                      <>
-                        <Lock className="w-4 h-4 text-amber-800" />
-                        Locked until Theory Complete
-                      </>
-                    )}
+                    <Lock className="w-4 h-4 text-amber-800" />
+                    Locked until Theory Complete
                   </p>
                   <p className="text-xs text-gray-600">
-                    {readyForPractical || menteeStage === 4
-                      ? "Your course Post-Exam is complete. Your mentor can evaluate this module's practical assessment checklist in person or virtually."
-                      : "Complete all modules in this Thematic Area and submit the Post-Exam on the course page to unlock Practical Assessment observation."}
+                    Complete all modules in this Thematic Area and submit the Post-Exam on the course page before practical observation.
                   </p>
                 </div>
-                {menteeStage < 4 && (
-                  <Link
-                    href={courseBackHref}
-                    className={cn(
-                      buttonVariants({ variant: "outline", size: "sm" }),
-                      "border-amber-300 text-amber-900 bg-white hover:bg-amber-50 text-xs shrink-0"
-                    )}
-                  >
-                    Course Stepper
-                  </Link>
-                )}
+                <Link
+                  href={courseBackHref}
+                  className={cn(
+                    buttonVariants({ variant: "outline", size: "sm" }),
+                    "border-amber-300 text-amber-900 bg-white hover:bg-amber-50 text-xs shrink-0"
+                  )}
+                >
+                  Course Stepper
+                </Link>
               </div>
             )}
 
-            {isSuperAdmin && moduleChecklists.some((c) => String(c.status).toLowerCase() === "draft") && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-2.5">
-                <div>
-                  <p className="text-xs font-bold text-amber-900">
-                    Unpublished Practical Assessment Checklists (Drafts)
-                  </p>
-                  <p className="text-[11px] text-amber-800">
-                    Mentors only see published practical checklists in assessments. Publish any draft below so it appears for mentors.
-                  </p>
-                </div>
-                <div className="space-y-2">
-                  {moduleChecklists
-                    .filter((c) => String(c.status).toLowerCase() === "draft")
-                    .map((draft) => (
+            {isSuperAdmin && moduleChecklists.length > 0 && (
+              <div className="space-y-2.5">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                  Module Practical Checklists ({moduleChecklists.length})
+                </h4>
+                <div className="divide-y divide-gray-100 rounded-xl border border-gray-200 bg-white">
+                  {moduleChecklists.map((chk) => {
+                    const isDraft = String(chk.status).toLowerCase() === "draft";
+                    const isArchived = String(chk.status).toLowerCase() === "archived";
+                    return (
                       <div
-                        key={draft.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs"
+                        key={chk.id}
+                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                       >
-                        <div className="min-w-0">
-                          <span className="font-semibold text-gray-900">{draft.title}</span>
-                          {draft.procedure && (
-                            <span className="ml-2 text-gray-500">({draft.procedure})</span>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-gray-900">{chk.title}</span>
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                "text-[10px]",
+                                isDraft
+                                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                                  : isArchived
+                                    ? "bg-gray-100 text-gray-600 border-gray-200"
+                                    : "bg-emerald-50 text-[#194611] border-emerald-200"
+                              )}
+                            >
+                              {isDraft ? "Draft" : isArchived ? "Archived" : "Published"}
+                            </Badge>
+                            {chk.procedure && (
+                              <Badge variant="outline" className="text-[10px] text-gray-600 bg-gray-50">
+                                {chk.procedure}
+                              </Badge>
+                            )}
+                          </div>
+                          {chk.description && (
+                            <p className="text-xs text-gray-600 line-clamp-2">{chk.description}</p>
                           )}
                         </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={publishingChecklistId === draft.id}
-                          onClick={() => handlePublishDraftChecklist(draft.id)}
-                          className="h-7 bg-[#194611] hover:bg-[#13360d] text-white text-[11px] font-semibold cursor-pointer"
-                        >
-                          {publishingChecklistId === draft.id ? "Publishing..." : "Publish for Mentors"}
-                        </Button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {chk.reference_file_id && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                void openResourceInNewTab(chk.id, chk.reference_file_id ?? undefined)
+                              }
+                              className="h-7 text-[11px] font-semibold cursor-pointer"
+                            >
+                              <ExternalLink className="w-3 h-3 mr-1" />
+                              Reference File
+                            </Button>
+                          )}
+                          {isDraft && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={publishingChecklistId === chk.id}
+                              onClick={() => handlePublishDraftChecklist(chk.id)}
+                              className="h-7 bg-[#194611] hover:bg-[#13360d] text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              {publishingChecklistId === chk.id ? "Publishing..." : "Publish for Mentors"}
+                            </Button>
+                          )}
+                          {!isArchived && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                archivePracticalChecklist(chk.id)
+                                  .then(() => refreshModuleChecklists())
+                                  .catch(() => undefined)
+                              }
+                              className="h-7 text-[11px] text-red-600 border-red-200 hover:bg-red-50 cursor-pointer"
+                            >
+                              Archive
+                            </Button>
+                          )}
+                        </div>
                       </div>
-                    ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            {practicalAssessmentContents.length > 0 ? (
+            {isMentee && assignedPracticalAssessments.length > 0 && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                    Assigned Assessments ({assignedPracticalAssessments.length})
+                  </h4>
+                </div>
+                <div className="space-y-3">
+                  {assignedPracticalAssessments.map(({ assessment, summary, linkedSession }) => {
+                    const isEvaluated =
+                      assessment.practicalScore !== null ||
+                      assessment.status === "FINALIZED" ||
+                      assessment.status === "REVIEWED" ||
+                      assessment.status === "PASS";
+                    const mentorDisplayName =
+                      assessment.mentorName ||
+                      linkedSession?.mentorName ||
+                      menteeMentors[0]?.name ||
+                      "";
+                    const modeLabel =
+                      summary.deliveryMode ||
+                      (linkedSession?.mode === "virtual" ? "Virtual" : "In-Person");
+                    const scheduledDate = linkedSession?.scheduledAt
+                      ? new Date(linkedSession.scheduledAt)
+                      : null;
+                    const formattedSchedule =
+                      scheduledDate && !Number.isNaN(scheduledDate.getTime())
+                        ? scheduledDate.toLocaleString("en-US", {
+                            month: "short",
+                            day: "numeric",
+                            year: "numeric",
+                            hour: "numeric",
+                            minute: "2-digit",
+                          })
+                        : null;
+
+                    return (
+                      <div
+                        key={assessment.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() =>
+                          void handleOpenMenteeAssessmentDetail({
+                            assessment,
+                            summary,
+                            linkedSession,
+                          })
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            void handleOpenMenteeAssessmentDetail({
+                              assessment,
+                              summary,
+                              linkedSession,
+                            });
+                          }
+                        }}
+                        className="rounded-xl border border-gray-200 bg-gray-50/60 p-4 space-y-3 hover:border-[#194611] hover:bg-emerald-50/20 hover:shadow-xs transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#194611]/30"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-gray-900">
+                                {summary.title}
+                              </span>
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] bg-white text-gray-700 border-gray-200"
+                              >
+                                {modeLabel}
+                              </Badge>
+                            </div>
+                            {summary.topic && (
+                              <p className="text-xs text-gray-600">
+                                Topic: <span className="font-medium">{summary.topic}</span>
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="shrink-0">
+                            {isEvaluated ? (
+                              <Badge className="bg-emerald-100 text-[#194611] border border-emerald-200 text-xs">
+                                <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                                Evaluated
+                                {assessment.practicalScore !== null &&
+                                assessment.practicalScore !== undefined
+                                  ? ` (${Math.round(assessment.practicalScore)}%)`
+                                  : ""}
+                              </Badge>
+                            ) : linkedSession ? (
+                              <Badge className="bg-blue-50 text-blue-800 border border-blue-200 text-xs">
+                                <Calendar className="w-3.5 h-3.5 mr-1" />
+                                Scheduled
+                              </Badge>
+                            ) : (
+                              <Badge className="bg-amber-50 text-amber-800 border border-amber-200 text-xs">
+                                {mentorDisplayName ? `Assigned by ${mentorDisplayName}` : "Assigned"}
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+
+                        {linkedSession && (
+                          <div className="rounded-lg border border-gray-200 bg-white px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex flex-wrap items-center gap-3 text-gray-700">
+                              {formattedSchedule && (
+                                <span className="inline-flex items-center gap-1.5 font-medium">
+                                  <Calendar className="w-3.5 h-3.5 text-[#194611]" />
+                                  {formattedSchedule}
+                                </span>
+                              )}
+                              {linkedSession.clinicalSetting && (
+                                <span className="inline-flex items-center gap-1.5 text-gray-600">
+                                  <MapPin className="w-3.5 h-3.5 text-gray-400" />
+                                  {linkedSession.clinicalSetting}
+                                </span>
+                              )}
+                            </div>
+                            <Link
+                              href="/mentee/sessions"
+                              onClick={(e) => e.stopPropagation()}
+                              className="font-semibold text-[#194611] hover:underline shrink-0"
+                            >
+                              View Session →
+                            </Link>
+                          </div>
+                        )}
+
+                        {summary.notes && (
+                          <p className="text-xs text-gray-600 bg-white rounded-lg border border-gray-100 px-3 py-2">
+                            {summary.notes}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]">
+                          <span className="text-gray-500">
+                            {assessment.date ? `Assigned: ${assessment.date}` : "Clinical Practical Assessment"}
+                          </span>
+                          <span className="font-semibold text-[#194611]">
+                            Assessment Detail →
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {!isMentee && practicalAssessmentContents.length > 0 ? (
               <div className="divide-y divide-gray-100">
                 {practicalAssessmentContents.map((item: ModuleContent, index: number) =>
                   renderContentItemRow(item, index)
                 )}
               </div>
-            ) : (
+            ) : ((!isMentee &&
+                practicalAssessmentContents.length === 0 &&
+                (!isSuperAdmin || moduleChecklists.length === 0)) ||
+                (isMentee && assignedPracticalAssessments.length === 0)) ? (
               <div className="text-center py-12 border-2 border-dashed border-gray-200 rounded-xl space-y-3">
                 <ClipboardCheck className="w-8 h-8 text-rose-300 mx-auto" />
                 <h4 className="text-sm font-semibold text-gray-700">
@@ -2001,81 +2426,9 @@ export function ModuleDetailClient({
                   </Button>
                 )}
               </div>
-            )}
+            ) : null}
           </div>
         </TabsContent>
-        )}
-
-        {/* Mentee Clinical Competencies Tab */}
-        {isMentee && (
-          <TabsContent value="competencies" className="space-y-6">
-            <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs space-y-6">
-              <div>
-                <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
-                  <Award className="w-4 h-4 text-[#194611]" />
-                  Required Clinical Competencies
-                </h3>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Procedural competencies and clinical skills you must demonstrate to your mentor for this module.
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                {[
-                  {
-                    title: "Aseptic Field Preparation & Infection Prevention",
-                    desc: "Hand hygiene, sterile drape placement, and contaminated sharps management.",
-                    ready: menteeProgressPercent >= 50,
-                  },
-                  {
-                    title: "Active Management of Third Stage of Labor (AMTSL)",
-                    desc: "Controlled cord traction, immediate oxytocin administration, and uterine massage.",
-                    ready: menteeProgressPercent >= 75,
-                  },
-                  {
-                    title: "Emergency Obstetric Complication Response",
-                    desc: "Staging post-partum hemorrhage, bimanual compression, and shock protocols.",
-                    ready: menteeProgressPercent === 100,
-                  },
-                ].map((comp, i) => (
-                  <div
-                    key={i}
-                    className="p-4 rounded-xl border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-gray-50/50 transition"
-                  >
-                    <div>
-                      <h4 className="text-sm font-bold text-gray-900">{comp.title}</h4>
-                      <p className="text-xs text-gray-500 mt-0.5">{comp.desc}</p>
-                    </div>
-
-                    <div>
-                      {comp.ready ? (
-                        <Badge className="bg-emerald-100 text-[#194611] border-emerald-200 text-xs">
-                          Ready for Preceptor Evaluation
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" className="text-gray-500 border-gray-200 text-xs">
-                          Complete Learning Materials First
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="pt-2 flex justify-end">
-                <Link
-                  href="/assessments"
-                  className={cn(
-                    buttonVariants(),
-                    "bg-[#194611] hover:bg-[#13360d] text-white shadow-2xs font-semibold h-9 px-4 text-xs cursor-pointer"
-                  )}
-                >
-                  <Award className="w-3.5 h-3.5 mr-1.5" />
-                  View Assessment Schedule
-                </Link>
-              </div>
-            </div>
-          </TabsContent>
         )}
           </Tabs>
         </div>
@@ -3250,6 +3603,264 @@ export function ModuleDetailClient({
                 Yes, Remove
               </Button>
             </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Mentee Practical Assessment Details Dialog */}
+      {isMentee && (
+        <Dialog
+          open={Boolean(menteeDetailEntry)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setMenteeDetailEntry(null);
+              setMenteeDetailChecklist(null);
+            }
+          }}
+        >
+          <DialogContent className="w-[95vw] max-w-2xl sm:max-w-2xl bg-white p-6 rounded-2xl shadow-xl max-h-[90vh] overflow-y-auto">
+            {menteeDetailEntry && (() => {
+              const { assessment, summary, linkedSession } = menteeDetailEntry;
+              const isEvaluated =
+                assessment.practicalScore !== null ||
+                assessment.status === "FINALIZED" ||
+                assessment.status === "REVIEWED" ||
+                assessment.status === "PASS";
+              const modeLabel =
+                summary.deliveryMode ||
+                (linkedSession?.mode === "virtual" ? "Virtual" : "In-Person");
+              const cleanedInstructions = assessment.instructions
+                ? assessment.instructions
+                    .replace(/\[Checklist #\d+\]/gi, "")
+                    .replace(/\[Module #\d+\]/gi, "")
+                    .trim()
+                : "";
+              const hasRawSummaryOnly =
+                cleanedInstructions.toLowerCase().startsWith("practical assessment:") &&
+                cleanedInstructions.includes("|");
+              const instructionText =
+                menteeDetailChecklist?.description?.trim() ||
+                (!hasRawSummaryOnly ? cleanedInstructions : "") ||
+                practicalAssessmentContents
+                  .find((c) => c.description && !c.description.startsWith("OSCE Practical Checklist:"))
+                  ?.description?.trim() ||
+                "";
+
+              const cleanedSessionNotes = linkedSession?.preparationNotes
+                ? linkedSession.preparationNotes
+                    .replace(/\[Assessment #\d+\]/gi, "")
+                    .trim()
+                : "";
+
+              const scheduledDate = linkedSession?.scheduledAt
+                ? new Date(linkedSession.scheduledAt)
+                : null;
+              const formattedSchedule =
+                scheduledDate && !Number.isNaN(scheduledDate.getTime())
+                  ? scheduledDate.toLocaleString("en-US", {
+                      weekday: "short",
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })
+                  : null;
+
+              const rawFeedback = assessment.feedback?.trim() || "";
+              const feedbackIsOnlyStructuredTag =
+                rawFeedback.toLowerCase().startsWith("practical assessment:") &&
+                rawFeedback.includes("|");
+
+              const mentorDisplayName =
+                assessment.mentorName ||
+                linkedSession?.mentorName ||
+                menteeMentors[0]?.name ||
+                "";
+
+              return (
+                <>
+                  <DialogHeader className="pb-3 border-b border-gray-100">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        variant="outline"
+                        className="text-[10px] bg-emerald-50 text-[#194611] border-emerald-200"
+                      >
+                        {modeLabel}
+                      </Badge>
+                      {isEvaluated ? (
+                        <Badge className="bg-emerald-100 text-[#194611] border border-emerald-200 text-[10px]">
+                          Evaluated
+                          {assessment.practicalScore !== null &&
+                          assessment.practicalScore !== undefined
+                            ? ` (${Math.round(assessment.practicalScore)}%)`
+                            : ""}
+                        </Badge>
+                      ) : linkedSession ? (
+                        <Badge className="bg-blue-50 text-blue-800 border border-blue-200 text-[10px]">
+                          Scheduled
+                        </Badge>
+                      ) : (
+                        <Badge className="bg-amber-50 text-amber-800 border border-amber-200 text-[10px]">
+                          {mentorDisplayName
+                            ? `Assigned by ${mentorDisplayName}`
+                            : "Assigned"}
+                        </Badge>
+                      )}
+                      {assessment.date && (
+                        <span className="text-[11px] text-gray-400">
+                          Assigned {assessment.date}
+                        </span>
+                      )}
+                    </div>
+                    <DialogTitle className="text-lg font-bold text-[#194611] pt-1">
+                      {summary.title}
+                    </DialogTitle>
+                    <DialogDescription className="text-xs text-gray-600">
+                      {summary.courseName}
+                      {summary.topic ? ` · Topic: ${summary.topic}` : ""}
+                    </DialogDescription>
+                  </DialogHeader>
+
+                  <div className="py-3 space-y-4 text-xs">
+                    {isLoadingMenteeDetail && (
+                      <div className="flex items-center gap-2 text-gray-500">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#194611]" />
+                        <span>Loading latest assessment details...</span>
+                      </div>
+                    )}
+
+                    {/* Instructions & Mentor Notes */}
+                    <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-4 space-y-2">
+                      <h4 className="font-bold text-gray-900 flex items-center gap-1.5">
+                        <FileText className="w-3.5 h-3.5 text-[#194611]" />
+                        Assessment Instructions &amp; Scope
+                      </h4>
+                      {instructionText ? (
+                        <p className="text-gray-700 leading-relaxed whitespace-pre-line">
+                          {instructionText}
+                        </p>
+                      ) : (
+                        <p className="text-gray-500 italic">
+                          Follow your mentor&apos;s clinical observation instructions and national midwifery guidelines during your practical evaluation.
+                        </p>
+                      )}
+                      {summary.notes && (
+                        <div className="pt-2 border-t border-gray-200/80">
+                          <span className="font-semibold text-gray-800">Mentor Note: </span>
+                          <span className="text-gray-700">{summary.notes}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Schedule & Encounter Details */}
+                    <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="font-bold text-gray-900 flex items-center gap-1.5">
+                          <Calendar className="w-3.5 h-3.5 text-[#194611]" />
+                          Schedule &amp; Session Details
+                        </h4>
+                        {linkedSession && (
+                          <Link
+                            href="/mentee/sessions"
+                            className="font-semibold text-[#194611] hover:underline"
+                          >
+                            Open Sessions →
+                          </Link>
+                        )}
+                      </div>
+
+                      {linkedSession ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-gray-700">
+                          {formattedSchedule && (
+                            <div>
+                              <span className="text-gray-500 block text-[11px]">Date &amp; Time</span>
+                              <span className="font-semibold text-gray-900">{formattedSchedule}</span>
+                            </div>
+                          )}
+                          <div>
+                            <span className="text-gray-500 block text-[11px]">Duration &amp; Mode</span>
+                            <span className="font-semibold text-gray-900">
+                              {linkedSession.durationMinutes} min · {modeLabel}
+                            </span>
+                          </div>
+                          {linkedSession.clinicalSetting && (
+                            <div>
+                              <span className="text-gray-500 block text-[11px]">Clinical Setting / Room</span>
+                              <span className="font-semibold text-gray-900">{linkedSession.clinicalSetting}</span>
+                            </div>
+                          )}
+                          {linkedSession.mentorName && (
+                            <div>
+                              <span className="text-gray-500 block text-[11px]">Evaluating Mentor</span>
+                              <span className="font-semibold text-gray-900">{linkedSession.mentorName}</span>
+                            </div>
+                          )}
+                          {cleanedSessionNotes && (
+                            <div className="sm:col-span-2">
+                              <span className="text-gray-500 block text-[11px]">Preparation Notes</span>
+                              <span className="text-gray-700">{cleanedSessionNotes}</span>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-gray-500">
+                          No session time is scheduled yet. Check{" "}
+                          <Link href="/mentee/sessions" className="text-[#194611] font-semibold hover:underline">
+                            Sessions
+                          </Link>{" "}
+                          once your mentor sets a date.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Scores & Mentor Feedback (shown when evaluated) */}
+                    {(isEvaluated ||
+                      assessment.practicalScore !== null ||
+                      assessment.scorePct !== null ||
+                      (rawFeedback && !feedbackIsOnlyStructuredTag)) && (
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-2.5">
+                        <h4 className="font-bold text-[#194611] flex items-center gap-1.5">
+                          <Award className="w-3.5 h-3.5" />
+                          Evaluation Score &amp; Feedback
+                        </h4>
+                        <div className="flex flex-wrap gap-2">
+                          {assessment.practicalScore !== null &&
+                            assessment.practicalScore !== undefined && (
+                              <Badge className="bg-[#194611] text-white">
+                                Practical Score: {Math.round(assessment.practicalScore)}%
+                              </Badge>
+                            )}
+                          {assessment.scorePct !== null &&
+                            assessment.scorePct !== undefined && (
+                              <Badge variant="outline" className="bg-white text-[#194611] border-emerald-300 font-bold">
+                                Overall Score: {Math.round(assessment.scorePct)}%
+                              </Badge>
+                            )}
+                        </div>
+                        {rawFeedback && !feedbackIsOnlyStructuredTag && (
+                          <p className="text-gray-700 leading-relaxed">{rawFeedback}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <DialogFooter className="pt-3 border-t border-gray-100">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => {
+                        setMenteeDetailEntry(null);
+                        setMenteeDetailChecklist(null);
+                      }}
+                      className="bg-[#194611] hover:bg-[#13360d] text-white h-8 px-4 text-xs font-semibold cursor-pointer"
+                    >
+                      Close
+                    </Button>
+                  </DialogFooter>
+                </>
+              );
+            })()}
           </DialogContent>
         </Dialog>
       )}

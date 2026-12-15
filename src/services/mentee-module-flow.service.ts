@@ -443,12 +443,16 @@ export async function getMenteeModuleFlowContext(
 
   const [
     progressOutcome,
+    resourcesProgressOutcome,
     myResourcesOutcome,
     assessmentsOutcome,
     preExamOutcome,
     postExamOutcome,
   ] = await Promise.allSettled([
     apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_MODULE_PROGRESS(moduleId), {
+      params: cycleParams,
+    }),
+    apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_MODULE_RESOURCES_PROGRESS(moduleId), {
       params: cycleParams,
     }),
     apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_RESOURCES),
@@ -461,17 +465,36 @@ export async function getMenteeModuleFlowContext(
       : Promise.resolve(null),
   ]);
 
-  // Fallback to MY_MODULE_DETAIL if MY_MODULE_PROGRESS failed
+  // Fallback to MY_MODULE_RESOURCES_PROGRESS or MY_MODULE_DETAIL if MY_MODULE_PROGRESS lacked resources
   let progressData = asRecord(
     progressOutcome.status === "fulfilled" ? unwrapData(progressOutcome.value) : {}
   );
-  if (Object.keys(progressData).length === 0) {
+  const resProgData = asRecord(
+    resourcesProgressOutcome.status === "fulfilled"
+      ? unwrapData(resourcesProgressOutcome.value)
+      : {}
+  );
+  if (Object.keys(progressData).length === 0 && Object.keys(resProgData).length > 0) {
+    progressData = resProgData;
+  } else if (
+    asArray(progressData.resources).length === 0 &&
+    asArray(resProgData.resources).length > 0
+  ) {
+    progressData = { ...progressData, resources: resProgData.resources };
+  }
+
+  if (Object.keys(progressData).length === 0 || asArray(progressData.resources).length === 0) {
     try {
       const fallbackProgress = await apiClient.get<unknown>(
         ENDPOINTS.LEARNING.MY_MODULE_DETAIL(moduleId),
         { params: cycleParams }
       );
-      progressData = asRecord(unwrapData(fallbackProgress));
+      const detailObj = asRecord(unwrapData(fallbackProgress));
+      if (Object.keys(progressData).length === 0) {
+        progressData = detailObj;
+      } else if (asArray(detailObj.resources).length > 0) {
+        progressData = { ...progressData, resources: detailObj.resources };
+      }
     } catch {
       // No prior progress recorded
     }
@@ -862,7 +885,7 @@ export async function confirmModuleTrainingCompletion(
       success: true,
       message:
         asString(rec.message) ??
-        "Module training completion confirmed. Your mentor has been notified.",
+        "Module training completion confirmed. Your mentor has been notified to grant access to your next module or Post-Exam.",
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";

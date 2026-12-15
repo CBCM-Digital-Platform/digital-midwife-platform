@@ -904,7 +904,7 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
         subtitle: `Status: ${a.status.replace(/_/g, " ")}${a.scorePct !== null && a.scorePct !== undefined ? ` • ${a.scorePct}%` : ""}`,
         timestamp: a.createdAt,
         kind: "assessment",
-        href: "/assessments",
+        href: "/learning/modules",
       });
     }
   }
@@ -990,5 +990,6 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
     handbook,
     recentActivities,
     upcomingSessions,
+    courseFlows: Object.fromEntries(flowByChapterId.entries()),
   };
 }

@@ -42,7 +42,7 @@ export default async function LearningModulesPage({
   const areaIdParam = Array.isArray(params.areaId) ? params.areaId[0] : params.areaId;
 
   const [modules, thematicAreas] = await Promise.all([
-    getModules(),
+    getModules().catch(() => []),
     getThematicAreas().catch(() => []),
   ]);
 

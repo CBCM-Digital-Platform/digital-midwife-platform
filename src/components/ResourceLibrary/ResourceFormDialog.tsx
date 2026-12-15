@@ -28,6 +28,7 @@ import { getThematicAreas } from "@/services/thematic-areas.service";
 import type { ThematicArea } from "@/types/thematic-area";
 import {
   createPracticalChecklist,
+  uploadChecklistReferenceFile,
   type PracticalChecklistItem,
 } from "@/services/practical-checklists.service";
 import type { LearningModule, ModuleContent } from "@/types/learning";
@@ -609,12 +610,21 @@ export function ResourceFormDialog({
           : procedureName.trim() || title.trim();
 
       if (materialCategory === "PRACTICAL_ASSESSMENT") {
-        // 1. Create practical checklist on backend
-        await createPracticalChecklist({
+        if (!effectiveModuleId) {
+          throw new Error("Select a learning module for this practical assessment.");
+        }
+
+        const referenceFileId = selectedFile
+          ? await uploadChecklistReferenceFile(selectedFile)
+          : undefined;
+
+        const createdChecklist = await createPracticalChecklist({
           thematic_area_id: Number(effectiveThematicAreaId),
+          module_id: Number(effectiveModuleId),
           procedure: effectiveProcedure,
           title: title.trim(),
           description: description.trim() || undefined,
+          reference_file_id: referenceFileId,
           items: checklistItems.map((item) => ({
             item_text: item.item_text.trim(),
             is_required: true,
@@ -623,30 +633,27 @@ export function ResourceFormDialog({
           })),
         });
 
-        const checklistLines = [
-          `Topic/Procedure: ${effectiveProcedure}`,
-          `Target Benchmark: ${practicalBenchmark}`,
-          `Total Steps: ${checklistItems.length} (${checklistItems.filter((i) => i.is_critical).length} Critical)`,
-          ...checklistItems.map(
-            (item, idx) =>
-              `${idx + 1}. ${item.item_text} [${item.is_critical ? "CRITICAL - " : ""}${item.weight || 10} pts]`
-          ),
-        ];
-        const osceFile = selectedFile || createDocumentPdfFile(`OSCE_${effectiveProcedure}`, checklistLines);
-
-        // 2. Create resource entry linked to the module
-        const created = await createResource({
-          title: `[OSCE] ${title.trim()}`,
-          description: `Topic/Skill: ${effectiveProcedure}. ${checklistItems.length} checklist steps (${checklistItems.filter((i) => i.is_critical).length} critical). Benchmark: ${practicalBenchmark}. ${description.trim()}`,
+        const syntheticResource: AdminResource = {
+          id: `chk-${createdChecklist.id}`,
+          title: createdChecklist.title,
+          description:
+            createdChecklist.description ||
+            `Practical checklist: ${createdChecklist.procedure} (${createdChecklist.items.length} steps)`,
           type: "document",
-          file: osceFile,
-          moduleId: effectiveModuleId,
-          thematicAreaId: effectiveThematicAreaId,
+          url: referenceFileId ? `/api/v1/uploads/${referenceFileId}/content` : "",
+          fileId: referenceFileId,
+          thematicAreaId: createdChecklist.thematic_area_id,
+          moduleId: createdChecklist.module_id ?? effectiveModuleId,
           category: "PRACTICAL_ASSESSMENT",
-          isRequired: true,
-        });
+          isRequired: false,
+          createdAt: createdChecklist.created_at || new Date().toISOString(),
+          updatedAt:
+            createdChecklist.updated_at ||
+            createdChecklist.created_at ||
+            new Date().toISOString(),
+        };
 
-        onSuccess(created);
+        onSuccess(syntheticResource);
         if (closeAfterSave) {
           onOpenChange(false);
         } else {

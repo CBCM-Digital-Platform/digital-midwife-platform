@@ -68,6 +68,7 @@ export interface MentorAssessment {
     createdAt?: string;
     assignedBy?: string;
     mentorId?: string | number;
+    mentorName?: string;
     facilityId?: number | string;
     facilityName?: string;
     cycleId?: number | string;

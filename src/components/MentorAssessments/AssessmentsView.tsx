@@ -55,6 +55,8 @@ export function AssessmentsView({
     initialSection = "overview",
     initialThematicAreaId,
     initialModuleId,
+    initialStage,
+    initialMenteeId,
 }: {
     assessments: MentorAssessment[];
     sessions?: ClinicalSession[];
@@ -63,6 +65,8 @@ export function AssessmentsView({
     initialSection?: "overview" | "theoretical" | "practical";
     initialThematicAreaId?: string;
     initialModuleId?: string;
+    initialStage?: "PRETEST" | "POST_TEST";
+    initialMenteeId?: string;
 }) {
     const [assessments, setAssessments] = useState<MentorAssessment[]>(initialAssessments);
     const [activeSection, setActiveSection] = useState<"overview" | "theoretical" | "practical">(initialSection);
@@ -181,6 +185,8 @@ export function AssessmentsView({
             <div className="mx-auto max-w-6xl">
                 <TheoreticalExamsPanel
                     initialThematicAreaId={initialThematicAreaId}
+                    initialStage={initialStage}
+                    initialMenteeId={initialMenteeId}
                     onBack={() => setActiveSection("overview")}
                 />
             </div>
@@ -193,6 +199,7 @@ export function AssessmentsView({
                 <PracticalAssessmentFlow
                     initialThematicAreaId={initialThematicAreaId}
                     initialModuleId={initialModuleId}
+                    initialMenteeId={initialMenteeId}
                     onBack={() => setActiveSection("overview")}
                     onAssessmentCreated={handleAssessmentCreated}
                 />

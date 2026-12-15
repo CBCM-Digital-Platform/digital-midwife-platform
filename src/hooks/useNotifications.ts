@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import type { AppNotification } from "@/types/notification";
 import {
+  clearMentorActionsNotificationCache,
   getNotifications,
   markAllNotificationsAsRead,
   markNotificationAsRead,
@@ -13,7 +14,10 @@ export function useNotifications(userRole?: string, initialData?: AppNotificatio
   const [notifications, setNotifications] = useState<AppNotification[]>(initialData || []);
   const [isLoading, setIsLoading] = useState(!initialData || initialData.length === 0);
 
-  const fetchNotifications = useCallback(async () => {
+  const fetchNotifications = useCallback(async (forceFresh = false) => {
+    if (forceFresh) {
+      clearMentorActionsNotificationCache();
+    }
     try {
       const data = await getNotifications(userRole);
       setNotifications(data);
@@ -25,7 +29,30 @@ export function useNotifications(userRole?: string, initialData?: AppNotificatio
   }, [userRole]);
 
   useEffect(() => {
-    fetchNotifications();
+    void fetchNotifications(false);
+
+    const handleRefreshEvent = () => {
+      void fetchNotifications(true);
+    };
+    const handleFocus = () => {
+      if (document.visibilityState === "visible") {
+        void fetchNotifications(true);
+      }
+    };
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void fetchNotifications(true);
+      }
+    }, 60_000);
+
+    window.addEventListener("notifications:refresh", handleRefreshEvent);
+    window.addEventListener("focus", handleFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("notifications:refresh", handleRefreshEvent);
+      window.removeEventListener("focus", handleFocus);
+    };
   }, [fetchNotifications]);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
@@ -50,6 +77,10 @@ export function useNotifications(userRole?: string, initialData?: AppNotificatio
     await apiDeleteNotification(id);
   };
 
+  const refresh = useCallback(async () => {
+    await fetchNotifications(true);
+  }, [fetchNotifications]);
+
   return {
     notifications,
     unreadCount,
@@ -57,6 +88,6 @@ export function useNotifications(userRole?: string, initialData?: AppNotificatio
     markAsRead,
     markAllAsRead,
     deleteNotification,
-    refresh: fetchNotifications,
+    refresh,
   };
 }

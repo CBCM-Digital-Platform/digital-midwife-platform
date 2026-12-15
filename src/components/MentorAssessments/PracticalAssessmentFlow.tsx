@@ -71,6 +71,7 @@ interface PracticalAssessmentFlowProps {
   onAssessmentCreated: (assessment: MentorAssessment, message: string) => void;
   initialThematicAreaId?: string;
   initialModuleId?: string;
+  initialMenteeId?: string;
 }
 
 function normalizePracticalTitle(value?: string | null): string {
@@ -108,6 +109,7 @@ export function PracticalAssessmentFlow({
   onAssessmentCreated,
   initialThematicAreaId,
   initialModuleId,
+  initialMenteeId,
 }: PracticalAssessmentFlowProps) {
   const router = useRouter();
   const didApplyDeepLinkRef = useRef(false);
@@ -160,7 +162,10 @@ export function PracticalAssessmentFlow({
         setChecklists(chks);
         setMentees(menteeList);
         if (menteeList.length > 0) {
-          setSelectedMenteeId(String(menteeList[0].id));
+          const matchedInitialMentee = initialMenteeId
+            ? menteeList.find((m) => String(m.id) === String(initialMenteeId))
+            : null;
+          setSelectedMenteeId(String(matchedInitialMentee?.id ?? menteeList[0].id));
         }
       } catch (err: unknown) {
         if (!isMounted) return;
@@ -426,6 +431,7 @@ export function PracticalAssessmentFlow({
         `Topic: ${selectedChecklist.procedure}`,
         `Format: ${modeLabel}`,
         `[Checklist #${selectedChecklist.id}]`,
+        activeModule?.moduleId ? `[Module #${activeModule.moduleId}]` : null,
         notes.trim() ? `Notes: ${notes.trim()}` : null,
       ]
         .filter(Boolean)
@@ -449,6 +455,10 @@ export function PracticalAssessmentFlow({
         type: `${selectedChecklist.title} (${modeLabel})`,
         instructions: structuredSummary,
       };
+
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("notifications:refresh"));
+      }
 
       if (redirectToSessionCreation) {
         router.push(buildSessionScheduleUrl(String(created.id)));

@@ -1,3 +1,6 @@
+import { redirect } from "next/navigation";
+import { getServerSession } from "next-auth/next";
+import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { getAssessments } from "@/services/mentor-assessments.service";
 import { getSessions } from "@/services/sessions.service";
 import { AssessmentsView } from "@/components/MentorAssessments/AssessmentsView";
@@ -15,12 +18,25 @@ export default async function MyAssessmentsPage({
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  const session = await getServerSession(authOptions);
+  const normalizedRole = String((session?.user as { role?: string } | undefined)?.role ?? "")
+    .toLowerCase()
+    .replace(/[-_\s]/g, "");
+  if (normalizedRole.includes("mentee")) {
+    redirect("/dashboard");
+  }
+
   const params = searchParams ? await searchParams : {};
   const scheduled = firstParam(params.scheduled);
   const assessmentId = firstParam(params.assessmentId);
   const tabParam = firstParam(params.tab);
+  const stageParam = firstParam(params.stage);
+  const menteeIdParam = firstParam(params.menteeId);
   const thematicAreaIdParam = firstParam(params.thematicAreaId);
   const moduleIdParam = firstParam(params.moduleId);
+
+  const initialStage =
+    stageParam === "POST_TEST" ? "POST_TEST" : stageParam === "PRETEST" ? "PRETEST" : undefined;
 
   const initialSection =
     tabParam === "theory" || tabParam === "theoretical"
@@ -54,7 +70,7 @@ export default async function MyAssessmentsPage({
 
   return (
     <AssessmentsView
-      key={`${assessments.map((a) => a.id).join(",")}-${sessions.length}-${initialSection}-${thematicAreaIdParam ?? ""}-${moduleIdParam ?? ""}`}
+      key={`${assessments.map((a) => a.id).join(",")}-${sessions.length}-${initialSection}-${thematicAreaIdParam ?? ""}-${moduleIdParam ?? ""}-${initialStage ?? ""}-${menteeIdParam ?? ""}`}
       assessments={assessments}
       sessions={sessions}
       loadError={loadError}
@@ -62,6 +78,8 @@ export default async function MyAssessmentsPage({
       initialSection={initialSection}
       initialThematicAreaId={thematicAreaIdParam}
       initialModuleId={moduleIdParam}
+      initialStage={initialStage}
+      initialMenteeId={menteeIdParam}
     />
   );
 }

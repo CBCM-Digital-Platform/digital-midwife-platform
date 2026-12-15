@@ -122,19 +122,11 @@ export const ENDPOINTS = {
     BASE: "/api/v1/activity-logs",
     DETAIL: (id: string | number) => `/api/v1/activity-logs/${id}`,
   },
-  PROGRESS: {
-    SUMMARY: "/api/v1/progress/summary",
-    TRENDS: "/api/v1/progress/trends",
-    KNOWLEDGE_SNAPSHOTS: "/api/v1/progress/knowledge-snapshots",
-    KNOWLEDGE_SNAPSHOT_DETAIL: (id: string | number) => `/api/v1/progress/knowledge-snapshots/${id}`,
-    MENTEE_SNAPSHOTS: (menteeId: string | number) => `/api/v1/progress/mentees/${menteeId}/knowledge-snapshots`,
-    MENTEE_COMPETENCIES: (menteeId: string | number) => `/api/v1/progress/mentees/${menteeId}/competencies`,
-    MENTEE_TRENDS: (menteeId: string | number) => `/api/v1/progress/mentees/${menteeId}/trends`,
-  },
   ASSIGNMENTS: {
     BASE: "/api/v1/assignments",
     DETAIL: (id: string | number) => `/api/v1/assignments/${id}`,
     STATUS: (id: string | number) => `/api/v1/assignments/${id}/status`,
+    UNASSIGN: (id: string | number) => `/api/v1/assignments/${id}/unassign`,
     MATCHING: "/api/v1/assignments/matching",
     MENTOR_ASSIGNMENTS: (mentorId: string | number) => `/api/v1/assignments/mentors/${mentorId}/assignments`,
     MENTEE_ASSIGNMENTS: (menteeId: string | number) => `/api/v1/assignments/mentees/${menteeId}/assignments`,
@@ -149,10 +141,8 @@ export const ENDPOINTS = {
     MY_MODULES: "/api/v1/learning/my/modules",
     MY_MODULE_DETAIL: (moduleId: string | number) => `/api/v1/learning/my/modules/${moduleId}`,
     MY_MODULE_PROGRESS: (moduleId: string | number) => `/api/v1/learning/my/modules/${moduleId}/progress`,
-    MY_MODULE_CONTENTS_PROGRESS: (moduleId: string | number) =>
-      `/api/v1/learning/my/modules/${moduleId}/contents/progress`,
-    MY_MODULE_CONTENT_COMPLETE: (moduleId: string | number, contentId: string | number) =>
-      `/api/v1/learning/my/modules/${moduleId}/contents/${contentId}/complete`,
+    MY_MODULE_RESOURCES_PROGRESS: (moduleId: string | number) =>
+      `/api/v1/learning/my/modules/${moduleId}/resources/progress`,
     MY_MODULE_CONFIRM_COMPLETION: (moduleId: string | number) =>
       `/api/v1/learning/my/modules/${moduleId}/confirm-completion`,
     RESOURCES_BY_MODULE: (moduleId: string | number) => `/api/v1/resources?module_id=${moduleId}`,

@@ -24,6 +24,7 @@ import {
 } from "@/services/super-admin.service";
 import {
   createPracticalChecklist,
+  uploadChecklistReferenceFile,
   type PracticalChecklistItem,
 } from "@/services/practical-checklists.service";
 import {
@@ -534,13 +535,19 @@ export function CreateModuleWizardClient({
     try {
       if (materialCategory === "PRACTICAL_ASSESSMENT") {
         const effectiveTopic = moduleTopicName.trim() || procedureName.trim();
+        const referenceFileId = selectedFile
+          ? await uploadChecklistReferenceFile(selectedFile)
+          : undefined;
 
-        // 1. Create the versioned practical assessment checklist on the backend
         const checklistPayload = {
           thematic_area_id: Number(thematicAreaId) || 1,
+          module_id: Number(createdModuleId),
           procedure: effectiveTopic,
           title: materialTitle.trim(),
-          description: `Topic/Resource: ${effectiveTopic}. Benchmark: ${practicalBenchmark}. ${materialDescription.trim()}`.trim(),
+          description:
+            materialDescription.trim() ||
+            `Topic/Resource: ${effectiveTopic}. Benchmark: ${practicalBenchmark}.`,
+          reference_file_id: referenceFileId,
           items: checklistItems.map((item) => ({
             item_text: item.item_text.trim(),
             is_required: true,
@@ -549,37 +556,13 @@ export function CreateModuleWizardClient({
           })),
         };
 
-        await createPracticalChecklist(checklistPayload);
+        const createdChecklist = await createPracticalChecklist(checklistPayload);
 
-        const checklistLines = [
-          `Topic/Procedure: ${effectiveTopic}`,
-          `Target Benchmark: ${practicalBenchmark}`,
-          `Total Steps: ${checklistItems.length} (${checklistItems.filter((i) => i.is_critical).length} Critical)`,
-          ...checklistItems.map(
-            (item, idx) =>
-              `${idx + 1}. ${item.item_text} [${item.is_critical ? "CRITICAL - " : ""}${item.weight || 10} pts]`
-          ),
-        ];
-        const osceFile = selectedFile || createDocumentPdfFile(`OSCE_${effectiveTopic}`, checklistLines);
-
-        // 2. Attach content entry to the module so it appears in the curriculum syllabus
-        const contentPayload: AddContentPayload = {
-          title: `[OSCE] ${materialTitle.trim()}`,
-          type: "document",
-          description: `Topic/Skill: ${effectiveTopic}. ${checklistItems.length} clinical observation steps (${checklistItems.filter((i) => i.is_critical).length} critical steps). Benchmark: ${practicalBenchmark}. ${materialDescription.trim()}`,
-          order: addedMaterials.length + 1,
-          isRequired: true,
-          category: "PRACTICAL_ASSESSMENT",
-          thematicAreaId,
-          file: osceFile,
-        };
-
-        const osceRes = await addContent(createdModuleId, contentPayload);
         setAddedMaterials((prev) => [
           ...prev,
           {
-            id: osceRes.contentId || Date.now(),
-            title: `[OSCE] ${materialTitle.trim()}`,
+            id: createdChecklist.id || Date.now(),
+            title: createdChecklist.title,
             category: "PRACTICAL_ASSESSMENT",
             summary: `${checklistItems.length} checklist steps`,
           },
@@ -588,8 +571,8 @@ export function CreateModuleWizardClient({
         setToastMessage({
           type: "success",
           text: finishAfterSave
-            ? "OSCE Practical Assessment Checklist saved! Opening module..."
-            : `Added "[OSCE] ${materialTitle.trim()}". Select another category or click Finish & Submit Module when ready.`,
+            ? "Practical Assessment Checklist saved! Opening module..."
+            : `Added "${createdChecklist.title}". Select another category or click Finish & Submit Module when ready.`,
         });
       } else {
         const isUsingTrainingLink =

@@ -2,6 +2,7 @@ import { apiClient } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
 import { getMyMentees } from "@/services/my-mentees.service";
 import { getAssessments } from "@/services/mentor-assessments.service";
+import { getMentorModuleCompletionActions } from "@/services/notifications.service";
 import type {
     ActivityItem,
     ActivityKind,
@@ -52,12 +53,13 @@ export async function getMentorDashboard(mentorIdOverride?: string | number): Pr
             }
         }
 
-        const [assessments, sessionsRes, mentees, activityLogsRes] =
+        const [assessments, sessionsRes, mentees, activityLogsRes, completionActions] =
             await Promise.all([
                 getAssessments().catch(() => []),
                 apiClient.get<any>(`${ENDPOINTS.SESSIONS.BASE}?limit=20`).catch(() => null),
                 getMyMentees(myId || undefined).catch(() => []),
                 apiClient.get<any>(`${ENDPOINTS.ACTIVITY_LOGS.BASE}?limit=20`).catch(() => null),
+                getMentorModuleCompletionActions(myId || undefined).catch(() => []),
             ]);
 
         const menteeIdSet = new Set<string>(mentees.map((m) => String(m.id)));
@@ -140,7 +142,27 @@ export async function getMentorDashboard(mentorIdOverride?: string | number): Pr
             return menteeIdSet.size === 0;
         });
 
-        const activity: ActivityItem[] = relevantLogs.slice(0, 5).map((log: any, idx: number) => {
+        const completionActivityItems: ActivityItem[] = completionActions.map((act) => ({
+            id: act.id,
+            kind: "LOGBOOK",
+            actor: act.menteeName,
+            text:
+                act.kind === "practical_assessment_needed"
+                    ? `completed the ${act.thematicAreaName} Post-Exam.`
+                    : act.kind === "post_exam_access"
+                    ? `completed all ${act.totalModulesInArea} module${act.totalModulesInArea === 1 ? "" : "s"} in ${act.thematicAreaName}.`
+                    : `completed "${act.completedModuleTitle}" in ${act.thematicAreaName}.`,
+            timeAgo: "Action needed",
+            actionLabel:
+                act.kind === "practical_assessment_needed"
+                    ? "Give Practical Assessment →"
+                    : act.kind === "post_exam_access"
+                    ? "Unlock Post-Exam →"
+                    : `Grant Access: ${act.nextModuleTitle} →`,
+            href: act.actionUrl,
+        }));
+
+        const logActivityItems: ActivityItem[] = relevantLogs.slice(0, 5).map((log: any, idx: number) => {
             const actionLower = String(log.action || "").toLowerCase();
             const kind: ActivityKind =
                 actionLower.includes("message") ? "MESSAGE" :
@@ -155,6 +177,8 @@ export async function getMentorDashboard(mentorIdOverride?: string | number): Pr
                 href: kind === "MESSAGE" ? "/messaging" : kind === "MISSED_ASSESSMENT" ? "/my-assessments" : "/my-mentees",
             };
         });
+
+        const activity: ActivityItem[] = [...completionActivityItems, ...logActivityItems].slice(0, 6);
 
         const stats: MentorStats = {
             totalMentees,

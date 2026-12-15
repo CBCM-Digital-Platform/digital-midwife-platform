@@ -95,6 +95,17 @@ export interface ExamSubmissionAnswer {
   optionId: number;
 }
 
+export interface ExamSubmittedQuestionResult {
+  questionId: number;
+  selectedOptionId: number | null;
+  correctOptionId: number | null;
+  correctAnswerLabel: string | null;
+  correctAnswerText: string | null;
+  isCorrect: boolean | null;
+  earnedMarks: number | null;
+  maxMarks: number | null;
+}
+
 export interface ExamStageResult {
   examId?: number;
   stage: ExamStage;
@@ -102,6 +113,7 @@ export interface ExamStageResult {
   totalMarks: number;
   percentage: number;
   submittedAt: string;
+  questionResults?: ExamSubmittedQuestionResult[];
 }
 
 type RawRecord = Record<string, unknown>;
@@ -867,6 +879,66 @@ export async function submitExamStage(
     answers,
   });
   const data = asRecord(unwrapData(res));
+  const rawBreakdown = asArray(
+    data.questionResults ??
+      data.question_results ??
+      data.results ??
+      data.breakdown ??
+      data.gradedAnswers ??
+      data.graded_answers ??
+      data.items
+  );
+  const questionResults: ExamSubmittedQuestionResult[] = rawBreakdown
+    .map((entry): ExamSubmittedQuestionResult | null => {
+      const qId = parsePositiveInt(
+        entry.questionId ?? entry.question_id ?? entry.id
+      );
+      if (!qId) return null;
+      const selectedOptionId = parsePositiveInt(
+        entry.selectedOptionId ??
+          entry.selected_option_id ??
+          entry.optionId ??
+          entry.option_id
+      );
+      const correctOptionId = parsePositiveInt(
+        entry.correctOptionId ??
+          entry.correct_option_id ??
+          entry.answerOptionId ??
+          entry.answer_option_id
+      );
+      const isCorrectRaw =
+        entry.isCorrect ?? entry.is_correct ?? entry.correct;
+      const isCorrect =
+        typeof isCorrectRaw === "boolean"
+          ? isCorrectRaw
+          : selectedOptionId && correctOptionId
+          ? selectedOptionId === correctOptionId
+          : null;
+      const rawLabel = asString(
+        entry.correctAnswerLabel ??
+          entry.correct_answer_label ??
+          entry.correctOptionLabel ??
+          entry.correct_option_label ??
+          entry.correctAnswer
+      );
+      return {
+        questionId: qId,
+        selectedOptionId,
+        correctOptionId,
+        correctAnswerLabel: rawLabel ? normalizeOptionLabel(rawLabel, 0) : null,
+        correctAnswerText: asString(
+          entry.correctAnswerText ??
+            entry.correct_answer_text ??
+            entry.correctOptionText ??
+            entry.correct_option_text
+        ),
+        isCorrect,
+        earnedMarks: asNumber(entry.earnedMarks ?? entry.earned_marks),
+        maxMarks: asNumber(entry.maxMarks ?? entry.max_marks ?? entry.marks),
+      };
+    })
+    .filter((item): item is ExamSubmittedQuestionResult => item !== null);
+
   return {
     examId: parsePositiveInt(data.examId) ?? numericId,
     stage: normalizeStage(data.stage ?? stage),
@@ -874,6 +946,7 @@ export async function submitExamStage(
     totalMarks: asNumber(data.totalMarks) ?? 0,
     percentage: asNumber(data.percentage) ?? 0,
     submittedAt: asString(data.submittedAt) ?? new Date().toISOString(),
+    questionResults: questionResults.length > 0 ? questionResults : undefined,
   };
 }
 
@@ -933,6 +1006,9 @@ export interface MenteePostTestAccessStatus {
   grantedAt: string | null;
   grantedByMentorId: number | null;
   eligibleToGrant: boolean;
+  postTestSubmitted?: boolean;
+  postTestScore?: number | null;
+  postTestCompletedAt?: string | null;
 }
 
 /**
@@ -983,6 +1059,14 @@ export async function getMenteePostTestAccessStatus(
     grantedAt: asString(data.grantedAt),
     grantedByMentorId: parsePositiveInt(data.grantedByMentorId),
     eligibleToGrant: asBoolean(data.eligibleToGrant),
+    postTestSubmitted:
+      typeof (data.postTestSubmitted ?? data.post_test_submitted) === "boolean"
+        ? asBoolean(data.postTestSubmitted ?? data.post_test_submitted)
+        : undefined,
+    postTestScore: asNumber(data.postTestScore ?? data.post_test_score),
+    postTestCompletedAt: asString(
+      data.postTestCompletedAt ?? data.post_test_completed_at
+    ),
   };
 }
 
@@ -1007,6 +1091,9 @@ export async function grantMenteePostTestAccess(
   const res = await apiClient.post<unknown>(
     ENDPOINTS.EXAMS.GRANT_POST_TEST_ACCESS(numericExamId, numericMenteeId)
   );
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("notifications:refresh"));
+  }
   const data = asRecord(unwrapData(res));
   return {
     examId: parsePositiveInt(data.examId) ?? numericExamId,

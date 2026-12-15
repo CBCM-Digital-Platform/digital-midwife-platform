@@ -136,6 +136,7 @@ function mapBackendStatus(rawStatus?: string): AssessmentStatus {
 export function normalizeAssessment(value: unknown): MentorAssessment {
     const raw = asRecord(value);
     const mentee = asRecord(raw.mentee);
+    const mentor = asRecord(raw.mentor);
     const thematicArea = asRecord(raw.thematic_area ?? raw.thematicArea);
     const id = String(raw.id ?? raw._id ?? "");
     if (!id) throw new Error("The assessments API returned an assessment without an ID.");
@@ -208,10 +209,27 @@ export function normalizeAssessment(value: unknown): MentorAssessment {
         (nestedFullName || nestedCamelName || (menteeId ? `Mentee #${menteeId}` : "Mentee"))
     ).trim();
 
+    const mentorFullName = [
+        typeof mentor.first_name === "string" ? mentor.first_name.trim() : "",
+        typeof mentor.last_name === "string" ? mentor.last_name.trim() : "",
+    ]
+        .filter(Boolean)
+        .join(" ");
+    const resolvedMentorName = String(
+        raw.mentor_name ??
+        raw.mentorName ??
+        mentor.full_name ??
+        mentor.fullName ??
+        mentor.name ??
+        mentorFullName
+    ).trim();
+
     return {
         id,
         menteeId,
         menteeName: resolvedMenteeName || (menteeId ? `Mentee #${menteeId}` : "Mentee"),
+        mentorId: optionalId(raw.mentor_id ?? raw.mentorId ?? mentor.id),
+        mentorName: resolvedMentorName || undefined,
         menteeTitle: String(
             mentee.highest_qualification ??
             mentee.training_status ??
@@ -719,17 +737,6 @@ export async function patchAssessment(
 ): Promise<void> {
     const id = requireAssessmentId(assessmentId);
     await apiClient.patch(ENDPOINTS.ASSESSMENTS.DETAIL(id), data);
-}
-
-/**
- * DELETE /api/v1/assessments/{id}
- * Deletes a draft or pending assessment from the backend.
- */
-export async function deleteAssessment(assessmentId: string | number): Promise<void> {
-    const id = requireAssessmentId(assessmentId);
-    await apiClient.delete(ENDPOINTS.ASSESSMENTS.DETAIL(id));
-    const remaining = getStoredAssessments().filter((item) => String(item.id) !== String(id));
-    saveStoredAssessments(remaining);
 }
 
 export async function syncAssessmentCriteria(assessmentId: string | number): Promise<unknown> {

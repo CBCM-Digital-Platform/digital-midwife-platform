@@ -46,7 +46,6 @@ import {
   Loader2,
   CheckCircle2,
   Lock,
-  KeyRound,
   Users,
   Stethoscope,
 } from "lucide-react";
@@ -59,6 +58,7 @@ import {
 import { cn } from "@/lib/utils";
 import { getThematicAreas } from "@/services/thematic-areas.service";
 import {
+  getMenteeParticipantManuals,
   getModuleAssignedMentees,
   getModules,
   getThematicAreaGuidesAndManuals,
@@ -73,11 +73,9 @@ import {
   openResourceInNewTab,
 } from "@/services/resources.service";
 import {
-  getExamAnswerKey,
   getMenteePostTestAccessStatus,
   listExams,
   submitExamStage,
-  type ExamAnswerKeyPayload,
   type ExamStage,
   type ExamStageResult,
   type ExamSubmissionAnswer,
@@ -188,7 +186,7 @@ export function LearningModulesListClient({
   const [openingResourceId, setOpeningResourceId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Course-level Mentee progression & inline Exam / Answer Key state
+  // Course-level Mentee progression & inline Exam state
   const [courseFlow, setCourseFlow] = useState<MenteeCourseFlowContext | null>(() =>
     initialSelectedAreaId
       ? initialCourseFlows[`id:${String(initialSelectedAreaId)}`] ?? null
@@ -200,9 +198,6 @@ export function LearningModulesListClient({
   const [isLoadingCourseFlow, setIsLoadingCourseFlow] = useState(false);
   const [activeExamModalBank, setActiveExamModalBank] = useState<StageExamBank | null>(null);
   const [examSubmitResult, setExamSubmitResult] = useState<ExamStageResult | null>(null);
-  const [isAnswerKeyOpen, setIsAnswerKeyOpen] = useState(false);
-  const [answerKeyPayload, setAnswerKeyPayload] = useState<ExamAnswerKeyPayload | null>(null);
-  const [isLoadingAnswerKey, setIsLoadingAnswerKey] = useState(false);
 
   // Mentor Cohort Readiness summary for active Thematic Area
   const [cohortReadiness, setCohortReadiness] = useState<{
@@ -265,6 +260,12 @@ export function LearningModulesListClient({
       const loadedModules = modRes.status === "fulfilled" ? modRes.value : modules;
       if (modRes.status === "fulfilled") {
         setModules(loadedModules);
+      } else {
+        setActionError(
+          modRes.reason instanceof Error
+            ? `Unable to load your courses: ${modRes.reason.message}`
+            : "Unable to load your courses right now. Please try refreshing."
+        );
       }
       if (areaRes.status === "fulfilled" && areaRes.value.length > 0) {
         setThematicAreasList(areaRes.value);
@@ -280,7 +281,7 @@ export function LearningModulesListClient({
               .filter((id): id is string | number => id !== undefined && id !== null && String(id) !== "")
           )
         );
-        const [perAreaLists, globalRes] = await Promise.all([
+        const [perAreaLists, globalRes, directMyManuals] = await Promise.all([
           Promise.all(
             areaIds.map(async (aid) => {
               const list = await getThematicAreaGuidesAndManuals(aid).catch(() => []);
@@ -294,11 +295,21 @@ export function LearningModulesListClient({
             })
           ),
           getResources().catch(() => [] as AdminResource[]),
+          getMenteeParticipantManuals().catch(() => []),
         ]);
 
         const merged = [...perAreaLists.flat()];
         const seen = new Set(merged.map((r) => String(r.id)));
         const areaIdSet = new Set(areaIds.map((id) => String(id)));
+
+        for (const entry of directMyManuals) {
+          const aid = entry.thematicAreaId ?? (areaIds.length === 1 ? areaIds[0] : undefined);
+          const mapped = mapContentToAdminResource(entry.content, aid);
+          if (!seen.has(String(mapped.id))) {
+            seen.add(String(mapped.id));
+            merged.push(mapped);
+          }
+        }
 
         for (const res of globalRes) {
           const cat = String(res.category || "").toUpperCase();
@@ -737,24 +748,6 @@ export function LearningModulesListClient({
     setExamSubmitResult(result);
     await loadCourseFlowForArea(selectedArea, [bank.id]);
     return result;
-  };
-
-  const handleOpenCourseAnswerKey = async () => {
-    setIsAnswerKeyOpen(true);
-    const examId = courseFlow?.postTestExam?.id;
-    if (!examId) {
-      setAnswerKeyPayload(null);
-      return;
-    }
-    setIsLoadingAnswerKey(true);
-    try {
-      const ak = await getExamAnswerKey(examId, "POST_TEST");
-      setAnswerKeyPayload(ak);
-    } catch {
-      setAnswerKeyPayload(null);
-    } finally {
-      setIsLoadingAnswerKey(false);
-    }
   };
 
   const handleConfirmDeleteResource = async () => {
@@ -1320,7 +1313,7 @@ export function LearningModulesListClient({
                   </div>
                 </div>
 
-                {/* Step 3: Final Post-Exam & Answer Key */}
+                {/* Step 3: Final Post-Exam */}
                 <div
                   className={cn(
                     "p-3.5 rounded-xl border flex flex-col justify-between gap-2.5",
@@ -1333,7 +1326,7 @@ export function LearningModulesListClient({
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-gray-600">
-                      3. Post-Exam &amp; Key
+                      3. Post-Exam
                     </span>
                     {menteeCourseStage === 4 ? (
                       <Badge className="bg-emerald-100 text-[#194611] border-emerald-200 text-[10px]">
@@ -1352,9 +1345,9 @@ export function LearningModulesListClient({
                   </div>
                   <p className="text-[11px] text-gray-600 leading-snug">
                     {menteeCourseStage === 4
-                      ? "Course theory complete. Official Answer Key unlocked."
+                      ? "Post-Exam completed and score recorded."
                       : menteeCourseStage === 3
-                      ? "Ready to take! Submit Post-Exam to unlock Answer Key."
+                      ? "Ready to take! Submit Post-Exam to see your results."
                       : !courseFlow?.allModulesCompleted
                       ? "Requires all modules completed + mentor authorization."
                       : "Waiting for mentor to unlock Post-Exam access."}
@@ -1367,18 +1360,6 @@ export function LearningModulesListClient({
                       className="h-7 bg-[#194611] hover:bg-[#13360d] text-white text-[11px] font-semibold cursor-pointer"
                     >
                       Take Post-Exam
-                    </Button>
-                  )}
-                  {menteeCourseStage === 4 && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void handleOpenCourseAnswerKey()}
-                      className="h-7 border-[#194611] text-[#194611] hover:bg-emerald-100 text-[11px] font-semibold cursor-pointer"
-                    >
-                      <KeyRound className="w-3 h-3 mr-1" />
-                      View Answer Key
                     </Button>
                   )}
                 </div>
@@ -1796,12 +1777,6 @@ export function LearningModulesListClient({
                       currentMenteeModuleId !== null &&
                       String(mod.id) === String(currentMenteeModuleId);
                     const isModuleLockedForMentee = isMentee && menteeCourseStage === 1;
-                    const practicalOsceLabel =
-                      menteeCourseStage < 4
-                        ? "Assessment: Locked until Theory Complete"
-                        : courseFlow?.practicalScore !== null && courseFlow?.practicalScore !== undefined
-                        ? `Assessment: Evaluated (${courseFlow.practicalScore}/5)`
-                        : "Assessment: Ready for Mentor Observation";
 
                     return (
                       <Card
@@ -1897,28 +1872,14 @@ export function LearningModulesListClient({
                                 "Course module covering clinical training materials and practical competency checklists."}
                             </p>
 
-                            {(isMentee || isMentor || mod.contentsCount !== undefined) && (
+                            {(isMentor || mod.contentsCount !== undefined) && (
                               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100 text-[11px] text-gray-500">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {mod.contentsCount !== undefined && (
-                                    <span className="text-gray-600 font-medium">
-                                      {mod.contentsCount}{" "}
-                                      {mod.contentsCount === 1 ? "Item" : "Items"}
-                                    </span>
-                                  )}
-                                  {isMentee && (
-                                    <span
-                                      className={cn(
-                                        "px-2 py-0.5 rounded font-medium border",
-                                        menteeCourseStage >= 4
-                                          ? "bg-emerald-50 text-[#194611] border-emerald-200"
-                                          : "bg-rose-50 text-rose-800 border-rose-200"
-                                      )}
-                                    >
-                                      {practicalOsceLabel}
-                                    </span>
-                                  )}
-                                </div>
+                                {mod.contentsCount !== undefined && (
+                                  <span className="text-gray-600 font-medium">
+                                    {mod.contentsCount}{" "}
+                                    {mod.contentsCount === 1 ? "Item" : "Items"}
+                                  </span>
+                                )}
 
                                 {isMentor && selectedArea?.id && (
                                   <Button
@@ -2096,7 +2057,7 @@ export function LearningModulesListClient({
                       ) : menteeCourseStage === 3 && courseFlow?.postTestExam ? (
                         <>
                           <p className="text-xs text-gray-600">
-                            All modules completed and Post-Exam unlocked! Submit to reveal the Official Answer Key.
+                            All modules completed and Post-Exam unlocked! Submit to view your score and exam feedback.
                           </p>
                           <Button
                             type="button"
@@ -2111,24 +2072,17 @@ export function LearningModulesListClient({
                           </Button>
                         </>
                       ) : (
-                        <>
+                        <div className="flex flex-wrap items-center gap-2">
                           <Badge className="bg-emerald-100 text-[#194611] border-emerald-200 text-[10px]">
-                            Theory Completed{" "}
+                            Post-Exam Completed{" "}
                             {courseFlow?.postTestScore !== null && courseFlow?.postTestScore !== undefined
                               ? `(${courseFlow.postTestScore}%)`
                               : ""}
                           </Badge>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => void handleOpenCourseAnswerKey()}
-                            className="border-[#194611] text-[#194611] hover:bg-emerald-50 text-xs font-semibold h-8 px-4 shrink-0 cursor-pointer"
-                          >
-                            <KeyRound className="w-3.5 h-3.5 mr-1.5" />
-                            Review Official Answer Key
-                          </Button>
-                        </>
+                          <span className="text-xs text-gray-600">
+                            Theory examination completed.
+                          </span>
+                        </div>
                       )}
                     </div>
                   )}
@@ -2239,7 +2193,7 @@ export function LearningModulesListClient({
                   <DialogDescription className="text-xs text-gray-500">
                     {activeExamModalBank.stage === "PRE_TEST"
                       ? "Submitting establishes your baseline and unlocks all modules in this course."
-                      : "Submitting completes your course theory and reveals the Official Answer Key."}
+                      : "Submitting completes your course theory and displays your results right here."}
                   </DialogDescription>
                 </DialogHeader>
 
@@ -2251,7 +2205,7 @@ export function LearningModulesListClient({
                     submitLabel={
                       activeExamModalBank.stage === "PRE_TEST"
                         ? "Submit Pre-Exam & Unlock Modules"
-                        : "Submit Post-Exam & Reveal Answer Key"
+                        : "Submit Post-Exam"
                     }
                     onSubmitAnswers={(answers) =>
                       handleSubmitCourseExam(
@@ -2260,82 +2214,14 @@ export function LearningModulesListClient({
                         answers
                       )
                     }
+                    onDone={() => {
+                      setActiveExamModalBank(null);
+                      setExamSubmitResult(null);
+                    }}
                   />
                 </div>
               </>
             )}
-          </DialogContent>
-        </Dialog>
-      )}
-
-      {/* Mentee Course-Wide Official Answer Key Modal */}
-      {isMentee && (
-        <Dialog open={isAnswerKeyOpen} onOpenChange={setIsAnswerKeyOpen}>
-          <DialogContent className="w-[95vw] max-w-2xl sm:max-w-2xl bg-white p-6 rounded-2xl shadow-xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader className="pb-3 border-b border-gray-100">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-[#194611] flex items-center justify-center shrink-0">
-                  <KeyRound className="w-4 h-4" />
-                </div>
-                <div>
-                  <DialogTitle className="text-base font-bold text-[#194611]">
-                    Official Theoretical Answer Key
-                  </DialogTitle>
-                  <DialogDescription className="text-xs text-gray-500 mt-0.5">
-                    {selectedArea?.name} · Post-Exam completed
-                    {courseFlow?.postTestScore !== null &&
-                    courseFlow?.postTestScore !== undefined
-                      ? ` (${courseFlow.postTestScore}%)`
-                      : ""}.
-                  </DialogDescription>
-                </div>
-              </div>
-            </DialogHeader>
-
-            <div className="py-4 space-y-3 max-h-[60vh] overflow-y-auto pr-1 text-xs">
-              {isLoadingAnswerKey ? (
-                <div className="flex items-center justify-center py-8 gap-2 text-gray-500">
-                  <Loader2 className="w-4 h-4 animate-spin text-[#194611]" />
-                  <span>Loading official answer key...</span>
-                </div>
-              ) : answerKeyPayload && answerKeyPayload.questions.length > 0 ? (
-                answerKeyPayload.questions.map((q, qIdx) => {
-                  const correctOpt =
-                    q.options.find((opt) => opt.id === q.correctOptionId) ?? null;
-                  return (
-                    <div
-                      key={q.questionId || qIdx}
-                      className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/70 space-y-1.5"
-                    >
-                      <p className="font-semibold text-gray-900">
-                        {qIdx + 1}. {q.text}
-                      </p>
-                      <p className="text-emerald-800 font-semibold">
-                        Answer:{" "}
-                        {correctOpt
-                          ? `${correctOpt.label}. ${correctOpt.text}`
-                          : q.correctAnswerLabel || q.correctAnswerText || "Confirmed"}
-                      </p>
-                    </div>
-                  );
-                })
-              ) : (
-                <div className="p-5 rounded-xl border border-dashed border-emerald-200 bg-emerald-50/30 text-center text-gray-600">
-                  The answer key for this Post-Exam is not available yet from the backend.
-                </div>
-              )}
-            </div>
-
-            <DialogFooter className="pt-3 border-t border-gray-100">
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => setIsAnswerKeyOpen(false)}
-                className="bg-[#194611] hover:bg-[#13360d] text-white h-8 px-4 text-xs font-semibold cursor-pointer"
-              >
-                Close
-              </Button>
-            </DialogFooter>
           </DialogContent>
         </Dialog>
       )}

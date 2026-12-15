@@ -142,10 +142,16 @@ export async function addContent(
   }
 
   try {
-    // If category is PRACTICAL_ASSESSMENT, map to FACILITATOR_GUIDE for the resources table so backend enum doesn't reject
-    const backendCategory = payload.category === "PRACTICAL_ASSESSMENT"
-      ? "FACILITATOR_GUIDE"
-      : payload.category;
+    if (payload.category === "PRACTICAL_ASSESSMENT") {
+      throw new Error(
+        "Practical Assessments should be created via POST /api/v1/practical-checklists with module_id."
+      );
+    }
+
+    const backendCategory = payload.category;
+    const isCourseWideCategory =
+      backendCategory === "PARTICIPANT_MANUAL" ||
+      backendCategory === "FACILITATOR_GUIDE";
 
     // Detect actual file type from uploaded file to prevent MIME type mismatch errors on the backend
     const resolvedInputType =
@@ -163,14 +169,15 @@ export async function addContent(
       url: trimmedUrl || undefined,
       file: payload.file,
       fileId: payload.fileId,
-      moduleId,
+      moduleId: isCourseWideCategory ? undefined : moduleId,
       thematicAreaId: payload.thematicAreaId,
       category: backendCategory,
       examinationStage:
         backendCategory === "EXAMINATION"
           ? payload.examinationStage || "PRETEST"
           : undefined,
-      isRequired: payload.isRequired,
+      isRequired:
+        backendCategory === "FACILITATOR_GUIDE" ? false : payload.isRequired,
     });
     const contentId = rawData?.id ?? Date.now();
 
@@ -304,6 +311,9 @@ export async function updateContent(
       : undefined;
 
   try {
+    const isCourseWideCategory =
+      payload.category === "PARTICIPANT_MANUAL" ||
+      payload.category === "FACILITATOR_GUIDE";
     const updated = await updateResource(contentId, {
       title: payload.title?.trim(),
       description: payload.description?.trim(),
@@ -315,10 +325,10 @@ export async function updateContent(
             : detectedType,
       url: isExternalLink ? trimmedUrl : undefined,
       file: payload.file,
-      moduleId: Number(moduleId) || undefined,
+      moduleId: isCourseWideCategory ? null : Number(moduleId) || undefined,
       category:
         payload.category === "PRACTICAL_ASSESSMENT"
-          ? "FACILITATOR_GUIDE"
+          ? undefined
           : payload.category,
       examinationStage:
         payload.category === "EXAMINATION" ? payload.examinationStage : undefined,

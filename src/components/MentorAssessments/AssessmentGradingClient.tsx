@@ -356,9 +356,15 @@ export function AssessmentGradingClient({
       applicableCount += 1;
       applicableWeight += weight;
 
-      if (resp.status === "performed_correctly") {
+      if (resp.status === "performed_correctly" || (resp.score !== undefined && resp.score >= 3)) {
         performedCount += 1;
+      }
+      if (typeof resp.score === "number" && resp.score >= 0 && resp.score <= 4) {
+        earnedWeight += weight * (resp.score / 4);
+      } else if (resp.status === "performed_correctly") {
         earnedWeight += weight;
+      } else if (resp.status === "needs_improvement") {
+        earnedWeight += weight * 0.5;
       }
     }
 
@@ -460,21 +466,34 @@ export function AssessmentGradingClient({
   const handleSetChecklistItemStatus = (
     checklistItemId: number | undefined,
     itemText: string,
-    status: PracticalEvaluationItemStatus
+    status: PracticalEvaluationItemStatus,
+    score?: number
   ) => {
     if (!checklistItemId) return;
-    setItemResponses((prev) => ({
-      ...prev,
-      [checklistItemId]: {
+    setItemResponses((prev) => {
+      const nextEntry: PracticalEvaluationResponseRecord = {
         ...(prev[checklistItemId] ?? { checklist_item_id: checklistItemId }),
         checklist_item_id: checklistItemId,
         status,
-      },
-    }));
+      };
+      if (status === "not_applicable") {
+        delete nextEntry.score;
+      } else if (score !== undefined) {
+        nextEntry.score = score;
+      }
+      return {
+        ...prev,
+        [checklistItemId]: nextEntry,
+      };
+    });
     setChecklist((prev) =>
       prev.map((row) =>
         row.item === itemText
-          ? { ...row, checked: status === "performed_correctly" }
+          ? {
+              ...row,
+              checked:
+                status === "performed_correctly" || (score !== undefined && score >= 3),
+            }
           : row
       )
     );
@@ -507,6 +526,7 @@ export function AssessmentGradingClient({
           ...(nextMap[item.id] ?? { checklist_item_id: item.id }),
           checklist_item_id: item.id,
           status: "performed_correctly",
+          score: 4,
         };
       }
     }
@@ -565,6 +585,7 @@ export function AssessmentGradingClient({
         checklist_id: activeChecklist.id,
         responses,
         ...(derivedScore !== undefined ? { practical_score: derivedScore } : {}),
+        ...(feedback.trim() ? { practical_feedback: feedback.trim() } : {}),
         submit: submitEvaluation,
       });
 
@@ -744,6 +765,7 @@ export function AssessmentGradingClient({
           checklist_id: activeChecklist.id,
           responses: activeResponses,
           practical_score: effectivePracticalScore,
+          ...(feedback.trim() ? { practical_feedback: feedback.trim() } : {}),
           submit: true,
         });
       }
@@ -1146,7 +1168,7 @@ export function AssessmentGradingClient({
                       onClick={handleMarkAllPerformed}
                       className="h-7 text-[11px] font-semibold border-emerald-300 text-[#194611] hover:bg-emerald-50 cursor-pointer"
                     >
-                      Mark All Performed
+                      Mark All Excellent
                     </Button>
                   </div>
                 )}
@@ -1243,30 +1265,52 @@ export function AssessmentGradingClient({
                       {activeChecklist.items.map((item, idx) => {
                         const resp = item.id ? itemResponses[item.id] : undefined;
                         const currentStatus = resp?.status;
-                        const statusButtons: Array<{
-                          value: PracticalEvaluationItemStatus;
+                        const inferredScore =
+                          typeof resp?.score === "number"
+                            ? resp.score
+                            : currentStatus === "performed_correctly"
+                              ? 4
+                              : currentStatus === "needs_improvement"
+                                ? 2
+                                : currentStatus === "not_observed"
+                                  ? 0
+                                  : undefined;
+
+                        const ratingOptions: Array<{
+                          score: number;
+                          status: PracticalEvaluationItemStatus;
                           label: string;
                           activeClass: string;
                         }> = [
                           {
-                            value: "performed_correctly",
-                            label: "Performed",
+                            score: 0,
+                            status: "not_observed",
+                            label: "Poor",
+                            activeClass: "bg-red-600 text-white border-red-600",
+                          },
+                          {
+                            score: 1,
+                            status: "needs_improvement",
+                            label: "Fair",
+                            activeClass: "bg-orange-500 text-white border-orange-500",
+                          },
+                          {
+                            score: 2,
+                            status: "needs_improvement",
+                            label: "Satisfactory",
+                            activeClass: "bg-amber-500 text-white border-amber-500",
+                          },
+                          {
+                            score: 3,
+                            status: "performed_correctly",
+                            label: "Good",
+                            activeClass: "bg-emerald-600 text-white border-emerald-600",
+                          },
+                          {
+                            score: 4,
+                            status: "performed_correctly",
+                            label: "Excellent",
                             activeClass: "bg-[#194611] text-white border-[#194611]",
-                          },
-                          {
-                            value: "needs_improvement",
-                            label: "Needs Improvement",
-                            activeClass: "bg-amber-600 text-white border-amber-600",
-                          },
-                          {
-                            value: "not_observed",
-                            label: "Not Observed",
-                            activeClass: "bg-gray-700 text-white border-gray-700",
-                          },
-                          {
-                            value: "not_applicable",
-                            label: "N/A",
-                            activeClass: "bg-slate-600 text-white border-slate-600",
                           },
                         ];
 
@@ -1275,74 +1319,86 @@ export function AssessmentGradingClient({
                             key={item.id ?? `${idx}-${item.item_text}`}
                             className="rounded-xl border border-gray-200 bg-white p-3 space-y-2.5"
                           >
-                            <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="flex items-start justify-between gap-2">
                               <div className="flex items-start gap-2 min-w-0 flex-1">
                                 <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-gray-100 text-[11px] font-bold text-gray-700">
                                   {idx + 1}
                                 </span>
-                                <div className="min-w-0">
-                                  <p className="text-xs font-semibold text-gray-900 leading-snug">
-                                    {item.item_text}
-                                  </p>
-                                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                    {item.is_critical && (
-                                      <Badge className="bg-red-50 text-red-700 border border-red-200 text-[10px] px-1.5 py-0">
-                                        CRITICAL
-                                      </Badge>
-                                    )}
-                                    {item.is_required && (
-                                      <Badge className="bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] px-1.5 py-0">
-                                        Required
-                                      </Badge>
-                                    )}
-                                    {item.weight !== undefined && (
-                                      <span className="text-[10px] font-medium text-gray-500">
-                                        {item.weight} pts
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
+                                <p className="text-xs font-semibold text-gray-900 leading-snug pt-0.5">
+                                  {item.item_text}
+                                </p>
                               </div>
 
-                              {item.id ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedComments((prev) => ({
-                                      ...prev,
-                                      [item.id as number]: !prev[item.id as number],
-                                    }))
-                                  }
-                                  className="text-[11px] font-medium text-gray-500 hover:text-[#194611] cursor-pointer"
-                                >
-                                  {expandedComments[item.id] ? "Hide note" : "+ Note"}
-                                </button>
-                              ) : null}
+                              <div className="flex items-center gap-2 shrink-0">
+                                {item.is_critical && (
+                                  <Badge className="bg-red-50 text-red-700 border border-red-200 text-[10px] px-1.5 py-0">
+                                    Critical
+                                  </Badge>
+                                )}
+                                {item.id ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedComments((prev) => ({
+                                        ...prev,
+                                        [item.id as number]: !prev[item.id as number],
+                                      }))
+                                    }
+                                    className="text-[11px] font-medium text-gray-500 hover:text-[#194611] cursor-pointer"
+                                  >
+                                    {expandedComments[item.id] ? "Hide note" : "+ Note"}
+                                  </button>
+                                ) : null}
+                              </div>
                             </div>
 
                             {item.id ? (
                               <div className="flex flex-wrap gap-1.5">
-                                {statusButtons.map((btn) => (
-                                  <button
-                                    key={btn.value}
-                                    type="button"
-                                    onClick={() =>
-                                      handleSetChecklistItemStatus(
-                                        item.id,
-                                        item.item_text,
-                                        btn.value
-                                      )
-                                    }
-                                    className={cn(
-                                      "rounded-md border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer",
-                                      currentStatus === btn.value
-                                        ? btn.activeClass
-                                        : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100"
-                                    )}
-                                  >
-                                    {btn.label}
-                                  </button>
-                                ))}
+                                {ratingOptions.map((opt) => {
+                                  const isSelected =
+                                    currentStatus !== "not_applicable" &&
+                                    inferredScore === opt.score;
+                                  return (
+                                    <button
+                                      key={opt.label}
+                                      type="button"
+                                      onClick={() =>
+                                        handleSetChecklistItemStatus(
+                                          item.id,
+                                          item.item_text,
+                                          opt.status,
+                                          opt.score
+                                        )
+                                      }
+                                      className={cn(
+                                        "rounded-md border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer",
+                                        isSelected
+                                          ? opt.activeClass
+                                          : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100"
+                                      )}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  );
+                                })}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSetChecklistItemStatus(
+                                      item.id,
+                                      item.item_text,
+                                      "not_applicable"
+                                    )
+                                  }
+                                  className={cn(
+                                    "rounded-md border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer",
+                                    currentStatus === "not_applicable"
+                                      ? "bg-slate-600 text-white border-slate-600"
+                                      : "bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100"
+                                  )}
+                                >
+                                  N/A
+                                </button>
                               </div>
                             ) : (
                               <p className="text-[11px] text-amber-700">

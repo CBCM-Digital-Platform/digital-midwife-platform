@@ -597,7 +597,14 @@ export async function createResource(
   const parsedModuleId = input.moduleId ? parsePositiveInt(input.moduleId) : null;
   const backendType = detectBackendResourceType(input.type, fileToUpload, fileName);
   const category = input.category || "PARTICIPANT_MANUAL";
-  const backendCategory = category === "PRACTICAL_ASSESSMENT" ? "FACILITATOR_GUIDE" : category;
+  if (category === "PRACTICAL_ASSESSMENT") {
+    throw new Error(
+      "Practical Assessments are managed through /api/v1/practical-checklists rather than /api/v1/resources."
+    );
+  }
+  const backendCategory = category;
+  const isCourseWideCategory =
+    backendCategory === "PARTICIPANT_MANUAL" || backendCategory === "FACILITATOR_GUIDE";
   const isNonRequiredCategory = backendCategory === "FACILITATOR_GUIDE" || backendCategory === "ANSWER_KEY";
 
   const payload: Record<string, any> = {
@@ -620,7 +627,7 @@ export async function createResource(
     payload.url = input.url.trim();
   }
 
-  if (parsedModuleId) {
+  if (parsedModuleId && !isCourseWideCategory) {
     payload.module_id = parsedModuleId;
   }
 
@@ -743,8 +750,8 @@ export async function updateResource(
     }
   }
   if (input.thematicAreaId !== undefined) payload.thematic_area_id = Number(input.thematicAreaId);
-  if (input.category !== undefined) {
-    payload.category = input.category === "PRACTICAL_ASSESSMENT" ? "FACILITATOR_GUIDE" : input.category;
+  if (input.category !== undefined && input.category !== "PRACTICAL_ASSESSMENT") {
+    payload.category = input.category;
   }
   if (payload.category === "EXAMINATION" && input.examinationStage !== undefined) {
     const rawStage = String(input.examinationStage || "PRETEST").toUpperCase();
