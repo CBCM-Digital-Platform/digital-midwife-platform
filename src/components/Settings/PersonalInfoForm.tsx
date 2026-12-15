@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Mail, Phone, Save, User } from "lucide-react";
+import { BriefcaseBusiness, Building2, Mail, Phone, Save, User } from "lucide-react";
 import { useSession } from "next-auth/react";
 import type { AdminProfile } from "@/types/settings";
 import { updateProfile } from "@/services/settings-data.service";
@@ -37,17 +37,17 @@ export default function PersonalInfoForm({ profile, onSaved }: Props) {
         resolver: zodResolver(profileSchema),
         defaultValues: {
             fullName: profile.fullName,
-            position: profile.position,
-            email: profile.email,
             phone: profile.phone,
-            facilityName: profile.facilityName,
         },
     });
 
     const onSubmit = async (values: ProfileFormValues) => {
         setServerError(null);
         try {
-            const updated = await updateProfile(values);
+            const updated = await updateProfile({
+                fullName: values.fullName,
+                phone: values.phone,
+            });
             onSaved(updated);
             reset(values); // new baseline, so the form is "clean" again
             setSaved(true);
@@ -79,18 +79,35 @@ export default function PersonalInfoForm({ profile, onSaved }: Props) {
                     <Field label="Full Name" htmlFor="fullName" error={errors.fullName?.message}>
                         <input id="fullName" {...register("fullName")} className={inputClass} />
                     </Field>
-                    <Field label="Position / Role" htmlFor="position" error={errors.position?.message}>
-                        <input id="position" {...register("position")} className={inputClass} />
+                    <Field label="Position / Role" htmlFor="position">
+                        <div className="relative">
+                            <BriefcaseBusiness className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                            <input
+                                id="position"
+                                value={profile.position}
+                                readOnly
+                                aria-readonly="true"
+                                className={`${inputClass} bg-gray-50 pl-9 pr-20 text-gray-600`}
+                            />
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 rounded bg-gray-200 px-1.5 py-0.5 text-[9px] font-semibold leading-tight text-gray-500">
+                                READ ONLY
+                            </span>
+                        </div>
                     </Field>
-                    <Field label="Email Address" htmlFor="email" error={errors.email?.message}>
+                    <Field label="Email Address" htmlFor="email">
                         <div className="relative">
                             <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
                             <input
                                 id="email"
                                 type="email"
-                                {...register("email")}
-                                className={`${inputClass} pl-9`}
+                                value={profile.email}
+                                readOnly
+                                aria-readonly="true"
+                                className={`${inputClass} bg-gray-50 pl-9 pr-20 text-gray-600`}
                             />
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 rounded bg-gray-200 px-1.5 py-0.5 text-[9px] font-semibold leading-tight text-gray-500">
+                                READ ONLY
+                            </span>
                         </div>
                     </Field>
                     <Field label="Phone Number" htmlFor="phone" error={errors.phone?.message}>
@@ -109,14 +126,20 @@ export default function PersonalInfoForm({ profile, onSaved }: Props) {
                 <div className="pt-2">
                     <SectionLabel>ASSIGNED FACILITY</SectionLabel>
                 </div>
-                <Field label="Facility" htmlFor="facilityName" error={errors.facilityName?.message}>
-                    <input
-                        id="facilityName"
-                        {...register("facilityName")}
-                        readOnly
-                        disabled
-                        className={`${inputClass} bg-gray-50 text-gray-600 cursor-not-allowed`}
-                    />
+                <Field label="Facility" htmlFor="facilityName">
+                    <div className="relative">
+                        <Building2 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                        <input
+                            id="facilityName"
+                            value={profile.facilityName}
+                            readOnly
+                            aria-readonly="true"
+                            className={`${inputClass} bg-gray-50 pl-9 pr-20 text-gray-600`}
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 rounded bg-gray-200 px-1.5 py-0.5 text-[9px] font-semibold leading-tight text-gray-500">
+                            READ ONLY
+                        </span>
+                    </div>
                 </Field>
             </div>
 

@@ -1,12 +1,9 @@
 import { z } from "zod";
-import { zodEmail, zodPhone, zodName } from "@/lib/validators";
+import { zodPhone, zodName } from "@/lib/validators";
 
 export const profileSchema = z.object({
     fullName: zodName("Full name", 3),
-    position: z.string().trim().min(2, "Position is required"),
-    email: zodEmail,
     phone: zodPhone,
-    facilityName: z.string().trim().optional(),
 });
 
 export type ProfileFormValues = z.infer<typeof profileSchema>;

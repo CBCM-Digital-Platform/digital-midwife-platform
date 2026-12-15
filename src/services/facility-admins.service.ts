@@ -1,6 +1,7 @@
 import { apiClient } from "@/lib/api-client";
 import { getFacilities } from "@/services/facilities.service";
 import { FACILITY_ID_MAP } from "@/services/users.service";
+import type { Facility } from "@/types/facility";
 import type {
   FacilityAdmin,
   CreateFacilityAdminInput,
@@ -95,11 +96,16 @@ export function normalizeFacilityAdmin(
  * GET /api/v1/users?role=facility_admin
  * Fetches the master list of facility administrators.
  */
-export async function getFacilityAdmins(): Promise<FacilityAdmin[]> {
+export async function getFacilityAdmins(
+  facilityRecords?: Facility[],
+  options: { strict?: boolean } = {}
+): Promise<FacilityAdmin[]> {
   try {
     const [usersRes, facilities] = await Promise.all([
       apiClient.get<any>("/api/v1/users?role=facility_admin&limit=100"),
-      getFacilities().catch(() => []),
+      facilityRecords !== undefined
+        ? Promise.resolve(facilityRecords)
+        : getFacilities().catch(() => []),
     ]);
 
     const facilityLookup = new Map<number, string>();
@@ -123,6 +129,7 @@ export async function getFacilityAdmins(): Promise<FacilityAdmin[]> {
     return rawList.map((u: any) => normalizeFacilityAdmin(u, facilityLookup));
   } catch (error: any) {
     console.warn("Failed to fetch facility admins from API:", error?.message || error);
+    if (options.strict) throw error;
     return [];
   }
 }
