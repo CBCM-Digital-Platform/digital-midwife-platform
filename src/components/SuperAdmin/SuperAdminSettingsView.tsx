@@ -22,7 +22,6 @@ import {
 } from "lucide-react";
 import { formatWelcomeName } from "@/lib/utils";
 import {
-  validateEmail,
   validatePhone,
   validateName,
   validatePassword,
@@ -47,12 +46,12 @@ export function SuperAdminSettingsView({
   const [fullName, setFullName] = useState(
     data.profile?.fullName || (userName && !userName.includes("@") ? userName : "National System Administrator")
   );
-  const [designation, setDesignation] = useState(data.profile?.position || "Director of Clinical Mentorship & Governance");
-  const [email, setEmail] = useState(data.profile?.email || userEmail || "admin@moh.gov");
+  const designation = data.profile?.position || "Director of Clinical Mentorship & Governance";
+  const email = data.profile?.email || userEmail || "admin@moh.gov";
   const [phone, setPhone] = useState(data.profile?.phone || "+250 788 123 456");
-  const [department, setDepartment] = useState("Maternal & Adolescent Health Directorate");
-  const [organization, setOrganization] = useState("Ministry of Health (MOH)");
-  const [officeLocation, setOfficeLocation] = useState("National Healthcare Operations Center, Sector 4");
+  const department = "Maternal & Adolescent Health Directorate";
+  const organization = "Ministry of Health (MOH)";
+  const officeLocation = "National Healthcare Operations Center, Sector 4";
 
   // Governance Policies State
   const [requireFacilityApproval, setRequireFacilityApproval] = useState(true);
@@ -90,11 +89,6 @@ export function SuperAdminSettingsView({
       setToastMessage({ type: "error", text: nameRes.error || "Please enter a valid full name." });
       return;
     }
-    const emailRes = validateEmail(email, true);
-    if (!emailRes.valid) {
-      setToastMessage({ type: "error", text: emailRes.error || "Please enter a valid email address." });
-      return;
-    }
     const phoneRes = validatePhone(phone, true);
     if (!phoneRes.valid) {
       setToastMessage({ type: "error", text: phoneRes.error || "Please enter a valid phone number." });
@@ -107,9 +101,6 @@ export function SuperAdminSettingsView({
       await updateProfile({
         fullName: fullName.trim(),
         phone: phone.trim(),
-        position: designation.trim(),
-        email: email.trim().toLowerCase(),
-        facilityName: organization.trim(),
       });
       setIsSaving(false);
       setToastMessage({
@@ -308,7 +299,7 @@ export function SuperAdminSettingsView({
                 Administrator Profile & Designation
               </h2>
               <p className="text-xs text-gray-500 mt-0.5">
-                Official contact details and designation within the national healthcare mentorship programme.
+                Update your name and phone number. Email, role, and affiliation details are read-only.
               </p>
             </div>
 
@@ -325,25 +316,29 @@ export function SuperAdminSettingsView({
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  Designation / Role Title
+                  Designation / Role Title <span className="text-gray-400">(Read only)</span>
                 </label>
                 <input
                   type="text"
                   value={designation}
-                  onChange={(e) => setDesignation(e.target.value)}
-                  className={inputClass}
+                  readOnly
+                  aria-readonly="true"
+                  className={`${inputClass} bg-gray-50 text-gray-600`}
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Official Email</label>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  Official Email <span className="text-gray-400">(Read only)</span>
+                </label>
                 <div className="relative">
                   <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400" />
                   <input
                     type="email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className={`${inputClass} pl-9`}
+                    readOnly
+                    aria-readonly="true"
+                    className={`${inputClass} bg-gray-50 pl-9 text-gray-600`}
                   />
                 </div>
               </div>
@@ -370,37 +365,40 @@ export function SuperAdminSettingsView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">
-                    Governing Ministry / Agency
+                    Governing Ministry / Agency <span className="text-gray-400">(Read only)</span>
                   </label>
                   <input
                     type="text"
                     value={organization}
-                    onChange={(e) => setOrganization(e.target.value)}
-                    className={inputClass}
+                    readOnly
+                    aria-readonly="true"
+                    className={`${inputClass} bg-gray-50 text-gray-600`}
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">
-                    National Division / Directorate
+                    National Division / Directorate <span className="text-gray-400">(Read only)</span>
                   </label>
                   <input
                     type="text"
                     value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
-                    className={inputClass}
+                    readOnly
+                    aria-readonly="true"
+                    className={`${inputClass} bg-gray-50 text-gray-600`}
                   />
                 </div>
 
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-gray-700 mb-1">
-                    Headquarters / Central Operations Office
+                    Headquarters / Central Operations Office <span className="text-gray-400">(Read only)</span>
                   </label>
                   <input
                     type="text"
                     value={officeLocation}
-                    onChange={(e) => setOfficeLocation(e.target.value)}
-                    className={inputClass}
+                    readOnly
+                    aria-readonly="true"
+                    className={`${inputClass} bg-gray-50 text-gray-600`}
                   />
                 </div>
               </div>
@@ -413,7 +411,7 @@ export function SuperAdminSettingsView({
                 className="inline-flex items-center gap-2 px-4 py-2 bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold rounded-lg shadow-xs transition cursor-pointer disabled:opacity-50"
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>{isSaving ? "Saving..." : "Save Profile Details"}</span>
+                <span>{isSaving ? "Saving..." : "Save Name & Phone"}</span>
               </button>
             </div>
           </div>

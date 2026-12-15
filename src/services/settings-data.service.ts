@@ -35,6 +35,19 @@ const MOCK_DATA: ProfileData = {
     ],
 };
 
+function getRoleLabel(role: unknown): string {
+    const normalizedRole = String(role || "").toLowerCase();
+    const roleLabels: Record<string, string> = {
+        admin: "System Administrator",
+        system_admin: "System Administrator",
+        super_admin: "Super Administrator",
+        facility_admin: "Facility Administrator",
+        mentor: "Mentor",
+        mentee: "Mentee",
+    };
+    return roleLabels[normalizedRole] || "Administrator";
+}
+
 /**
  * Fetches the current user profile from the backend API (GET /api/v1/users/me),
  * with graceful fallback to server session or cached data.
@@ -50,18 +63,11 @@ export async function getProfileData(): Promise<ProfileData> {
                 (userFacilityId && FACILITY_ID_MAP[Number(userFacilityId)]) ||
                 (userFacilityId ? `Facility #${userFacilityId}` : "Assigned Facility");
 
-            const role = String(user.role || "").toLowerCase();
-            const defaultPosition = role.includes("facility")
-                ? "Facility Administrator"
-                : role.includes("super")
-                ? "National System Administrator"
-                : "Administrator";
-
             return {
                 profile: {
                     id: String(user.id),
                     fullName: user.full_name || user.name || "Administrator",
-                    position: user.highest_qualification || defaultPosition,
+                    position: getRoleLabel(user.role),
                     email: user.email || "",
                     phone: user.phone || "",
                     facilityName,
@@ -103,7 +109,7 @@ export async function getProfileData(): Promise<ProfileData> {
                     profile: {
                         id: String(user.id || "u1"),
                         fullName: user.name || "Facility Administrator",
-                        position: user.role === "facility_admin" ? "Facility Administrator" : "System Administrator",
+                        position: getRoleLabel(user.role),
                         email: user.email || "",
                         phone: user.phone || "",
                         facilityName,
@@ -135,28 +141,13 @@ export async function getProfileData(): Promise<ProfileData> {
 
 /**
  * Updates the authenticated user's profile in the live backend database (PATCH /api/v1/users/me).
- * Saves full name, phone number, qualification/role, and avatar.
+ * Only the user's full name and phone number are editable from settings.
  */
 export async function updateProfile(input: UpdateProfileInput): Promise<AdminProfile> {
-    const payload: {
-        full_name?: string;
-        phone?: string;
-        highest_qualification?: string;
-        avatar_url?: string;
-    } = {};
-
-    if (input.fullName && input.fullName.trim()) {
-        payload.full_name = input.fullName.trim();
-    }
-    if (input.phone && input.phone.trim()) {
-        payload.phone = input.phone.trim();
-    }
-    if (input.position && input.position.trim()) {
-        payload.highest_qualification = input.position.trim();
-    }
-    if (input.avatarUrl) {
-        payload.avatar_url = input.avatarUrl;
-    }
+    const payload: { full_name: string; phone?: string } = {
+        full_name: input.fullName.trim(),
+    };
+    if (input.phone.trim()) payload.phone = input.phone.trim();
 
     const res = await apiClient<any>("/api/v1/users/me", {
         method: "PATCH",
@@ -167,21 +158,20 @@ export async function updateProfile(input: UpdateProfileInput): Promise<AdminPro
 
     const userFacilityId = updatedUser?.facility_id ?? updatedUser?.facilityId;
     const facilityName =
-        input.facilityName ||
         (userFacilityId && FACILITY_ID_MAP[Number(userFacilityId)]) ||
-        "Assigned Facility";
+        (userFacilityId ? `Facility #${userFacilityId}` : "Assigned Facility");
 
     return {
         id: String(updatedUser?.id || "u1"),
         fullName: updatedUser?.full_name || input.fullName || "Administrator",
-        position: updatedUser?.highest_qualification || input.position || "Administrator",
-        email: updatedUser?.email || input.email || "",
+        position: getRoleLabel(updatedUser?.role),
+        email: updatedUser?.email || "",
         phone: updatedUser?.phone || input.phone || "",
         facilityName,
-        username: (updatedUser?.email || input.email || "admin").split("@")[0],
+        username: (updatedUser?.email || "").split("@")[0] || "admin",
         status: "ACTIVE",
         memberSince: updatedUser?.created_at ? String(updatedUser.created_at).slice(0, 10) : "2024-01-01",
-        avatarUrl: updatedUser?.avatar_url || input.avatarUrl || null,
+        avatarUrl: updatedUser?.avatar_url || null,
     };
 }
 

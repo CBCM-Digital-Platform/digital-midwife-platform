@@ -455,6 +455,100 @@ export default function LandingPage() {
         </div>
       </section>
 
+      <section id="news" className="scroll-mt-20 border-t border-slate-200/80 bg-white py-20 sm:py-28">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="mb-12 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div className="max-w-2xl">
+              <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#194611]/15 bg-[#194611]/5 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#194611]">
+                <Newspaper className="h-3.5 w-3.5" aria-hidden="true" />
+                Updates from CBCM
+              </div>
+              <h2 className="text-3xl font-extrabold tracking-tight text-[#194611] sm:text-4xl">
+                News
+              </h2>
+              <p className="mt-3 text-base text-slate-600 sm:text-lg">
+                The latest announcements and updates from our clinical mentorship program.
+              </p>
+            </div>
+          </div>
+
+          {newsLoading ? (
+            <p className="rounded-2xl border border-slate-200 bg-slate-50 p-8 text-center text-sm text-slate-600" role="status">
+              Loading news...
+            </p>
+          ) : newsError ? (
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-8 text-center">
+              <p className="text-sm text-red-800" role="alert">{newsError}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setNewsLoading(true);
+                  setNewsError(null);
+                  setNewsRetry((current) => current + 1);
+                }}
+                className="mt-4 rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-800 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700"
+              >
+                Try again
+              </button>
+            </div>
+          ) : news.length === 0 ? (
+            <p className="rounded-2xl border border-slate-200 bg-slate-50 p-8 text-center text-sm text-slate-600">
+              There are no news articles to share right now. Please check back soon.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {news.map((article) => {
+                const publishedDate = new Date(article.published_at);
+                const formattedDate = Number.isNaN(publishedDate.getTime())
+                  ? null
+                  : new Intl.DateTimeFormat(undefined, {
+                      year: "numeric",
+                      month: "short",
+                      day: "numeric",
+                    }).format(publishedDate);
+
+                return (
+                  <article
+                    key={article.id}
+                    className="overflow-hidden rounded-2xl border border-slate-200 bg-white transition-shadow hover:shadow-lg"
+                  >
+                    {article.cover_image_url ? (
+                      <img
+                        src={article.cover_image_url}
+                        alt=""
+                        className="h-52 w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-52 items-center justify-center bg-[#194611]/5 text-[#194611]" aria-hidden="true">
+                        <Newspaper className="h-12 w-12 opacity-60" />
+                      </div>
+                    )}
+                    <div className="p-6">
+                      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs font-semibold text-slate-500">
+                        {article.category && (
+                          <span className="rounded-full bg-[#194611]/8 px-3 py-1 text-[#194611]">
+                            {article.category}
+                          </span>
+                        )}
+                        {formattedDate && <time dateTime={article.published_at}>{formattedDate}</time>}
+                      </div>
+                      <h3 className="text-xl font-bold leading-snug text-slate-900">
+                        {article.title}
+                      </h3>
+                      {article.summary && (
+                        <p className="mt-3 line-clamp-4 text-sm leading-relaxed text-slate-600">
+                          {article.summary}
+                        </p>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* ───────────────────────────────────────────────────────────
           ROLE-BASED ECOSYSTEM (INTERACTIVE SHADCN TABS)
       ──────────────────────────────────────────────────────────── */}
@@ -670,100 +764,6 @@ export default function LandingPage() {
               </p>
             </div>
           </motion.div>
-        </div>
-      </section>
-
-      <section id="news" className="scroll-mt-20 border-t border-slate-200/80 bg-white py-20 sm:py-28">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="mb-12 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="max-w-2xl">
-              <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#194611]/15 bg-[#194611]/5 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#194611]">
-                <Newspaper className="h-3.5 w-3.5" aria-hidden="true" />
-                Updates from CBCM
-              </div>
-              <h2 className="text-3xl font-extrabold tracking-tight text-[#194611] sm:text-4xl">
-                News
-              </h2>
-              <p className="mt-3 text-base text-slate-600 sm:text-lg">
-                The latest announcements and updates from our clinical mentorship program.
-              </p>
-            </div>
-          </div>
-
-          {newsLoading ? (
-            <p className="rounded-2xl border border-slate-200 bg-slate-50 p-8 text-center text-sm text-slate-600" role="status">
-              Loading news...
-            </p>
-          ) : newsError ? (
-            <div className="rounded-2xl border border-red-200 bg-red-50 p-8 text-center">
-              <p className="text-sm text-red-800" role="alert">{newsError}</p>
-              <button
-                type="button"
-                onClick={() => {
-                  setNewsLoading(true);
-                  setNewsError(null);
-                  setNewsRetry((current) => current + 1);
-                }}
-                className="mt-4 rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-800 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700"
-              >
-                Try again
-              </button>
-            </div>
-          ) : news.length === 0 ? (
-            <p className="rounded-2xl border border-slate-200 bg-slate-50 p-8 text-center text-sm text-slate-600">
-              There are no news articles to share right now. Please check back soon.
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-              {news.map((article) => {
-                const publishedDate = new Date(article.published_at);
-                const formattedDate = Number.isNaN(publishedDate.getTime())
-                  ? null
-                  : new Intl.DateTimeFormat(undefined, {
-                      year: "numeric",
-                      month: "short",
-                      day: "numeric",
-                    }).format(publishedDate);
-
-                return (
-                  <article
-                    key={article.id}
-                    className="overflow-hidden rounded-2xl border border-slate-200 bg-white transition-shadow hover:shadow-lg"
-                  >
-                    {article.cover_image_url ? (
-                      <img
-                        src={article.cover_image_url}
-                        alt=""
-                        className="h-52 w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-52 items-center justify-center bg-[#194611]/5 text-[#194611]" aria-hidden="true">
-                        <Newspaper className="h-12 w-12 opacity-60" />
-                      </div>
-                    )}
-                    <div className="p-6">
-                      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs font-semibold text-slate-500">
-                        {article.category && (
-                          <span className="rounded-full bg-[#194611]/8 px-3 py-1 text-[#194611]">
-                            {article.category}
-                          </span>
-                        )}
-                        {formattedDate && <time dateTime={article.published_at}>{formattedDate}</time>}
-                      </div>
-                      <h3 className="text-xl font-bold leading-snug text-slate-900">
-                        {article.title}
-                      </h3>
-                      {article.summary && (
-                        <p className="mt-3 line-clamp-4 text-sm leading-relaxed text-slate-600">
-                          {article.summary}
-                        </p>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
         </div>
       </section>
 

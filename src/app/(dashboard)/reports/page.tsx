@@ -6,55 +6,35 @@ import { getReportsData } from "@/services/report-data.service";
 import { getFacilities } from "@/services/facilities.service";
 import { getFacilityAdmins } from "@/services/facility-admins.service";
 import { getThematicAreas } from "@/services/thematic-areas.service";
-import { apiClient } from "@/lib/api-client";
+import { getSuperAdminReportData } from "@/services/super-admin-reports.service";
 
 export default async function ReportsPage() {
   const session = await getServerSession(authOptions);
-  const rawRole = ((session?.user as any)?.role || "").toLowerCase();
+  const rawRole = (session?.user?.role || "").toLowerCase();
   const isSuperAdmin =
     rawRole === "super_admin" ||
     (rawRole.includes("admin") && !rawRole.includes("facility"));
 
-  const reportsData = await getReportsData();
-
   // 1. SUPER ADMIN TAILORED REPORTS VIEW
   if (isSuperAdmin) {
-    const [facilities, facilityAdmins, thematicAreas, mentorsRes, menteesRes] =
-      await Promise.all([
-        getFacilities().catch(() => []),
-        getFacilityAdmins().catch(() => []),
-        getThematicAreas().catch(() => []),
-        apiClient<any>("/api/v1/users?role=mentor").catch(() => null),
-        apiClient<any>("/api/v1/users?role=mentee").catch(() => null),
-      ]);
-
-    const mentorsList = Array.isArray(mentorsRes?.data)
-      ? mentorsRes.data
-      : Array.isArray(mentorsRes?.users)
-      ? mentorsRes.users
-      : Array.isArray(mentorsRes)
-      ? mentorsRes
-      : [];
-    const menteesList = Array.isArray(menteesRes?.data)
-      ? menteesRes.data
-      : Array.isArray(menteesRes?.users)
-      ? menteesRes.users
-      : Array.isArray(menteesRes)
-      ? menteesRes
-      : [];
+    const [facilities, thematicAreas, reportData] = await Promise.all([
+      getFacilities({ useFallback: false }),
+      getThematicAreas({ useFallback: false }),
+      getSuperAdminReportData(),
+    ]);
+    const facilityAdmins = await getFacilityAdmins(facilities, { strict: true });
 
     return (
       <SuperAdminReportsView
         facilities={facilities}
         facilityAdmins={facilityAdmins}
         thematicAreas={thematicAreas}
-        reportsData={reportsData}
-        totalMentors={mentorsList.length}
-        totalMentees={menteesList.length}
+        reportData={reportData}
       />
     );
   }
 
   // 2. FACILITY ADMIN / CLINICAL MENTORSHIP REPORTS VIEW (UNALTERED)
+  const reportsData = await getReportsData();
   return <ReportsView data={reportsData} />;
 }
