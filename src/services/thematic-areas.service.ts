@@ -193,7 +193,10 @@ function extractItemsArray(res: unknown): Record<string, unknown>[] {
  * Fetches the master list of all curriculum thematic areas directly from live backend API,
  * enriched with actual module and practical checklist counts per thematic area.
  */
-export async function getThematicAreas(): Promise<ThematicArea[]> {
+export async function getThematicAreas(
+  options: { useFallback?: boolean } = {}
+): Promise<ThematicArea[]> {
+  const useFallback = options.useFallback ?? true;
   try {
     const [areasRes, modulesRes, checklistsRes] = await Promise.allSettled([
       apiClient.get<unknown>("/api/v1/thematic-areas?limit=100"),
@@ -266,9 +269,13 @@ export async function getThematicAreas(): Promise<ThematicArea[]> {
       }
     }
   } catch (err) {
-    console.warn("Thematic areas endpoint unavailable or session expired, reading master store:", err);
+    console.warn("Thematic areas endpoint unavailable or session expired:", err);
+    if (!useFallback) throw err;
   }
 
+  if (!useFallback) {
+    throw new Error("The thematic areas endpoint returned no usable report data.");
+  }
   return getStoredAreas();
 }
 

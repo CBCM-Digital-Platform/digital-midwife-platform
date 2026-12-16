@@ -20,7 +20,6 @@ export const adminNavLinks: NavItem[] = [
   { name: "Mentees", href: "/mentees", icon: "mentee" },
   { name: "Assignments", href: "/assignments", icon: "assignments" },
   { name: "Cycles", href: "/cycles", icon: "cycles" },
-  { name: "Passing Rules", href: "/assessment-passing-rules", icon: "passing-rules" },
   { name: "Certificates", href: "/certificates", icon: "certificates" },
   { name: "Reports", href: "/reports", icon: "reports" },
   { name: "Settings", href: "/settings", icon: "settings" },

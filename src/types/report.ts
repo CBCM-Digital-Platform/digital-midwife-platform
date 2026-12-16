@@ -54,3 +54,50 @@ export interface ReportsData {
     thematicAreas: string[];
     cohorts: CohortRecord[];
 }
+
+export interface AnalyticsDashboardMetrics {
+    users: { total: number; active: number; inactive: number };
+    mentors: { total: number; active: number };
+    mentees: { total: number; active: number };
+    assignments: { total: number; active: number };
+    assessments: { total: number; finalized: number; draft: number };
+    progress: { total_snapshots: number };
+    facilities: { total: number; active: number };
+    cycles: { total: number; active: number };
+    learning: { total_modules: number };
+}
+
+export interface ActivitySummary {
+    total_events: number;
+    success: number;
+    failure: number;
+    denied: number;
+    period: { start: string | null; end: string | null };
+}
+
+export interface LearningProgressMetrics {
+    total_progress_records: number;
+    total_modules: number;
+}
+
+export interface ActivityLogRecord {
+    id: number;
+    actor_id: number | null;
+    facility_id: number | null;
+    action: string;
+    entity_type: string;
+    entity_id: number | null;
+    details: string | null;
+    ip_address: string | null;
+    user_agent: string | null;
+    created_at: string;
+}
+
+export interface SuperAdminReportData {
+    dashboard: AnalyticsDashboardMetrics;
+    activitySummary: ActivitySummary;
+    learningProgress: LearningProgressMetrics;
+    activityLogs: ActivityLogRecord[];
+    activityLogTotal: number;
+    refreshedAt: string;
+}

@@ -225,6 +225,7 @@ export function LandingPageManagement() {
   const [content, setContent] = useState<LandingPageContent | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingItem, setSavingItem] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -310,21 +311,31 @@ export function LandingPageManagement() {
     }));
   };
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const saveContent = async (item?: string) => {
     if (!content) return;
     setSaving(true);
+    setSavingItem(item ?? null);
     setError(null);
     setNotice(null);
     try {
       const saved = await updateLandingPageContent(content);
       setContent(saved);
-      setNotice("Landing page content saved. Visitors will see the updates on the public landing page.");
+      setNotice(
+        item
+          ? `${item} saved. Visitors will see the updates on the public landing page.`
+          : "Landing page content saved. Visitors will see the updates on the public landing page."
+      );
     } catch (saveError) {
       setError(messageFromError(saveError));
     } finally {
       setSaving(false);
+      setSavingItem(null);
     }
+  };
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    await saveContent();
   };
 
   if (loading) {
@@ -383,10 +394,24 @@ export function LandingPageManagement() {
         {content.how_it_works.cards.map((card, index) => (
           <fieldset key={`${card.id}-${index}`} className="space-y-4 rounded-lg border border-gray-200 p-4">
             <legend className="px-1 font-semibold text-gray-800">{card.title || `Feature card ${index + 1}`}</legend>
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
               <Button
                 type="button"
                 variant="outline"
+                disabled={saving}
+                onClick={() => void saveContent(`Feature card ${index + 1}`)}
+              >
+                {savingItem === `Feature card ${index + 1}` ? (
+                  <Loader2 className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Save aria-hidden="true" />
+                )}
+                {savingItem === `Feature card ${index + 1}` ? "Saving..." : "Save card"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving}
                 onClick={() => updateContent((current) => ({
                   ...current,
                   how_it_works: {
@@ -438,10 +463,24 @@ export function LandingPageManagement() {
         {content.roles.cards.map((card, index) => (
           <fieldset key={`${card.id}-${index}`} className="space-y-4 rounded-lg border border-gray-200 p-4">
             <legend className="px-1 font-semibold text-gray-800">{card.label || `Role card ${index + 1}`}</legend>
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
               <Button
                 type="button"
                 variant="outline"
+                disabled={saving}
+                onClick={() => void saveContent(`Role card ${index + 1}`)}
+              >
+                {savingItem === `Role card ${index + 1}` ? (
+                  <Loader2 className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Save aria-hidden="true" />
+                )}
+                {savingItem === `Role card ${index + 1}` ? "Saving..." : "Save role"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving}
                 onClick={() => updateContent((current) => ({
                   ...current,
                   roles: {
@@ -500,10 +539,24 @@ export function LandingPageManagement() {
         {content.impact.stats.map((stat, index) => (
           <fieldset key={`${stat.id}-${index}`} className="space-y-4 rounded-lg border border-gray-200 p-4">
             <legend className="px-1 font-semibold text-gray-800">{stat.label || `Statistic ${index + 1}`}</legend>
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
               <Button
                 type="button"
                 variant="outline"
+                disabled={saving}
+                onClick={() => void saveContent(`Statistic ${index + 1}`)}
+              >
+                {savingItem === `Statistic ${index + 1}` ? (
+                  <Loader2 className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Save aria-hidden="true" />
+                )}
+                {savingItem === `Statistic ${index + 1}` ? "Saving..." : "Save statistic"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving}
                 onClick={() => updateContent((current) => ({
                   ...current,
                   impact: {

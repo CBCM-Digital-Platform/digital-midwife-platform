@@ -15,11 +15,7 @@ export interface AdminProfile {
 
 export interface UpdateProfileInput {
     fullName: string;
-    position: string;
-    email: string;
     phone: string;
-    facilityName?: string;
-    avatarUrl?: string | null;
 }
 
 export interface ChangePasswordInput {

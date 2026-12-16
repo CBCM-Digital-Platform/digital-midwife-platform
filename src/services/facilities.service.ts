@@ -124,7 +124,8 @@ const FALLBACK_FACILITIES: Facility[] = [
  * GET /api/v1/facilities
  * Fetches the master list of all clinical facilities from the backend database.
  */
-export async function getFacilities(): Promise<Facility[]> {
+export async function getFacilities(options: { useFallback?: boolean } = {}): Promise<Facility[]> {
+  const useFallback = options.useFallback ?? true;
   try {
     const res = await apiClient.get<any>(`${ENDPOINTS.FACILITIES.BASE}?limit=100`);
     const list = Array.isArray(res?.data)
@@ -138,8 +139,10 @@ export async function getFacilities(): Promise<Facility[]> {
     if (list.length > 0) {
       return list.map(normalizeFacility);
     }
+    if (!useFallback) return [];
   } catch (error: any) {
     console.warn("Failed to fetch facilities from API:", error?.message || error);
+    if (!useFallback) throw error;
   }
   return FALLBACK_FACILITIES;
 }

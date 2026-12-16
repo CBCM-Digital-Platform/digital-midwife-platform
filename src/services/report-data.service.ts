@@ -3,53 +3,8 @@ import { INITIAL_THEMATIC_AREAS } from "@/services/thematic-areas.service";
 import type { ReportsData, CohortRecord, DomainBreakdown, MonthlyTrend } from "@/types/report";
 import { FACILITY_ID_MAP } from "@/services/users.service";
 
-const MOCK_REPORTS: ReportsData = {
-    refreshedAt: "Today, 08:30 AM",
-    windowStart: "2026-01-01",
-    windowEnd: "2026-06-30",
-    kpis: {
-        totalMentors: 24,
-        mentorsChangePct: 12,
-        totalMentees: 72,
-        menteesChangePct: 24,
-        activeAssignments: 64,
-        pairingCapacityPct: 88.8,
-        avgKnowledgeScore: 88.4,
-        scoreDeltaPts: 6.2,
-        completedCycles: 4,
-        onScheduleCompletionPct: 96.2,
-    },
-    monthly: [
-        { month: "January", code: "M01", mentors: 16, mentees: 45, assignments: 40, assessments: 62, avgScore: 81.2 },
-        { month: "February", code: "M02", mentors: 18, mentees: 52, assignments: 48, assessments: 85, avgScore: 83.5 },
-        { month: "March", code: "M03", mentors: 20, mentees: 60, assignments: 54, assessments: 110, avgScore: 85.1 },
-        { month: "April", code: "M04", mentors: 22, mentees: 68, assignments: 60, assessments: 140, avgScore: 86.8 },
-        { month: "May", code: "M05", mentors: 24, mentees: 70, assignments: 62, assessments: 175, avgScore: 87.5 },
-        { month: "June", code: "M06", mentors: 24, mentees: 72, assignments: 64, assessments: 198, avgScore: 88.4, peak: true },
-    ],
-    domains: [
-        { domain: "Maternal & Newborn Care", mentees: 34, sessions: 92, avgScore: 90.1 },
-        { domain: "Emergency Obstetrics", mentees: 22, sessions: 64, avgScore: 86.7 },
-        { domain: "Intrapartum Clinical Care", mentees: 16, sessions: 42, avgScore: 91.3 },
-        { domain: "Pediatrics & Neonatal Care", mentees: 12, sessions: 36, avgScore: 83.9 },
-    ],
-    thematicAreas: [
-        "Maternal & Newborn Care",
-        "Emergency Obstetrics",
-        "Intrapartum Clinical Care",
-        "Pediatrics & Neonatal Care",
-    ],
-    cohorts: [
-        { id: "CH-2026-001", facility: "Tirunesh Beijing General Hospital", domain: "Maternal & Newborn Care", leadMentor: "Sr. Almaz Bekele", mentees: 3, sessions: 12, preScore: 74.2, postScore: 91.0, status: "COMPLETED" },
-        { id: "CH-2026-002", facility: "St. Paul's Hospital (SPHMMC)", domain: "Emergency Obstetrics", leadMentor: "Dr. Aster Demissie", mentees: 3, sessions: 9, preScore: 68.5, postScore: 84.2, status: "IN_PROGRESS" },
-        { id: "CH-2026-003", facility: "Tikur Anbessa Specialized Hospital (TASH)", domain: "Intrapartum Clinical Care", leadMentor: "Sr. Bethlehem Tadesse", mentees: 2, sessions: 8, preScore: 80.0, postScore: 94.5, status: "COMPLETED" },
-        { id: "CH-2026-004", facility: "Zewditu Memorial Hospital", domain: "Pediatrics & Neonatal Care", leadMentor: "Dr. Meron Girma", mentees: 3, sessions: 6, preScore: 71.0, postScore: 82.4, status: "IN_PROGRESS" },
-        { id: "CH-2026-005", facility: "Yekatit 12 Hospital Medical College", domain: "Maternal & Newborn Care", leadMentor: "Sr. Rahel Haile", mentees: 3, sessions: 10, preScore: 75.8, postScore: 89.3, status: "COMPLETED" },
-    ],
-};
-
 /**
- * Fetches and synthesizes real reports and clinical analytics directly from backend APIs.
+ * Builds the standard reports view from backend API data.
  */
 export async function getReportsData(): Promise<ReportsData> {
     try {
