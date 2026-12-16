@@ -334,6 +334,56 @@ export function AssessmentDetailDialog({
                                 </p>
                             </div>
                         </div>
+
+                        {theoreticalResults && (
+                            <div className="pt-2 border-t border-emerald-200/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-semibold text-gray-700">
+                                        Certificate Status:
+                                    </span>
+                                    <span
+                                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                                            theoreticalResults.eligibleForCertificate
+                                                ? "bg-emerald-100 text-[#194611] border-emerald-300"
+                                                : theoreticalResults.eligibilityStatus === "not_eligible" ||
+                                                    theoreticalResults.noActivePassingRule
+                                                ? "bg-rose-100 text-rose-800 border-rose-200"
+                                                : "bg-amber-50 text-amber-800 border-amber-200"
+                                        }`}
+                                    >
+                                        {theoreticalResults.eligibleForCertificate
+                                            ? "Eligible for Certificate"
+                                            : theoreticalResults.noActivePassingRule
+                                            ? "No Active Passing Rule"
+                                            : theoreticalResults.eligibilityStatus === "not_eligible"
+                                            ? "Not Eligible (Below Threshold)"
+                                            : "Pending Eligibility"}
+                                    </span>
+                                </div>
+                                {(theoreticalResults.postTest.minimumScore !== null ||
+                                    theoreticalResults.practicalMinimum !== null) && (
+                                    <span className="text-[11px] text-gray-500">
+                                        Passing Rule:{" "}
+                                        {theoreticalResults.postTest.minimumScore !== null
+                                            ? `Post-Test ≥ ${theoreticalResults.postTest.minimumScore}%`
+                                            : ""}
+                                        {theoreticalResults.postTest.minimumScore !== null &&
+                                        theoreticalResults.practicalMinimum !== null
+                                            ? " · "
+                                            : ""}
+                                        {theoreticalResults.practicalMinimum !== null
+                                            ? `Practical ≥ ${theoreticalResults.practicalMinimum}/5`
+                                            : ""}
+                                    </span>
+                                )}
+                                {!theoreticalResults.eligibleForCertificate &&
+                                    (theoreticalResults.unmetRequirements?.length ?? 0) > 0 && (
+                                        <p className="w-full text-[11px] text-rose-700">
+                                            {theoreticalResults.unmetRequirements?.join(" · ")}
+                                        </p>
+                                    )}
+                            </div>
+                        )}
                     </div>
 
                     {/* Real Assessment Notes / Instructions (only shown if present) */}

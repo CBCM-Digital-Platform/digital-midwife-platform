@@ -809,7 +809,7 @@ export async function getThematicAreaGuidesAndManuals(
         continue;
       }
 
-      const cat = String(category || "").toUpperCase();
+      const cat = String(category || "").trim().toUpperCase().replace(/[\s-]+/g, "_");
       const title = String(titleRaw || "").toLowerCase();
       const isTarget =
         targetCategories.has(cat) ||
@@ -830,10 +830,14 @@ export async function getThematicAreaGuidesAndManuals(
       const norm = normalizeModuleContent({
         ...resItem,
         id: resolvedId,
-        category,
+        category: targetCategories.has(cat)
+          ? cat
+          : title.includes("facilitator guide")
+            ? "FACILITATOR_GUIDE"
+            : "PARTICIPANT_MANUAL",
         title: titleRaw,
         description: descriptionRaw,
-        thematic_area_id: itemAreaId ?? resItem?.thematic_area_id,
+        thematic_area_id: itemAreaId ?? resItem?.thematic_area_id ?? numericAreaId,
       });
       const key = String(norm.id || norm.title).toLowerCase().trim();
       if (key && !seenIds.has(key)) {
@@ -843,34 +847,30 @@ export async function getThematicAreaGuidesAndManuals(
     }
   };
 
-  const extractList = (res: unknown): Array<Record<string, unknown>> => {
-    const r = res as Record<string, unknown> | undefined;
-    const dataObj = r?.data as Record<string, unknown> | undefined;
-    const raw =
-      dataObj?.resources ||
-      dataObj?.items ||
-      dataObj?.data ||
-      r?.data ||
-      r?.resources ||
-      r?.items ||
-      res;
-    return Array.isArray(raw) ? (raw as Array<Record<string, unknown>>) : [];
-  };
-
-  try {
-    const res = await apiClient.get<unknown>(
+  const [byManualRes, byGuideRes, byAreaRes, myRes] = await Promise.allSettled([
+    apiClient.get<unknown>(
+      `${ENDPOINTS.RESOURCES.BASE}?thematic_area_id=${numericAreaId}&category=PARTICIPANT_MANUAL&limit=100`
+    ),
+    apiClient.get<unknown>(
+      `${ENDPOINTS.RESOURCES.BASE}?thematic_area_id=${numericAreaId}&category=FACILITATOR_GUIDE&limit=100`
+    ),
+    apiClient.get<unknown>(
       `${ENDPOINTS.RESOURCES.BASE}?thematic_area_id=${numericAreaId}&limit=100`
-    );
-    ingest(extractList(res));
-  } catch {
-    // Mentees or restricted roles may rely on /learning/my/resources below
-  }
+    ),
+    apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_RESOURCES),
+  ]);
 
-  try {
-    const myRes = await apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_RESOURCES);
-    ingest(extractList(myRes));
-  } catch {
-    // Only applicable to authenticated mentees
+  if (byManualRes.status === "fulfilled") {
+    ingest(extractLearningArray(byManualRes.value, ["resources"]));
+  }
+  if (byGuideRes.status === "fulfilled") {
+    ingest(extractLearningArray(byGuideRes.value, ["resources"]));
+  }
+  if (byAreaRes.status === "fulfilled") {
+    ingest(extractLearningArray(byAreaRes.value, ["resources"]));
+  }
+  if (myRes.status === "fulfilled") {
+    ingest(extractLearningArray(myRes.value, ["resources"]));
   }
 
   return collected;
@@ -881,9 +881,7 @@ export async function getMenteeParticipantManuals(): Promise<
 > {
   const collected: Array<{ content: ModuleContent; thematicAreaId?: number | string }> = [];
   const seen = new Set<string>();
-  try {
-    const myRes = await apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_RESOURCES);
-    const items = extractLearningArray(myRes, ["resources"]);
+  const ingestManualItems = (items: Array<Record<string, any>>) => {
     for (const item of items) {
       const resItem = (
         item?.resource && typeof item.resource === "object" ? item.resource : item
@@ -915,8 +913,20 @@ export async function getMenteeParticipantManuals(): Promise<
         collected.push({ content: norm, thematicAreaId: itemAreaId ?? undefined });
       }
     }
-  } catch {
-    // Only applicable to authenticated mentees
+  };
+
+  const [myResOutcome, catManualOutcome] = await Promise.allSettled([
+    apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_RESOURCES),
+    apiClient.get<unknown>(
+      `${ENDPOINTS.RESOURCES.BASE}?category=PARTICIPANT_MANUAL&limit=100`
+    ),
+  ]);
+
+  if (myResOutcome.status === "fulfilled") {
+    ingestManualItems(extractLearningArray(myResOutcome.value, ["resources"]));
+  }
+  if (catManualOutcome.status === "fulfilled") {
+    ingestManualItems(extractLearningArray(catManualOutcome.value, ["resources"]));
   }
   return collected;
 }

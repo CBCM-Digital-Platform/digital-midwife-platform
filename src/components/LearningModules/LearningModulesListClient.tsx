@@ -51,6 +51,7 @@ import {
 } from "lucide-react";
 import { ExamsManagerModal } from "@/components/LearningModules/ExamsManagerModal";
 import { TimedExamRunner } from "@/components/LearningModules/TimedExamRunner";
+import { ThematicAreaCertificatesSection } from "@/components/Certificates/ThematicAreaCertificatesSection";
 import {
   ResourceFormDialog,
   type WizardMaterialCategory,
@@ -75,10 +76,7 @@ import {
 import {
   getMenteePostTestAccessStatus,
   listExams,
-  submitExamStage,
-  type ExamStage,
   type ExamStageResult,
-  type ExamSubmissionAnswer,
   type ExamSummary,
 } from "@/services/exams.service";
 import {
@@ -100,7 +98,7 @@ interface LearningModulesListClientProps {
   mentorThematicAreaId?: number | string;
 }
 
-type AreaHierarchyTab = "all" | "exams" | "manuals" | "guides" | "modules";
+type AreaHierarchyTab = "all" | "exams" | "manuals" | "guides" | "modules" | "certificates";
 
 interface AreaSummaryEntry {
   key: string;
@@ -172,6 +170,7 @@ export function LearningModulesListClient({
   initialCourseFlows = {},
   initialSelectedAreaId,
   userRole,
+  mentorThematicAreaId,
 }: LearningModulesListClientProps) {
   const router = useRouter();
   const [thematicAreasList, setThematicAreasList] = useState<ThematicArea[]>(initialThematicAreas);
@@ -185,6 +184,7 @@ export function LearningModulesListClient({
   const [activeTab, setActiveTab] = useState<AreaHierarchyTab>("all");
   const [openingResourceId, setOpeningResourceId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [areaAccessNotice, setAreaAccessNotice] = useState<Record<string, string>>({});
 
   // Course-level Mentee progression & inline Exam state
   const [courseFlow, setCourseFlow] = useState<MenteeCourseFlowContext | null>(() =>
@@ -267,21 +267,86 @@ export function LearningModulesListClient({
             : "Unable to load your courses right now. Please try refreshing."
         );
       }
+      const loadedAreas =
+        areaRes.status === "fulfilled" && areaRes.value.length > 0
+          ? areaRes.value
+          : thematicAreasList;
       if (areaRes.status === "fulfilled" && areaRes.value.length > 0) {
         setThematicAreasList(areaRes.value);
       }
 
-      if (!isMentee && resRes.status === "fulfilled") {
-        setResources(resRes.value);
+      if (!isMentee) {
+        const baseList = resRes.status === "fulfilled" ? [...resRes.value] : [];
+        if (!isSuperAdmin) {
+          // For Mentors, explicitly fetch course manuals & guides per thematic area too
+          const candidateAreaIds = Array.from(
+            new Set([
+              ...loadedModules
+                .map((m) => m.thematicAreaId)
+                .filter((id): id is string | number => id !== undefined && id !== null && String(id) !== ""),
+              ...loadedAreas
+                .map((a) => a.id)
+                .filter((id): id is string => Boolean(id) && String(id) !== ""),
+              ...(mentorThematicAreaId ? [mentorThematicAreaId] : []),
+            ])
+          );
+          if (candidateAreaIds.length > 0) {
+            const nextNotices: Record<string, string> = {};
+            const perAreaGuides = await Promise.all(
+              candidateAreaIds.map(async (aid) => {
+                const list = await getThematicAreaGuidesAndManuals(aid).catch(() => []);
+                if (list.length === 0) {
+                  // Probe /api/v1/resources directly to detect if backend returned 403/4xx for this area
+                  try {
+                    const { apiClient } = await import("@/lib/api-client");
+                    await apiClient.get(
+                      `/api/v1/resources?thematic_area_id=${aid}&category=PARTICIPANT_MANUAL&limit=10`
+                    );
+                  } catch (probeErr: unknown) {
+                    if (probeErr instanceof Error && probeErr.message) {
+                      nextNotices[String(aid)] = probeErr.message;
+                    }
+                  }
+                }
+                return list.map((item) => mapContentToAdminResource(item, aid));
+              })
+            );
+            setAreaAccessNotice(nextNotices);
+            const seenById = new Map<string, number>();
+            baseList.forEach((r, idx) => seenById.set(String(r.id), idx));
+            for (const item of perAreaGuides.flat()) {
+              const existingIdx = seenById.get(String(item.id));
+              if (existingIdx === undefined) {
+                seenById.set(String(item.id), baseList.length);
+                baseList.push(item);
+              } else if (!baseList[existingIdx].thematicAreaId && item.thematicAreaId) {
+                baseList[existingIdx] = {
+                  ...baseList[existingIdx],
+                  thematicAreaId: item.thematicAreaId,
+                };
+              }
+            }
+          }
+        }
+        setResources(baseList);
       } else if (isMentee) {
+        const directMyManuals = await getMenteeParticipantManuals().catch(() => []);
         const areaIds = Array.from(
-          new Set(
-            loadedModules
+          new Set([
+            ...loadedModules
               .map((m) => m.thematicAreaId)
-              .filter((id): id is string | number => id !== undefined && id !== null && String(id) !== "")
-          )
+              .filter((id): id is string | number => id !== undefined && id !== null && String(id) !== ""),
+            ...directMyManuals
+              .map((m) => m.thematicAreaId)
+              .filter((id): id is string | number => id !== undefined && id !== null && String(id) !== ""),
+            ...(loadedModules.length === 0
+              ? loadedAreas
+                  .map((a) => a.id)
+                  .filter((id): id is string => Boolean(id) && String(id) !== "")
+              : []),
+          ])
         );
-        const [perAreaLists, globalRes, directMyManuals] = await Promise.all([
+        const [perAreaLists, globalManualRes] = await Promise.all([
           Promise.all(
             areaIds.map(async (aid) => {
               const list = await getThematicAreaGuidesAndManuals(aid).catch(() => []);
@@ -294,8 +359,7 @@ export function LearningModulesListClient({
                 .map((item) => mapContentToAdminResource(item, aid));
             })
           ),
-          getResources().catch(() => [] as AdminResource[]),
-          getMenteeParticipantManuals().catch(() => []),
+          getResources({ category: "PARTICIPANT_MANUAL" }).catch(() => [] as AdminResource[]),
         ]);
 
         const merged = [...perAreaLists.flat()];
@@ -311,7 +375,7 @@ export function LearningModulesListClient({
           }
         }
 
-        for (const res of globalRes) {
+        for (const res of globalManualRes) {
           const cat = String(res.category || "").toUpperCase();
           const lowerTitle = String(res.title || "").toLowerCase();
           if (cat !== "PARTICIPANT_MANUAL" && !lowerTitle.includes("participant manual")) {
@@ -739,15 +803,12 @@ export function LearningModulesListClient({
     setActiveExamModalBank(bank);
   };
 
-  const handleSubmitCourseExam = async (
+  const handleExamAttemptFinalized = async (
     bank: StageExamBank,
-    stage: ExamStage,
-    answers: ExamSubmissionAnswer[]
-  ): Promise<ExamStageResult> => {
-    const result = await submitExamStage(bank.id, stage, answers);
+    result: ExamStageResult
+  ): Promise<void> => {
     setExamSubmitResult(result);
     await loadCourseFlowForArea(selectedArea, [bank.id]);
-    return result;
   };
 
   const handleConfirmDeleteResource = async () => {
@@ -1416,6 +1477,10 @@ export function LearningModulesListClient({
                     id: "exams",
                     label: "Theoretical Exam",
                   },
+                  {
+                    id: "certificates",
+                    label: "Certificates",
+                  },
                 ] as Array<{ id: AreaHierarchyTab; label: string }>)
               : ([
                   { id: "all", label: "Course Outline" },
@@ -1441,6 +1506,10 @@ export function LearningModulesListClient({
                         },
                       ]
                     : []),
+                  {
+                    id: "certificates",
+                    label: "Certificates",
+                  },
                 ] as Array<{ id: AreaHierarchyTab; label: string }>)
             ).map((tab) => (
               <button
@@ -1525,7 +1594,9 @@ export function LearningModulesListClient({
                     <CardContent className="p-4 space-y-2">
                       {selectedArea.manuals.length === 0 ? (
                         <p className="text-xs text-gray-500">
-                          No Participant Manual uploaded under this thematic area yet.
+                          {selectedArea.id && areaAccessNotice[String(selectedArea.id)]
+                            ? `Cannot load Participant Manual from server: ${areaAccessNotice[String(selectedArea.id)]}`
+                            : "No Participant Manual uploaded under this thematic area yet."}
                         </p>
                       ) : (
                         selectedArea.manuals.map((manual) => (
@@ -1623,7 +1694,9 @@ export function LearningModulesListClient({
                     <CardContent className="p-4 space-y-2">
                       {selectedArea.guides.length === 0 ? (
                         <p className="text-xs text-gray-500">
-                          No Facilitator Guide uploaded under this thematic area yet.
+                          {selectedArea.id && areaAccessNotice[String(selectedArea.id)]
+                            ? `Cannot load Facilitator Guide from server: ${areaAccessNotice[String(selectedArea.id)]}`
+                            : "No Facilitator Guide uploaded under this thematic area yet."}
                         </p>
                       ) : (
                         selectedArea.guides.map((guide) => (
@@ -2090,6 +2163,20 @@ export function LearningModulesListClient({
               </Card>
             </div>
           )}
+
+          {/* 4. CERTIFICATES (Course-Wide per Thematic Area) */}
+          {(activeTab === "all" || activeTab === "certificates") &&
+            Number(selectedArea.id) > 0 && (
+              <ThematicAreaCertificatesSection
+                thematicAreaId={Number(selectedArea.id)}
+                thematicAreaName={selectedArea.name}
+                isMentee={isMentee}
+                isSuperAdmin={isSuperAdmin}
+                isMentor={isMentor}
+                menteeId={courseFlow?.menteeId ?? null}
+                cycleId={courseFlow?.cycleId ?? null}
+              />
+            )}
         </div>
       )}
 
@@ -2207,12 +2294,8 @@ export function LearningModulesListClient({
                         ? "Submit Pre-Exam & Unlock Modules"
                         : "Submit Post-Exam"
                     }
-                    onSubmitAnswers={(answers) =>
-                      handleSubmitCourseExam(
-                        activeExamModalBank,
-                        activeExamModalBank.stage,
-                        answers
-                      )
+                    onAttemptFinalized={(result) =>
+                      handleExamAttemptFinalized(activeExamModalBank, result)
                     }
                     onDone={() => {
                       setActiveExamModalBank(null);

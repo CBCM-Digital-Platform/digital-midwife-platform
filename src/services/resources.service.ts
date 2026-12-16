@@ -88,8 +88,12 @@ export function isPracticalAssessmentResource(item: {
 /**
  * Normalizes backend raw API object from /api/v1/resources to a standard AdminResource.
  */
-export function normalizeAdminResource(raw: any): AdminResource {
-  const id = String(raw?.id ?? raw?._id ?? "");
+export function normalizeAdminResource(inputRaw: any): AdminResource {
+  const raw =
+    inputRaw?.resource && typeof inputRaw.resource === "object"
+      ? { ...inputRaw.resource, thematic_area_id: inputRaw.resource.thematic_area_id ?? inputRaw.thematic_area_id, thematicAreaId: inputRaw.resource.thematicAreaId ?? inputRaw.thematicAreaId }
+      : inputRaw;
+  const id = String(raw?.id ?? raw?._id ?? inputRaw?.resource_id ?? inputRaw?.resourceId ?? "");
   const title = String(raw?.title || raw?.name || "Untitled Resource").trim();
   const description = String(raw?.description || raw?.summary || "").trim();
 
@@ -145,8 +149,18 @@ export function normalizeAdminResource(raw: any): AdminResource {
     fileId,
     fileName,
     fileSizeMb,
-    thematicAreaId: raw?.thematic_area_id || raw?.thematicAreaId,
-    thematicAreaName: raw?.thematicArea?.name || raw?.thematic_area_name,
+    thematicAreaId:
+      raw?.thematic_area_id ??
+      raw?.thematicAreaId ??
+      raw?.thematicArea?.id ??
+      raw?.thematic_area?.id ??
+      raw?.module?.thematic_area_id ??
+      raw?.module?.thematicAreaId,
+    thematicAreaName:
+      raw?.thematicArea?.name ??
+      raw?.thematic_area?.name ??
+      raw?.thematic_area_name ??
+      raw?.thematicAreaName,
     moduleId: raw?.module_id ?? raw?.moduleId ?? raw?.module?.id,
     category: resolvedCategory,
     examinationStage: raw?.examination_stage ?? raw?.examinationStage,
@@ -248,13 +262,20 @@ async function isMockUserSession(): Promise<boolean> {
 }
 
 /** GET /api/v1/resources. Visibility is enforced by the backend actor scope. */
-export async function getResources(): Promise<AdminResource[]> {
+export async function getResources(filters?: {
+  category?: string;
+  thematicAreaId?: string | number;
+}): Promise<AdminResource[]> {
   const mergedList: AdminResource[] = [];
   const seenIds = new Set<string>();
 
+  const query = new URLSearchParams({ limit: "100" });
+  if (filters?.category) query.set("category", filters.category);
+  if (filters?.thematicAreaId) query.set("thematic_area_id", String(filters.thematicAreaId));
+
   // 1. Fetch standard resources
   try {
-    const res = await apiClient.get<any>(`${ENDPOINTS.RESOURCES.BASE}?limit=100`);
+    const res = await apiClient.get<any>(`${ENDPOINTS.RESOURCES.BASE}?${query.toString()}`);
 
     const rawList = Array.isArray(res?.data)
       ? res.data

@@ -39,9 +39,6 @@ export function PassingRuleFormDialog({
   const [thematicAreaId, setThematicAreaId] = useState<string>("");
   const [thematicAreaError, setThematicAreaError] = useState<string | null>(null);
 
-  const [preTestThreshold, setPreTestThreshold] = useState<string>("70");
-  const [preTestError, setPreTestError] = useState<string | null>(null);
-
   const [postTestThreshold, setPostTestThreshold] = useState<string>("75");
   const [postTestError, setPostTestError] = useState<string | null>(null);
 
@@ -58,21 +55,18 @@ export function PassingRuleFormDialog({
     if (rule) {
       setCycleId(rule.cycle_id ? String(rule.cycle_id) : "");
       setThematicAreaId(rule.thematic_area_id ? String(rule.thematic_area_id) : "");
-      setPreTestThreshold(String(rule.pre_test_threshold ?? rule.criteria_min_score ?? 70));
       setPostTestThreshold(String(rule.post_test_threshold ?? rule.theory_min_score ?? 75));
       setPracticalThreshold(String(rule.practical_threshold ?? rule.practical_min_score ?? 3));
       setIsActive(rule.is_active !== undefined ? rule.is_active : true);
     } else {
       setCycleId((prev) => prev || (cycles.length > 0 ? String(cycles[0].id) : ""));
       setThematicAreaId((prev) => prev || (thematicAreas.length > 0 ? String(thematicAreas[0].id) : ""));
-      setPreTestThreshold("70");
       setPostTestThreshold("75");
       setPracticalThreshold("3");
       setIsActive(true);
     }
     setCycleError(null);
     setThematicAreaError(null);
-    setPreTestError(null);
     setPostTestError(null);
     setPracticalError(null);
     setServerError(null);
@@ -111,14 +105,6 @@ export function PassingRuleFormDialog({
       setThematicAreaError(null);
     }
 
-    const preTestRes = validateScore(preTestThreshold, "Pre-test threshold score");
-    if (!preTestRes.valid) {
-      setPreTestError(preTestRes.error || null);
-      hasError = true;
-    } else {
-      setPreTestError(null);
-    }
-
     const postTestRes = validateScore(postTestThreshold, "Post-test theory threshold score");
     if (!postTestRes.valid) {
       setPostTestError(postTestRes.error || null);
@@ -153,7 +139,7 @@ export function PassingRuleFormDialog({
         saved = await updateAssessmentPassingRule(rule.id, {
           cycle_id: numCycleId,
           thematic_area_id: numThematicId,
-          pre_test_threshold: preTestRes.num,
+          pre_test_threshold: 0,
           post_test_threshold: postTestRes.num,
           practical_threshold: practicalValidNum,
           is_active: isActive,
@@ -162,7 +148,7 @@ export function PassingRuleFormDialog({
         saved = await createAssessmentPassingRule({
           cycle_id: numCycleId,
           thematic_area_id: numThematicId,
-          pre_test_threshold: preTestRes.num,
+          pre_test_threshold: 0,
           post_test_threshold: postTestRes.num,
           practical_threshold: practicalValidNum,
           is_active: isActive,
@@ -283,37 +269,13 @@ export function PassingRuleFormDialog({
         <div className="pt-2 border-t border-gray-100">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <p className="text-xs font-semibold text-gray-700">
-              Passing Thresholds (Pre-Test & Post-Test Theory: 0–100%, Practical OSCE: Level 1–5)
+              Passing Thresholds (Post-Test Theory: 0–100%, Practical Assessment: Level 1–5)
             </p>
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-[#194611] border border-emerald-200">
-              Composite Pass: Theory (min {postTestThreshold || 0}%) + Practical (min Level {practicalThreshold || 1}/5) = 100%
+              Pass Criteria: Post-Test (min {postTestThreshold || 0}%) + Practical (min Level {practicalThreshold || 1}/5)
             </span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {/* Pre-Test Threshold */}
-            <div>
-              <Label htmlFor="rule-pretest" className="block text-[11px] font-medium text-gray-600 mb-1">
-                Pre-Test Threshold (%)
-              </Label>
-              <Input
-                id="rule-pretest"
-                type="number"
-                min="0"
-                max="100"
-                step="1"
-                value={preTestThreshold}
-                onChange={(e) => {
-                  setPreTestThreshold(e.target.value);
-                  if (preTestError) setPreTestError(null);
-                }}
-                required
-                className={cn("h-9 text-sm", preTestError && "border-red-500 focus-visible:ring-red-500")}
-              />
-              {preTestError && (
-                <p className="text-[10px] text-red-600 mt-1">{preTestError}</p>
-              )}
-            </div>
-
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {/* Post-Test Theory Threshold */}
             <div>
               <Label htmlFor="rule-posttest" className="block text-[11px] font-medium text-gray-600 mb-1">
@@ -341,7 +303,7 @@ export function PassingRuleFormDialog({
             {/* Practical Threshold (Scale 1 - 5) */}
             <div>
               <Label htmlFor="rule-practical" className="block text-[11px] font-medium text-gray-600 mb-1">
-                Practical OSCE Min (1 - 5) <span className="text-red-500">*</span>
+                Practical Assessment Min (1 - 5) <span className="text-red-500">*</span>
               </Label>
               <select
                 id="rule-practical"

@@ -27,6 +27,7 @@ import {
   Newspaper,
   PanelsTopLeft,
   SlidersHorizontal,
+  Award,
   type LucideIcon,
 } from "lucide-react";
 import { NavItem } from "@/types/navigation";
@@ -59,6 +60,7 @@ const iconMap: Record<string, LucideIcon> = {
   "landing-page": PanelsTopLeft,
   "passing-rules": SlidersHorizontal,
   "assessment-passing-rules": SlidersHorizontal,
+  certificates: Award,
 };
 
 interface SidebarNavProps {

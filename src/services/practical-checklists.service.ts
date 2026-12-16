@@ -7,6 +7,21 @@ export type PracticalEvaluationItemStatus =
   | "not_observed"
   | "not_applicable";
 
+export type PracticalEvaluationRating =
+  | "EXCELLENT"
+  | "VERY_GOOD"
+  | "GOOD"
+  | "SATISFACTORY"
+  | "POOR";
+
+export const PRACTICAL_RATING_POINTS: Record<PracticalEvaluationRating, number> = {
+  EXCELLENT: 5,
+  VERY_GOOD: 4,
+  GOOD: 3,
+  SATISFACTORY: 2,
+  POOR: 1,
+};
+
 export interface PracticalChecklistItem {
   id?: number;
   item_text: string;
@@ -38,8 +53,10 @@ export interface UpdatePracticalChecklistPayload {
 
 export interface PracticalEvaluationResponseRecord {
   checklist_item_id: number;
-  status: PracticalEvaluationItemStatus;
+  rating?: PracticalEvaluationRating;
+  status?: PracticalEvaluationItemStatus;
   score?: number;
+  points?: number;
   comment?: string;
   not_applicable_reason?: string;
 }
@@ -49,6 +66,9 @@ export interface PracticalEvaluationSummary {
   checklist_id?: number;
   checklist_version?: number;
   practical_score?: number | null;
+  total_earned_points?: number | null;
+  maximum_possible_points?: number | null;
+  practical_percentage?: number | null;
   submitted_at?: string | null;
   status?: string;
   responses: PracticalEvaluationResponseRecord[];
@@ -72,6 +92,7 @@ export interface PracticalChecklist {
 
 export interface SubmitPracticalEvaluationPayload {
   checklist_id: number;
+  module_id?: number | null;
   responses: PracticalEvaluationResponseRecord[];
   practical_score?: number;
   practical_feedback?: string;
@@ -166,6 +187,22 @@ function normalizeEvaluationStatus(
   return "not_observed";
 }
 
+function normalizeEvaluationRating(
+  value: unknown
+): PracticalEvaluationRating | undefined {
+  const s = String(value ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+  if (
+    s === "EXCELLENT" ||
+    s === "VERY_GOOD" ||
+    s === "GOOD" ||
+    s === "SATISFACTORY" ||
+    s === "POOR"
+  ) {
+    return s;
+  }
+  return undefined;
+}
+
 function normalizeEvaluationSummary(raw: unknown): PracticalEvaluationSummary | null {
   const rec = asRecord(raw);
   const rawResponses = Array.isArray(rec.responses)
@@ -180,11 +217,15 @@ function normalizeEvaluationSummary(raw: unknown): PracticalEvaluationSummary | 
       const r = asRecord(entry);
       const itemId = Number(r.checklist_item_id ?? r.item_id ?? r.id);
       if (!Number.isFinite(itemId) || itemId < 1) return null;
+      const ratingVal = normalizeEvaluationRating(r.rating);
+      const pointsVal = Number(r.points ?? r.earned_points);
       const scoreVal = Number(r.score);
       const record: PracticalEvaluationResponseRecord = {
         checklist_item_id: itemId,
         status: normalizeEvaluationStatus(r.status),
       };
+      if (ratingVal) record.rating = ratingVal;
+      if (Number.isFinite(pointsVal)) record.points = pointsVal;
       if (Number.isFinite(scoreVal)) record.score = scoreVal;
       if (typeof r.comment === "string" && r.comment) record.comment = r.comment;
       if (typeof r.not_applicable_reason === "string" && r.not_applicable_reason) {
@@ -195,6 +236,9 @@ function normalizeEvaluationSummary(raw: unknown): PracticalEvaluationSummary | 
     .filter((item): item is PracticalEvaluationResponseRecord => item !== null);
 
   const practicalScoreNum = Number(rec.practical_score);
+  const totalEarnedNum = Number(rec.total_earned_points);
+  const maxPossibleNum = Number(rec.maximum_possible_points);
+  const pctNum = Number(rec.practical_percentage);
   return {
     id: Number.isFinite(Number(rec.id)) ? Number(rec.id) : undefined,
     checklist_id: Number.isFinite(Number(rec.checklist_id))
@@ -204,6 +248,9 @@ function normalizeEvaluationSummary(raw: unknown): PracticalEvaluationSummary | 
       ? Number(rec.checklist_version)
       : undefined,
     practical_score: Number.isFinite(practicalScoreNum) ? practicalScoreNum : null,
+    total_earned_points: Number.isFinite(totalEarnedNum) ? totalEarnedNum : null,
+    maximum_possible_points: Number.isFinite(maxPossibleNum) ? maxPossibleNum : null,
+    practical_percentage: Number.isFinite(pctNum) ? pctNum : null,
     submitted_at: typeof rec.submitted_at === "string" ? rec.submitted_at : null,
     status: typeof rec.status === "string" ? rec.status : undefined,
     responses,
@@ -671,10 +718,17 @@ export async function submitAssessmentPracticalEvaluation(
 
   const requestBody = {
     checklist_id: Number(payload.checklist_id),
+    ...(payload.module_id && Number(payload.module_id) > 0
+      ? { module_id: Number(payload.module_id) }
+      : {}),
     responses: payload.responses.map((res) => ({
       checklist_item_id: Number(res.checklist_item_id),
-      status: res.status,
-      ...(res.score !== undefined ? { score: Number(res.score) } : {}),
+      ...(res.rating
+        ? { rating: res.rating }
+        : {
+            ...(res.status ? { status: res.status } : {}),
+            ...(res.score !== undefined ? { score: Number(res.score) } : {}),
+          }),
       ...(res.comment && res.comment.trim() ? { comment: res.comment.trim() } : {}),
       ...(res.not_applicable_reason && res.not_applicable_reason.trim()
         ? { not_applicable_reason: res.not_applicable_reason.trim() }

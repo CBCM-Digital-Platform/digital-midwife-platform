@@ -1,4 +1,4 @@
-import { apiClient } from "@/lib/api-client";
+import { apiClient, ApiError } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
 import { parsePositiveInt } from "@/services/learning.service";
 
@@ -32,6 +32,8 @@ export interface ExamSummary {
   stage: ExamStage;
   cycleId: number | null;
   thematicAreaId: number | null;
+  questionSetId?: number | null;
+  durationMinutes?: number | null;
   version: number;
   totalQuestions: number;
   totalMarks: number;
@@ -112,8 +114,66 @@ export interface ExamStageResult {
   earnedMarks: number;
   totalMarks: number;
   percentage: number;
+  passed?: boolean;
   submittedAt: string;
   questionResults?: ExamSubmittedQuestionResult[];
+}
+
+export interface ExamDurationResult {
+  examId: number;
+  questionSetId: number;
+  stage: ExamStage;
+  version: number;
+  durationMinutes: number;
+}
+
+export interface ExamAttemptQuestion extends ExamQuestion {
+  answer: {
+    optionId: number;
+    revision: number;
+  } | null;
+}
+
+export interface ExamAttemptSession {
+  id: number;
+  examId: number;
+  menteeId: number;
+  stage: ExamStage;
+  questionSetId: number;
+  questionSetVersion: number;
+  status: "IN_PROGRESS" | "SUBMITTED" | "EXPIRED";
+  durationMinutes: number;
+  startedAt: string;
+  deadlineAt: string;
+  serverNow: string;
+  remainingSeconds: number;
+  submittedAt: string | null;
+  finalizedAt: string | null;
+  timeSpentSeconds: number | null;
+}
+
+export interface ExamAttemptResponsePayload {
+  attempt: ExamAttemptSession;
+  questions: ExamAttemptQuestion[];
+  result: ExamStageResult | null;
+}
+
+export interface ExamAttemptAnswerSaveResult {
+  attemptId: number;
+  questionId: number;
+  optionId: number;
+  revision: number;
+  savedAt: string;
+}
+
+export interface ExamAttemptStatusPayload {
+  attemptId: number;
+  status: "IN_PROGRESS" | "SUBMITTED" | "EXPIRED";
+  deadlineAt: string;
+  remainingSeconds: number;
+  submittedAt: string | null;
+  timeSpentSeconds: number | null;
+  result: ExamStageResult | null;
 }
 
 type RawRecord = Record<string, unknown>;
@@ -357,6 +417,8 @@ function normalizeExamSummary(rawPayload: unknown): ExamSummary | null {
     stage: normalizeStage(raw.stage),
     cycleId: parsePositiveInt(raw.cycleId ?? raw.cycle_id ?? cycleObj.id),
     thematicAreaId: parsePositiveInt(raw.thematicAreaId ?? raw.thematic_area_id ?? thematicObj.id),
+    questionSetId: parsePositiveInt(raw.questionSetId ?? raw.question_set_id),
+    durationMinutes: asNumber(raw.durationMinutes ?? raw.duration_minutes),
     version: asNumber(raw.version) ?? 1,
     totalQuestions: asNumber(raw.totalQuestions ?? raw.total_questions) ?? 0,
     totalMarks: asNumber(raw.totalMarks ?? raw.total_marks) ?? 0,
@@ -400,12 +462,16 @@ function normalizeExamEntries(rawPayload: unknown): ExamSummary[] {
       s.isAuthorized !== undefined || s.is_authorized !== undefined
         ? asBoolean(s.isAuthorized ?? s.is_authorized)
         : base.isAuthorized;
+    const setId = parsePositiveInt(s.id ?? s.questionSetId ?? s.question_set_id);
+    const durationMin = asNumber(s.durationMinutes ?? s.duration_minutes) ?? base.durationMinutes ?? null;
 
     const existing = byStage.get(stageVal);
     if (!existing || ver >= existing.version) {
       byStage.set(stageVal, {
         ...base,
         stage: stageVal,
+        questionSetId: setId ?? base.questionSetId ?? null,
+        durationMinutes: durationMin,
         version: ver,
         totalQuestions: qsCount,
         totalMarks: marksCount,
@@ -498,6 +564,17 @@ export async function getExam(
             : [];
   const questions = normalizeQuestions(rawQuestions);
   const stageVersion = asNumber(matchingStageSet?.version ?? questionSet.version) ?? summary.version;
+  const stageQuestionSetId =
+    parsePositiveInt(matchingStageSet?.id ?? questionSet.id) ?? summary.questionSetId ?? null;
+  const stageDurationMinutes =
+    asNumber(
+      matchingStageSet?.durationMinutes ??
+        matchingStageSet?.duration_minutes ??
+        questionSet.durationMinutes ??
+        questionSet.duration_minutes
+    ) ??
+    summary.durationMinutes ??
+    null;
   const stageMarks =
     asNumber(
       matchingStageSet?.totalMarks ??
@@ -508,6 +585,8 @@ export async function getExam(
   return {
     ...summary,
     stage: targetStage,
+    questionSetId: stageQuestionSetId,
+    durationMinutes: stageDurationMinutes,
     version: stageVersion,
     totalMarks: stageMarks,
     totalQuestions: questions.length > 0 ? questions.length : summary.totalQuestions,
@@ -660,6 +739,11 @@ export async function importExamFromCsv(input: ImportExamCsvInput): Promise<Impo
   return {
     ...summary,
     stage: importedStage,
+    questionSetId: parsePositiveInt(qSetRec.id) ?? summary.questionSetId ?? null,
+    durationMinutes:
+      asNumber(qSetRec.durationMinutes ?? qSetRec.duration_minutes) ??
+      summary.durationMinutes ??
+      null,
     version: asNumber(qSetRec.version) ?? summary.version,
     totalQuestions: questionsCreated || summary.totalQuestions,
     totalMarks: asNumber(qSetRec.totalMarks ?? qSetRec.total_marks) ?? summary.totalMarks,
@@ -987,6 +1071,12 @@ export interface MenteePostTestAccessModuleStatus {
   completedRequiredResources: number;
 }
 
+export interface PostTestScoreSummary {
+  earnedMarks: number;
+  totalMarks: number;
+  percentage: number;
+}
+
 export interface MenteePostTestAccessStatus {
   examId: number;
   menteeId: number;
@@ -1007,7 +1097,7 @@ export interface MenteePostTestAccessStatus {
   grantedByMentorId: number | null;
   eligibleToGrant: boolean;
   postTestSubmitted?: boolean;
-  postTestScore?: number | null;
+  postTestScore?: PostTestScoreSummary | null;
   postTestCompletedAt?: string | null;
 }
 
@@ -1063,7 +1153,23 @@ export async function getMenteePostTestAccessStatus(
       typeof (data.postTestSubmitted ?? data.post_test_submitted) === "boolean"
         ? asBoolean(data.postTestSubmitted ?? data.post_test_submitted)
         : undefined,
-    postTestScore: asNumber(data.postTestScore ?? data.post_test_score),
+    postTestScore: (() => {
+      const rawScore = data.postTestScore ?? data.post_test_score;
+      if (rawScore && typeof rawScore === "object" && !Array.isArray(rawScore)) {
+        const s = asRecord(rawScore);
+        const pct = asNumber(s.percentage);
+        if (pct === null) return null;
+        return {
+          earnedMarks: asNumber(s.earnedMarks ?? s.earned_marks) ?? 0,
+          totalMarks: asNumber(s.totalMarks ?? s.total_marks) ?? 0,
+          percentage: pct,
+        };
+      }
+      const scalar = asNumber(rawScore);
+      return scalar !== null
+        ? { earnedMarks: scalar, totalMarks: 100, percentage: scalar }
+        : null;
+    })(),
     postTestCompletedAt: asString(
       data.postTestCompletedAt ?? data.post_test_completed_at
     ),
@@ -1100,5 +1206,340 @@ export async function grantMenteePostTestAccess(
     menteeId: parsePositiveInt(data.menteeId) ?? numericMenteeId,
     mentorId: parsePositiveInt(data.mentorId),
     grantedAt: asString(data.grantedAt),
+  };
+}
+
+/**
+ * POST / PUT /api/v1/exams/{examId}/question-sets/{questionSetId}/duration
+ * Super Admin only. Configures (1-180 min) or updates duration for future attempts.
+ */
+export async function setExamQuestionSetDuration(
+  examId: string | number,
+  questionSetId: string | number,
+  durationMinutes: number,
+  options?: { isUpdate?: boolean }
+): Promise<ExamDurationResult> {
+  const numericExamId = parsePositiveInt(examId);
+  const numericSetId = parsePositiveInt(questionSetId);
+  if (!numericExamId || !numericSetId) {
+    throw new Error("Valid examination and question-set IDs are required.");
+  }
+  const mins = Math.round(Number(durationMinutes));
+  if (!Number.isInteger(mins) || mins < 1 || mins > 180) {
+    throw new Error("Duration must be a whole number between 1 and 180 minutes.");
+  }
+
+  const endpoint = ENDPOINTS.EXAMS.QUESTION_SET_DURATION(numericExamId, numericSetId);
+  const body = { durationMinutes: mins };
+
+  let res: unknown;
+  if (options?.isUpdate) {
+    res = await apiClient.put<unknown>(endpoint, body);
+  } else {
+    try {
+      res = await apiClient.post<unknown>(endpoint, body);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        res = await apiClient.put<unknown>(endpoint, body);
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  const data = asRecord(unwrapData(res));
+  return {
+    examId: parsePositiveInt(data.examId) ?? numericExamId,
+    questionSetId: parsePositiveInt(data.questionSetId) ?? numericSetId,
+    stage: normalizeStage(data.stage),
+    version: asNumber(data.version) ?? 1,
+    durationMinutes: asNumber(data.durationMinutes) ?? mins,
+  };
+}
+
+function normalizeAttemptStatus(value: unknown): "IN_PROGRESS" | "SUBMITTED" | "EXPIRED" {
+  const upper = String(value ?? "").toUpperCase();
+  if (upper === "SUBMITTED") return "SUBMITTED";
+  if (upper === "EXPIRED") return "EXPIRED";
+  return "IN_PROGRESS";
+}
+
+function normalizeAttemptPayload(
+  rawPayload: unknown,
+  fallbackExamId: number,
+  fallbackStage?: ExamStage
+): ExamAttemptResponsePayload {
+  const data = asRecord(unwrapData(rawPayload));
+  const rawAttempt = asRecord(data.attempt);
+  const attemptId = parsePositiveInt(rawAttempt.id ?? data.attemptId) ?? 0;
+  const stage = normalizeStage(rawAttempt.stage ?? fallbackStage);
+
+  const attempt: ExamAttemptSession = {
+    id: attemptId,
+    examId: parsePositiveInt(rawAttempt.examId) ?? fallbackExamId,
+    menteeId: parsePositiveInt(rawAttempt.menteeId) ?? 0,
+    stage,
+    questionSetId: parsePositiveInt(rawAttempt.questionSetId) ?? 0,
+    questionSetVersion: asNumber(rawAttempt.questionSetVersion) ?? 1,
+    status: normalizeAttemptStatus(rawAttempt.status),
+    durationMinutes: asNumber(rawAttempt.durationMinutes) ?? 30,
+    startedAt: asString(rawAttempt.startedAt) ?? new Date().toISOString(),
+    deadlineAt: asString(rawAttempt.deadlineAt) ?? new Date().toISOString(),
+    serverNow: asString(rawAttempt.serverNow) ?? new Date().toISOString(),
+    remainingSeconds: Math.max(0, Math.floor(asNumber(rawAttempt.remainingSeconds) ?? 0)),
+    submittedAt: asString(rawAttempt.submittedAt),
+    finalizedAt: asString(rawAttempt.finalizedAt),
+    timeSpentSeconds: asNumber(rawAttempt.timeSpentSeconds),
+  };
+
+  const questions: ExamAttemptQuestion[] = asArray(data.questions)
+    .map((entry, idx): ExamAttemptQuestion | null => {
+      const qId = parsePositiveInt(entry.id ?? entry.questionId);
+      const text = extractQuestionText(entry);
+      if (!qId || !text) return null;
+      const rawAns = entry.answer && typeof entry.answer === "object" ? asRecord(entry.answer) : null;
+      const optId = rawAns ? parsePositiveInt(rawAns.optionId ?? rawAns.option_id) : null;
+      const rev = rawAns ? asNumber(rawAns.revision) : null;
+
+      return {
+        id: qId,
+        text,
+        order: asNumber(entry.order) ?? idx + 1,
+        marks: asNumber(entry.marks) ?? 1,
+        options: normalizeOptions(entry),
+        answer: optId
+          ? { optionId: optId, revision: rev !== null ? Math.max(0, rev) : 1 }
+          : null,
+      };
+    })
+    .filter((q): q is ExamAttemptQuestion => q !== null)
+    .sort((a, b) => a.order - b.order);
+
+  const rawResult =
+    data.result && typeof data.result === "object" ? asRecord(data.result) : null;
+  const result: ExamStageResult | null = rawResult
+    ? {
+        examId: attempt.examId,
+        stage,
+        earnedMarks: asNumber(rawResult.earnedMarks) ?? 0,
+        totalMarks: asNumber(rawResult.totalMarks) ?? 0,
+        percentage: asNumber(rawResult.percentage) ?? 0,
+        passed:
+          typeof rawResult.passed === "boolean" ? rawResult.passed : undefined,
+        submittedAt:
+          attempt.submittedAt ?? attempt.finalizedAt ?? new Date().toISOString(),
+      }
+    : null;
+
+  return { attempt, questions, result };
+}
+
+/**
+ * POST /api/v1/exams/{examId}/attempts
+ * Starts a new randomized attempt or resumes the existing in-progress attempt.
+ */
+export async function startExamAttempt(
+  examId: string | number,
+  stage: ExamStage
+): Promise<ExamAttemptResponsePayload> {
+  const numericExamId = parsePositiveInt(examId);
+  if (!numericExamId) {
+    throw new Error("Invalid examination ID.");
+  }
+  const res = await apiClient.post<unknown>(ENDPOINTS.EXAMS.ATTEMPTS(numericExamId), {
+    stage,
+  });
+  return normalizeAttemptPayload(res, numericExamId, stage);
+}
+
+/**
+ * GET /api/v1/exams/{examId}/attempts/{attemptId}
+ * Retrieves/resumes an active attempt with persisted question/option order and saved answers.
+ */
+export async function getExamAttempt(
+  examId: string | number,
+  attemptId: string | number
+): Promise<ExamAttemptResponsePayload> {
+  const numericExamId = parsePositiveInt(examId);
+  const numericAttemptId = parsePositiveInt(attemptId);
+  if (!numericExamId || !numericAttemptId) {
+    throw new Error("Invalid examination or attempt ID.");
+  }
+  const res = await apiClient.get<unknown>(
+    ENDPOINTS.EXAMS.ATTEMPT_DETAIL(numericExamId, numericAttemptId)
+  );
+  return normalizeAttemptPayload(res, numericExamId);
+}
+
+/**
+ * PUT /api/v1/exams/{examId}/attempts/{attemptId}/answers/{questionId}
+ * Saves a single answer using optimistic concurrency (expectedRevision).
+ */
+export async function saveExamAttemptAnswer(
+  examId: string | number,
+  attemptId: string | number,
+  questionId: string | number,
+  optionId: number,
+  expectedRevision: number
+): Promise<ExamAttemptAnswerSaveResult> {
+  const numericExamId = parsePositiveInt(examId);
+  const numericAttemptId = parsePositiveInt(attemptId);
+  const numericQuestionId = parsePositiveInt(questionId);
+  if (!numericExamId || !numericAttemptId || !numericQuestionId || !optionId) {
+    throw new Error("Invalid attempt answer parameters.");
+  }
+  const res = await apiClient.put<unknown>(
+    ENDPOINTS.EXAMS.ATTEMPT_ANSWER(numericExamId, numericAttemptId, numericQuestionId),
+    {
+      optionId: Number(optionId),
+      expectedRevision: Math.max(0, Math.floor(expectedRevision)),
+    }
+  );
+  const data = asRecord(unwrapData(res));
+  return {
+    attemptId: parsePositiveInt(data.attemptId) ?? numericAttemptId,
+    questionId: parsePositiveInt(data.questionId) ?? numericQuestionId,
+    optionId: parsePositiveInt(data.optionId) ?? optionId,
+    revision: asNumber(data.revision) ?? expectedRevision + 1,
+    savedAt: asString(data.savedAt) ?? new Date().toISOString(),
+  };
+}
+
+/**
+ * GET /api/v1/exams/{examId}/attempts/{attemptId}/status
+ * Checks server-side attempt status and remaining time (also triggers expiry finalization if past deadline).
+ */
+export async function getExamAttemptStatus(
+  examId: string | number,
+  attemptId: string | number,
+  stage: ExamStage = "PRE_TEST"
+): Promise<ExamAttemptStatusPayload> {
+  const numericExamId = parsePositiveInt(examId);
+  const numericAttemptId = parsePositiveInt(attemptId);
+  if (!numericExamId || !numericAttemptId) {
+    throw new Error("Invalid examination or attempt ID.");
+  }
+  const res = await apiClient.get<unknown>(
+    ENDPOINTS.EXAMS.ATTEMPT_STATUS(numericExamId, numericAttemptId)
+  );
+  const data = asRecord(unwrapData(res));
+  const rawAttempt = asRecord(data.attempt);
+  const rawResult =
+    data.result && typeof data.result === "object" ? asRecord(data.result) : null;
+  const submittedAt = asString(rawAttempt.submittedAt);
+
+  return {
+    attemptId: parsePositiveInt(rawAttempt.id) ?? numericAttemptId,
+    status: normalizeAttemptStatus(rawAttempt.status),
+    deadlineAt: asString(rawAttempt.deadlineAt) ?? new Date().toISOString(),
+    remainingSeconds: Math.max(0, Math.floor(asNumber(rawAttempt.remainingSeconds) ?? 0)),
+    submittedAt,
+    timeSpentSeconds: asNumber(rawAttempt.timeSpentSeconds),
+    result: rawResult
+      ? {
+          examId: numericExamId,
+          stage,
+          earnedMarks: asNumber(rawResult.earnedMarks) ?? 0,
+          totalMarks: asNumber(rawResult.totalMarks) ?? 0,
+          percentage: asNumber(rawResult.percentage) ?? 0,
+          passed:
+            typeof rawResult.passed === "boolean" ? rawResult.passed : undefined,
+          submittedAt: submittedAt ?? new Date().toISOString(),
+        }
+      : null,
+  };
+}
+
+/**
+ * POST /api/v1/exams/{examId}/attempts/{attemptId}/submit
+ * Finalizes and scores an active examination attempt.
+ */
+export async function submitExamAttempt(
+  examId: string | number,
+  attemptId: string | number,
+  stage: ExamStage
+): Promise<ExamStageResult> {
+  const numericExamId = parsePositiveInt(examId);
+  const numericAttemptId = parsePositiveInt(attemptId);
+  if (!numericExamId || !numericAttemptId) {
+    throw new Error("Invalid examination or attempt ID.");
+  }
+  const res = await apiClient.post<unknown>(
+    ENDPOINTS.EXAMS.ATTEMPT_SUBMIT(numericExamId, numericAttemptId)
+  );
+  const data = asRecord(unwrapData(res));
+  const rawResult = asRecord(data.result);
+  return {
+    examId: numericExamId,
+    stage,
+    earnedMarks: asNumber(rawResult.earnedMarks) ?? 0,
+    totalMarks: asNumber(rawResult.totalMarks) ?? 0,
+    percentage: asNumber(rawResult.percentage) ?? 0,
+    passed: typeof rawResult.passed === "boolean" ? rawResult.passed : undefined,
+    submittedAt:
+      asString(data.submittedAt ?? data.finalizedAt) ?? new Date().toISOString(),
+  };
+}
+
+/**
+ * GET /api/v1/exams/{examId}/POST_TEST/review
+ * Mentee only. Opens the authenticated mentee's POST_TEST answer review ONCE (permanently consumes access).
+ */
+export async function getPostTestReview(
+  examId: string | number
+): Promise<ExamStageResult> {
+  const numericExamId = parsePositiveInt(examId);
+  if (!numericExamId) {
+    throw new Error("Invalid examination ID.");
+  }
+  const res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.POST_TEST_REVIEW(numericExamId));
+  const data = asRecord(unwrapData(res));
+  const rawResult = asRecord(data.result);
+  const rawQuestions = asArray(data.questions);
+
+  const questionResults: ExamSubmittedQuestionResult[] = rawQuestions
+    .map((entry): ExamSubmittedQuestionResult | null => {
+      const qId = parsePositiveInt(entry.questionId ?? entry.id);
+      if (!qId) return null;
+      const sel =
+        entry.selectedAnswer && typeof entry.selectedAnswer === "object"
+          ? asRecord(entry.selectedAnswer)
+          : null;
+      const cor = asRecord(entry.correctAnswer);
+      const selectedOptionId = sel ? parsePositiveInt(sel.optionId ?? sel.id) : null;
+      const correctOptionId = parsePositiveInt(cor.optionId ?? cor.id);
+      const isCorrectRaw = entry.isCorrect;
+      const marks = asNumber(entry.marks) ?? 1;
+      const isCorrect =
+        typeof isCorrectRaw === "boolean"
+          ? isCorrectRaw
+          : String(entry.status ?? "").toUpperCase() === "CORRECT"
+            ? true
+            : String(entry.status ?? "").toUpperCase() === "INCORRECT"
+              ? false
+              : null;
+
+      return {
+        questionId: qId,
+        selectedOptionId,
+        correctOptionId,
+        correctAnswerLabel: asString(cor.label),
+        correctAnswerText: asString(cor.text),
+        isCorrect,
+        earnedMarks: isCorrect === true ? marks : isCorrect === false ? 0 : null,
+        maxMarks: marks,
+      };
+    })
+    .filter((q): q is ExamSubmittedQuestionResult => q !== null);
+
+  return {
+    examId: parsePositiveInt(data.examId) ?? numericExamId,
+    stage: "POST_TEST",
+    earnedMarks: asNumber(rawResult.earnedMarks) ?? 0,
+    totalMarks: asNumber(rawResult.totalMarks) ?? 0,
+    percentage: asNumber(rawResult.percentage) ?? 0,
+    passed: typeof rawResult.passed === "boolean" ? rawResult.passed : undefined,
+    submittedAt: new Date().toISOString(),
+    questionResults,
   };
 }

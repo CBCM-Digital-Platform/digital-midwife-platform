@@ -139,12 +139,36 @@ export function PracticalAssessmentFlow({
     let isMounted = true;
     (async () => {
       try {
-        const [mods, chks, menteeList, areas] = await Promise.all([
-          getModules(),
-          getPracticalChecklists({ status: "published", limit: 100 }),
-          getMyMentees(),
+        const [mods, rawChks, menteeList, areas] = await Promise.all([
+          getModules().catch(() => [] as LearningModule[]),
+          getPracticalChecklists({ limit: 100 }),
+          getMyMentees().catch(() => [] as MyMentee[]),
           getThematicAreas().catch(() => [] as ThematicArea[]),
         ]);
+
+        // Filter out explicit draft/archived statuses while keeping published checklists
+        // regardless of backend status casing, and hydrate module_id / items if omitted on list items.
+        const publishedChks = rawChks.filter((chk) => {
+          const st = String(chk.status ?? "published").trim().toLowerCase();
+          return st !== "draft" && st !== "archived";
+        });
+        const chks = await Promise.all(
+          publishedChks.map(async (chk) => {
+            if (chk.module_id && chk.items.length > 0) return chk;
+            try {
+              const detailed = await getPracticalChecklistById(chk.id);
+              return {
+                ...chk,
+                ...detailed,
+                module_id: detailed.module_id ?? chk.module_id ?? null,
+                items: detailed.items.length > 0 ? detailed.items : chk.items,
+              };
+            } catch {
+              return chk;
+            }
+          })
+        );
+
         const contentsPairs = await Promise.all(
           mods.map(async (mod) => {
             const list = await getModuleContents(mod.id).catch(() => [] as ModuleContent[]);
@@ -290,8 +314,11 @@ export function PracticalAssessmentFlow({
       const areaChecklists = areaId ? byArea.get(areaId) ?? [] : [];
       if (areaChecklists.length === 0) continue;
 
-      const modChecklists = areaChecklists.filter((chk) =>
-        checklistMatchesModule(chk, mod)
+      // Only include checklists that belong to a specific module (ignore older module-less checklists)
+      const modChecklists = areaChecklists.filter(
+        (chk) =>
+          Boolean(chk.module_id && Number(chk.module_id) > 0) &&
+          checklistMatchesModule(chk, mod)
       );
       if (modChecklists.length === 0) continue;
 

@@ -1,4 +1,4 @@
-import { apiClient } from "@/lib/api-client";
+import { apiClient, ApiError } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
 import { getMyMentees } from "@/services/my-mentees.service";
 import type {
@@ -739,6 +739,15 @@ export async function patchAssessment(
     await apiClient.patch(ENDPOINTS.ASSESSMENTS.DETAIL(id), data);
 }
 
+/**
+ * DELETE /api/v1/assessments/{id}
+ * Permanently deletes a draft assessment (and its child records).
+ */
+export async function deleteAssessment(assessmentId: string | number): Promise<void> {
+    const id = requireAssessmentId(assessmentId);
+    await apiClient.delete(ENDPOINTS.ASSESSMENTS.DETAIL(id));
+}
+
 export async function syncAssessmentCriteria(assessmentId: string | number): Promise<unknown> {
     const id = requireAssessmentId(assessmentId);
     return apiClient.post<unknown>(ENDPOINTS.ASSESSMENTS.SYNC_CRITERIA(id));
@@ -753,11 +762,22 @@ export interface TheoreticalComponentResult {
     score: number | null;
     minimumScore: number | null;
     status: string;
+    informational?: boolean;
+    requiredForCertificate?: boolean;
     examTitle?: string;
     earnedMarks?: number | null;
     totalMarks?: number | null;
     percentage?: number | null;
     evaluatedAt?: string | null;
+}
+
+export interface PracticalModuleEligibilityItem {
+    moduleId: number;
+    moduleTitle: string | null;
+    status: string;
+    procedure: string | null;
+    practicalScore: number | null;
+    practicalPassed: boolean | null;
 }
 
 export interface AssessmentTheoreticalResults {
@@ -768,6 +788,12 @@ export interface AssessmentTheoreticalResults {
     practicalScore: number | null;
     practicalMinimum: number | null;
     practicalStatus: string;
+    practicalModules?: PracticalModuleEligibilityItem[];
+    unmetRequirements?: string[];
+    lifecycleState?: string;
+    prerequisitesMet?: boolean;
+    noActivePassingRule?: boolean;
+    errorReason?: string | null;
 }
 
 export async function getAssessmentTheoreticalResults(
@@ -780,6 +806,7 @@ export async function getAssessmentTheoreticalResults(
         );
         const data = asRecord(unwrap(res));
         const components = asRecord(data.components);
+        const passingRule = asRecord(data.passing_rule);
         const parseComp = (rawComp: unknown): TheoreticalComponentResult => {
             const c = asRecord(rawComp);
             const exam = asRecord(c.exam_result);
@@ -787,6 +814,11 @@ export async function getAssessmentTheoreticalResults(
                 score: optionalNumber(c.score ?? exam.percentage) ?? null,
                 minimumScore: optionalNumber(c.minimum_score) ?? null,
                 status: String(c.status ?? "pending"),
+                informational: Boolean(c.informational),
+                requiredForCertificate:
+                    typeof c.required_for_certificate === "boolean"
+                        ? c.required_for_certificate
+                        : undefined,
                 examTitle: typeof exam.exam_title === "string" ? exam.exam_title : undefined,
                 earnedMarks: optionalNumber(exam.earned_marks) ?? null,
                 totalMarks: optionalNumber(exam.total_marks) ?? null,
@@ -795,16 +827,78 @@ export async function getAssessmentTheoreticalResults(
             };
         };
         const prac = asRecord(components.practical);
+        const rawModules = Array.isArray(prac.modules) ? prac.modules : [];
+        const practicalModules: PracticalModuleEligibilityItem[] = rawModules
+            .map((m): PracticalModuleEligibilityItem | null => {
+                const mr = asRecord(m);
+                const mId = Number(mr.module_id ?? mr.moduleId ?? 0);
+                if (!Number.isFinite(mId) || mId <= 0) return null;
+                return {
+                    moduleId: mId,
+                    moduleTitle: typeof mr.module_title === "string" ? mr.module_title : null,
+                    status: String(mr.status ?? "pending"),
+                    procedure: typeof mr.procedure === "string" ? mr.procedure : null,
+                    practicalScore: optionalNumber(mr.practical_score) ?? null,
+                    practicalPassed:
+                        typeof mr.practical_passed === "boolean" ? mr.practical_passed : null,
+                };
+            })
+            .filter((item): item is PracticalModuleEligibilityItem => item !== null);
+
+        const unmetRequirements = Array.isArray(data.unmet_requirements)
+            ? data.unmet_requirements.filter((r): r is string => typeof r === "string" && r.trim().length > 0)
+            : [];
+
+        const postComp = parseComp(components.post_test);
+        if (postComp.minimumScore === null && optionalNumber(passingRule.post_test_threshold) !== undefined) {
+            postComp.minimumScore = optionalNumber(passingRule.post_test_threshold) ?? null;
+        }
+        const pracMin =
+            optionalNumber(prac.minimum_score) ??
+            optionalNumber(passingRule.practical_threshold) ??
+            null;
+
         return {
             eligibilityStatus: String(data.eligibility_status ?? "pending"),
             eligibleForCertificate: Boolean(data.eligible_for_certificate),
-            preTest: parseComp(components.pre_test),
-            postTest: parseComp(components.post_test),
+            preTest: {
+                ...parseComp(components.pre_test),
+                informational: true,
+                requiredForCertificate: false,
+            },
+            postTest: postComp,
             practicalScore: optionalNumber(prac.score) ?? null,
-            practicalMinimum: optionalNumber(prac.minimum_score) ?? null,
+            practicalMinimum: pracMin,
             practicalStatus: String(prac.status ?? "pending"),
+            practicalModules,
+            unmetRequirements,
+            lifecycleState: typeof data.lifecycle_state === "string" ? data.lifecycle_state : undefined,
+            prerequisitesMet:
+                typeof data.prerequisites_met === "boolean" ? data.prerequisites_met : undefined,
         };
-    } catch {
+    } catch (err) {
+        if (err instanceof ApiError && err.status === 422) {
+            return {
+                eligibilityStatus: "no_active_passing_rule",
+                eligibleForCertificate: false,
+                preTest: {
+                    score: null,
+                    minimumScore: null,
+                    status: "diagnostic",
+                    informational: true,
+                    requiredForCertificate: false,
+                },
+                postTest: { score: null, minimumScore: null, status: "pending" },
+                practicalScore: null,
+                practicalMinimum: null,
+                practicalStatus: "pending",
+                unmetRequirements: [
+                    err.message || "No active passing rule is configured for this cycle/thematic area.",
+                ],
+                noActivePassingRule: true,
+                errorReason: err.message,
+            };
+        }
         return null;
     }
 }

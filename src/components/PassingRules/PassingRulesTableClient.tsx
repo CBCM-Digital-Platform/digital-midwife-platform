@@ -166,15 +166,6 @@ export function PassingRulesTableClient({
         },
       },
       {
-        accessorKey: "pre_test_threshold",
-        header: "Pre-Test Min",
-        cell: ({ row }) => (
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-800">
-            {row.original.pre_test_threshold ?? row.original.criteria_min_score ?? 0}%
-          </span>
-        ),
-      },
-      {
         accessorKey: "post_test_threshold",
         header: "Post-Test Theory Min",
         cell: ({ row }) => (
@@ -185,7 +176,7 @@ export function PassingRulesTableClient({
       },
       {
         accessorKey: "practical_threshold",
-        header: "Practical OSCE Min",
+        header: "Practical Assessment Min",
         cell: ({ row }) => {
           const lvl = row.original.practical_threshold ?? row.original.practical_min_score ?? 1;
           return (

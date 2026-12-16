@@ -20,6 +20,7 @@ import {
   importExamFromCsv,
   listExams,
   publishExam,
+  setExamQuestionSetDuration,
   updateExamAnswerKey,
   type ExamAnswerKeyPayload,
   type ExamDetail,
@@ -35,6 +36,7 @@ import {
   AlertCircle,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   Eye,
   FileSpreadsheet,
   KeyRound,
@@ -206,6 +208,8 @@ export function ExamsManagerModal({
   const [inspectorWarnings, setInspectorWarnings] = useState<string[]>([]);
   const [isLoadingPanel, setIsLoadingPanel] = useState(false);
   const [isSavingAnswerKey, setIsSavingAnswerKey] = useState(false);
+  const [inspectorDurationInput, setInspectorDurationInput] = useState<string>("");
+  const [isSavingDuration, setIsSavingDuration] = useState(false);
 
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
@@ -218,6 +222,7 @@ export function ExamsManagerModal({
   const [cycleId, setCycleId] = useState<string>("");
   const [thematicAreaId, setThematicAreaId] = useState<string>("");
   const [version, setVersion] = useState("1");
+  const [importDurationMinutes, setImportDurationMinutes] = useState("30");
   const [isVersionManual, setIsVersionManual] = useState(false);
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [isImporting, setIsImporting] = useState(false);
@@ -451,8 +456,19 @@ export function ExamsManagerModal({
       if (detailRes.status === "fulfilled") {
         loadedDetail = detailRes.value;
         setSelectedExamDetail(detailRes.value);
+        const resolvedDuration = detailRes.value.durationMinutes ?? exam.durationMinutes;
+        setInspectorDurationInput(
+          resolvedDuration !== null && resolvedDuration !== undefined
+            ? String(resolvedDuration)
+            : ""
+        );
       } else {
         setSelectedExamDetail(null);
+        setInspectorDurationInput(
+          exam.durationMinutes !== null && exam.durationMinutes !== undefined
+            ? String(exam.durationMinutes)
+            : ""
+        );
         warnings.push(
           detailRes.reason instanceof Error
             ? `Question details unavailable: ${detailRes.reason.message}`
@@ -604,6 +620,70 @@ export function ExamsManagerModal({
       });
     } finally {
       setIsSavingAnswerKey(false);
+    }
+  };
+
+  const handleSaveInspectorDuration = async () => {
+    if (!inspectedExam) return;
+    const mins = Math.round(Number(inspectorDurationInput));
+    if (!Number.isInteger(mins) || mins < 1 || mins > 180) {
+      setFeedback({
+        type: "error",
+        text: "Duration must be a whole number between 1 and 180 minutes.",
+      });
+      return;
+    }
+
+    setIsSavingDuration(true);
+    setFeedback(null);
+    try {
+      let qSetId = selectedExamDetail?.questionSetId ?? inspectedExam.questionSetId ?? null;
+      if (!qSetId) {
+        const freshDetail = await getExam(inspectedExam.id, inspectedExam.stage);
+        setSelectedExamDetail(freshDetail);
+        qSetId = freshDetail.questionSetId ?? null;
+      }
+      if (!qSetId) {
+        throw new Error("Question-set ID not returned by the server for this exam stage.");
+      }
+
+      const hadDuration =
+        (selectedExamDetail?.durationMinutes ?? inspectedExam.durationMinutes ?? null) !== null;
+      const updatedDur = await setExamQuestionSetDuration(
+        inspectedExam.id,
+        qSetId,
+        mins,
+        { isUpdate: hadDuration }
+      );
+
+      const nextEntry: ExamSummary = {
+        ...inspectedExam,
+        questionSetId: updatedDur.questionSetId,
+        durationMinutes: updatedDur.durationMinutes,
+      };
+      writeKnownStageEntry(nextEntry);
+      setInspectedExamFallback(nextEntry);
+      setSelectedExamDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              questionSetId: updatedDur.questionSetId,
+              durationMinutes: updatedDur.durationMinutes,
+            }
+          : prev
+      );
+      await loadData(nextEntry);
+      setFeedback({
+        type: "success",
+        text: `Set ${formatStageLabel(inspectedExam.stage)} duration to ${updatedDur.durationMinutes} minutes.`,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to save exam duration.",
+      });
+    } finally {
+      setIsSavingDuration(false);
     }
   };
 
@@ -790,9 +870,40 @@ export function ExamsManagerModal({
         throw lastErr instanceof Error ? lastErr : new Error("CSV import failed.");
       }
 
+      let resolvedQuestionSetId = result.questionSetId ?? null;
+      let configuredDuration: number | null = result.durationMinutes ?? null;
+      const requestedDuration = Math.round(Number(importDurationMinutes));
+      let durationWarning: string | null = null;
+
+      if (Number.isInteger(requestedDuration) && requestedDuration >= 1 && requestedDuration <= 180) {
+        try {
+          if (!resolvedQuestionSetId) {
+            const detail = await getExam(result.id, stage);
+            resolvedQuestionSetId = detail.questionSetId ?? null;
+          }
+          if (resolvedQuestionSetId) {
+            const durRes = await setExamQuestionSetDuration(
+              result.id,
+              resolvedQuestionSetId,
+              requestedDuration
+            );
+            configuredDuration = durRes.durationMinutes;
+          } else {
+            durationWarning = "Duration could not be saved yet (open the exam to set duration before starting).";
+          }
+        } catch (durErr) {
+          durationWarning =
+            durErr instanceof Error
+              ? `Imported, but duration could not be set: ${durErr.message}`
+              : "Imported, but duration could not be set.";
+        }
+      }
+
       const importedEntry: ExamSummary = {
         ...result,
         stage,
+        questionSetId: resolvedQuestionSetId,
+        durationMinutes: configuredDuration,
         thematicAreaId: result.thematicAreaId ?? numericAreaId,
         cycleId: result.cycleId ?? numericCycleId,
         totalQuestions: result.totalQuestions || result.questionsCreated || 0,
@@ -802,6 +913,7 @@ export function ExamsManagerModal({
       setTitle("");
       setDescription("");
       setIsVersionManual(false);
+      setImportDurationMinutes(stage === "POST_TEST" ? "45" : "30");
       setCsvFile(null);
       setSearchQuery("");
       setStageFilter("ALL");
@@ -814,8 +926,12 @@ export function ExamsManagerModal({
       await loadData(importedEntry);
       await openInspector(importedEntry, "questions", true);
       setFeedback({
-        type: "success",
-        text: `Imported "${result.title}" (v${result.version}, ${result.questionsCreated} questions). Review questions and answers on the right, then Publish & Authorize.`,
+        type: durationWarning ? "error" : "success",
+        text:
+          durationWarning ??
+          `Imported "${result.title}" (v${result.version}, ${result.questionsCreated} questions${
+            configuredDuration ? `, ${configuredDuration} min` : ""
+          }). Review questions and answers on the right, then Publish & Authorize.`,
       });
     } catch (err: unknown) {
       setFeedback({
@@ -977,7 +1093,12 @@ export function ExamsManagerModal({
                           <button
                             key={s}
                             type="button"
-                            onClick={() => setStage(s)}
+                            onClick={() => {
+                              setStage(s);
+                              if (importDurationMinutes === "30" || importDurationMinutes === "45") {
+                                setImportDurationMinutes(s === "POST_TEST" ? "45" : "30");
+                              }
+                            }}
                             className={cn(
                               "h-10 rounded-xl border text-xs font-semibold transition-all",
                               stage === s
@@ -991,23 +1112,38 @@ export function ExamsManagerModal({
                       </div>
                     </div>
 
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-gray-700">
-                        Version
-                      </label>
-                      <Input
-                        type="number"
-                        min={1}
-                        value={version}
-                        onChange={(e) => {
-                          setIsVersionManual(true);
-                          setVersion(e.target.value);
-                        }}
-                        className="h-10 rounded-xl bg-white"
-                      />
-                      <p className="text-[10px] text-gray-500">
-                        Auto-increments automatically if a question set already exists for this stage.
-                      </p>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-gray-700">
+                          Duration (min) <span className="text-red-500">*</span>
+                        </label>
+                        <Input
+                          type="number"
+                          required
+                          min={1}
+                          max={180}
+                          value={importDurationMinutes}
+                          onChange={(e) => setImportDurationMinutes(e.target.value)}
+                          placeholder="30"
+                          className="h-10 rounded-xl bg-white"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-gray-700">
+                          Version
+                        </label>
+                        <Input
+                          type="number"
+                          min={1}
+                          value={version}
+                          onChange={(e) => {
+                            setIsVersionManual(true);
+                            setVersion(e.target.value);
+                          }}
+                          className="h-10 rounded-xl bg-white"
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -1339,6 +1475,23 @@ export function ExamsManagerModal({
                               <span className="text-[11px] font-medium text-gray-400">
                                 v{exam.version}
                               </span>
+
+                              {exam.durationMinutes ? (
+                                <Badge
+                                  variant="outline"
+                                  className="text-[10px] font-semibold bg-white text-gray-700 border-gray-200 px-2 py-0.5"
+                                >
+                                  <Clock className="w-2.5 h-2.5 mr-1 text-[#194611]" />
+                                  {exam.durationMinutes} min
+                                </Badge>
+                              ) : (
+                                <Badge
+                                  variant="outline"
+                                  className="text-[10px] font-semibold bg-amber-50 text-amber-800 border-amber-200 px-2 py-0.5"
+                                >
+                                  Duration not set
+                                </Badge>
+                              )}
                             </div>
 
                             <h4 className="text-sm font-bold text-gray-900 truncate">
@@ -1532,7 +1685,35 @@ export function ExamsManagerModal({
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1">
+                        <Clock className="w-3.5 h-3.5 text-[#194611] shrink-0" />
+                        <input
+                          type="number"
+                          min={1}
+                          max={180}
+                          value={inspectorDurationInput}
+                          onChange={(e) => setInspectorDurationInput(e.target.value)}
+                          placeholder="Min"
+                          aria-label="Exam duration in minutes"
+                          className="w-14 bg-white rounded border border-gray-200 px-1.5 py-0.5 text-xs font-semibold text-gray-900 text-center focus:outline-none focus:border-[#194611]"
+                        />
+                        <span className="text-[11px] text-gray-500">min</span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={isSavingDuration}
+                          onClick={() => void handleSaveInspectorDuration()}
+                          className="h-6 px-2 text-[11px] rounded bg-[#194611] hover:bg-[#194611]/90 text-white"
+                        >
+                          {isSavingDuration ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            "Save"
+                          )}
+                        </Button>
+                      </div>
+
                       <div className="inline-flex rounded-lg bg-gray-100 p-0.5 border border-gray-200">
                         <button
                           type="button"

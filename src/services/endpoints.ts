@@ -60,10 +60,39 @@ export const ENDPOINTS = {
       `/api/v1/exams/${examId}/${stage}/answer-key`,
     SUBMIT: (examId: string | number) => `/api/v1/exams/${examId}/submit`,
     MY_RESULTS: (examId: string | number) => `/api/v1/exams/${examId}/my-results`,
+    POST_TEST_REVIEW: (examId: string | number) => `/api/v1/exams/${examId}/POST_TEST/review`,
+    QUESTION_SET_DURATION: (examId: string | number, questionSetId: string | number) =>
+      `/api/v1/exams/${examId}/question-sets/${questionSetId}/duration`,
+    ATTEMPTS: (examId: string | number) => `/api/v1/exams/${examId}/attempts`,
+    ATTEMPT_DETAIL: (examId: string | number, attemptId: string | number) =>
+      `/api/v1/exams/${examId}/attempts/${attemptId}`,
+    ATTEMPT_ANSWER: (
+      examId: string | number,
+      attemptId: string | number,
+      questionId: string | number
+    ) => `/api/v1/exams/${examId}/attempts/${attemptId}/answers/${questionId}`,
+    ATTEMPT_STATUS: (examId: string | number, attemptId: string | number) =>
+      `/api/v1/exams/${examId}/attempts/${attemptId}/status`,
+    ATTEMPT_SUBMIT: (examId: string | number, attemptId: string | number) =>
+      `/api/v1/exams/${examId}/attempts/${attemptId}/submit`,
     POST_TEST_ACCESS: (examId: string | number, menteeId: string | number) =>
       `/api/v1/exams/${examId}/mentees/${menteeId}/post-test-access`,
     GRANT_POST_TEST_ACCESS: (examId: string | number, menteeId: string | number) =>
       `/api/v1/exams/${examId}/mentees/${menteeId}/grant-post-test-access`,
+  },
+  PROGRESS: {
+    MENTEE_COMPETENCIES: (menteeId: string | number) =>
+      `/api/v1/progress/mentees/${menteeId}/competencies`,
+  },
+  CERTIFICATES: {
+    BASE: "/api/v1/certificates",
+    DETAIL: (id: string | number) => `/api/v1/certificates/${id}`,
+    ELIGIBILITY: (
+      menteeId: string | number,
+      cycleId: string | number,
+      thematicAreaId: string | number
+    ) =>
+      `/api/v1/certificates/eligibility/${menteeId}/${cycleId}/${thematicAreaId}`,
   },
   MESSAGES: {
     CONVERSATIONS: "/api/v1/messages/conversations",

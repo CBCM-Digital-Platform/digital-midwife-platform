@@ -1176,6 +1176,14 @@ export function TheoreticalExamsPanel({
                                       )}
                                       {modulesDone} / {modulesTotal} required modules finished
                                     </span>
+                                    {status.postTestSubmitted && (
+                                      <Badge className="bg-emerald-100 text-[#194611] border border-emerald-200 text-[10px]">
+                                        Post-Exam Submitted
+                                        {status.postTestScore
+                                          ? ` · ${Math.round(status.postTestScore.percentage)}% (${status.postTestScore.earnedMarks}/${status.postTestScore.totalMarks})`
+                                          : ""}
+                                      </Badge>
+                                    )}
                                   </div>
                                 ) : (
                                   <p className="text-[11px] text-gray-500 mt-0.5">
@@ -1185,7 +1193,14 @@ export function TheoreticalExamsPanel({
                               </div>
 
                               <div className="shrink-0 flex items-center gap-2">
-                                {status?.accessGranted ? (
+                                {status?.postTestSubmitted ? (
+                                  <Badge className="bg-[#194611] text-white text-xs">
+                                    <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
+                                    {status.postTestScore
+                                      ? `Scored ${Math.round(status.postTestScore.percentage)}%`
+                                      : "Completed"}
+                                  </Badge>
+                                ) : status?.accessGranted ? (
                                   <Badge className="bg-emerald-50 text-[#194611] border border-emerald-200 text-xs">
                                     <UserCheck className="mr-1 h-3.5 w-3.5" />
                                     Access Granted

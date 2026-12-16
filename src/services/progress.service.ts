@@ -125,6 +125,47 @@ function competencyLevelForPct(pct: number): string {
 }
 
 /**
+ * GET /api/v1/progress/mentees/{menteeId}/competencies
+ * Allowed for mentees (own breakdown) and Facility Admins (mentees in their facility).
+ */
+export async function getMenteeCompetencies(
+  menteeId: string | number,
+  areaNameMap?: Map<string, string>
+): Promise<CompetencyBreakdownItem[]> {
+  const numericMenteeId = parsePositiveInt(menteeId);
+  if (!numericMenteeId) return [];
+
+  const res = await apiClient.get<unknown>(
+    ENDPOINTS.PROGRESS.MENTEE_COMPETENCIES(numericMenteeId)
+  );
+  const unwrapped = asRecord(unwrapData(res));
+  const rawList = Array.isArray(unwrapped.latest_competencies)
+    ? unwrapped.latest_competencies
+    : Array.isArray(unwrapped.competencies)
+      ? unwrapped.competencies
+      : [];
+
+  return rawList.map((entry) => {
+    const rec = asRecord(entry);
+    const areaId = parsePositiveInt(rec.thematic_area_id ?? rec.thematicAreaId);
+    const score = asNumber(rec.score) ?? 0;
+    const areaName =
+      asString(rec.thematic_area_name ?? rec.thematicAreaName) ??
+      resolveThematicAreaTitle(areaId ?? undefined, undefined, areaNameMap);
+    return {
+      thematic_area_id: areaId,
+      thematicAreaName: areaName,
+      score,
+      competency_level:
+        asString(rec.competency_level ?? rec.competencyLevel) ??
+        competencyLevelForPct(score),
+      recorded_at:
+        asString(rec.recorded_at ?? rec.recordedAt) ?? new Date().toISOString(),
+    };
+  });
+}
+
+/**
  * Fetches live module completion progress for one assigned module using:
  * - GET /api/v1/learning/my/modules/{moduleId}
  * - GET /api/v1/learning/my/modules/{moduleId}/progress
@@ -467,14 +508,20 @@ export async function getProgressPageData(options?: {
       : menteeOptions.find((m) => m.id === targetMenteeId)?.name ?? null;
 
   const errors: string[] = [];
+  const isFacilityAdmin = normalizedRole === "facilityadmin";
   let modules: MenteeModuleProgressDetail[] = [];
   const courseProgress: MenteeCourseProgressSummary[] = [];
-  const competencies: CompetencyBreakdownItem[] = [];
+  let competencies: CompetencyBreakdownItem[] = [];
   const trendPoints: MenteeTrendPoint[] = [];
 
   if (!isAdminScope && !isMentor) {
     try {
-      const myModulesRes = await apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_MODULES);
+      const [myModulesRes, liveCompetencies] = await Promise.all([
+        apiClient.get<unknown>(ENDPOINTS.LEARNING.MY_MODULES),
+        selfUserId
+          ? getMenteeCompetencies(selfUserId, areaNameMap).catch(() => [])
+          : Promise.resolve([] as CompetencyBreakdownItem[]),
+      ]);
       const rawModuleRecords = unwrapList(myModulesRes);
 
       const seenIds = new Set<number>();
@@ -673,6 +720,10 @@ export async function getProgressPageData(options?: {
           });
         }
       }
+
+      if (liveCompetencies.length > 0) {
+        competencies = liveCompetencies;
+      }
     } catch (err) {
       errors.push(
         err instanceof Error ? err.message : "Unable to load your module completion progress."
@@ -680,10 +731,14 @@ export async function getProgressPageData(options?: {
     }
   } else if (targetMenteeId) {
     // Mentor / Admin view of a mentee using GET /api/v1/learning/mentees/{menteeId}/modules + assessments
+    // (+ GET /api/v1/progress/mentees/{menteeId}/competencies when Facility Admin)
     try {
-      const [assignedMods, menteeAssessments] = await Promise.all([
+      const [assignedMods, menteeAssessments, facilityCompetencies] = await Promise.all([
         getMenteeAssignedModules(targetMenteeId).catch(() => []),
         getAssessmentsForMentee(String(targetMenteeId)).catch(() => []),
+        isFacilityAdmin
+          ? getMenteeCompetencies(targetMenteeId, areaNameMap).catch(() => [])
+          : Promise.resolve([] as CompetencyBreakdownItem[]),
       ]);
 
       modules = assignedMods.map((rec) => {
@@ -763,6 +818,10 @@ export async function getProgressPageData(options?: {
           competency_level: competencyLevelForPct(avgPct),
           recorded_at: new Date().toISOString(),
         });
+      }
+
+      if (facilityCompetencies.length > 0) {
+        competencies = facilityCompetencies;
       }
     } catch (err) {
       errors.push(

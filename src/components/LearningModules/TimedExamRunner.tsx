@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -9,13 +9,24 @@ import {
   Info,
   Loader2,
   Play,
+  Shuffle,
   XCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { ExamStageResult, ExamSubmissionAnswer } from "@/services/exams.service";
-import type { StageExamBank } from "@/services/mentee-module-flow.service";
+import {
+  getExamAttempt,
+  getExamAttemptStatus,
+  getPostTestReview,
+  saveExamAttemptAnswer,
+  startExamAttempt,
+  submitExamAttempt,
+  type ExamAttemptSession,
+  type ExamStageResult,
+  type ExamSubmissionAnswer,
+} from "@/services/exams.service";
+import type { StageExamBank, StageExamQuestion } from "@/services/mentee-module-flow.service";
 
 type RunnerState = "idle" | "running" | "expired";
 
@@ -23,7 +34,8 @@ interface TimedExamRunnerProps {
   bank: StageExamBank;
   submitResult: ExamStageResult | null;
   submitLabel?: string;
-  onSubmitAnswers: (answers: ExamSubmissionAnswer[]) => Promise<ExamStageResult>;
+  onSubmitAnswers?: (answers: ExamSubmissionAnswer[]) => Promise<ExamStageResult>;
+  onAttemptFinalized?: (result: ExamStageResult) => Promise<void> | void;
   onDone?: () => void;
 }
 
@@ -43,51 +55,232 @@ export function TimedExamRunner({
   submitResult,
   submitLabel = "Submit Examination",
   onSubmitAnswers,
+  onAttemptFinalized,
   onDone,
 }: TimedExamRunnerProps) {
-  // Derive standard exam duration (2 minutes per question, bounded 5..60 mins)
-  const initialDurationSeconds = useMemo(() => {
-    const minutes = Math.max(5, Math.min(60, bank.questions.length * 2));
-    return minutes * 60;
-  }, [bank.questions.length]);
-
   const [runnerState, setRunnerState] = useState<RunnerState>("idle");
-  const [secondsLeft, setSecondsLeft] = useState<number>(initialDurationSeconds);
+  const [attemptSession, setAttemptSession] = useState<ExamAttemptSession | null>(null);
+  const [activeQuestions, setActiveQuestions] = useState<StageExamQuestion[]>(() => bank.questions);
+  const [durationMinutes, setDurationMinutes] = useState<number | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState<number>(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>({});
+  const [savingQuestionIds, setSavingQuestionIds] = useState<Record<number, boolean>>({});
+  const [isStarting, setIsStarting] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [localResult, setLocalResult] = useState<ExamStageResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Live 1-second countdown interval while exam is running
+  const revisionsRef = useRef<Record<number, number>>({});
+  const saveChainRef = useRef<Record<number, Promise<void>>>({});
+  const deadlineLocalMsRef = useRef<number | null>(null);
+  const expiryCheckedRef = useRef(false);
+
+  const effectiveResult = submitResult ?? localResult;
+  const displayedQuestions =
+    activeQuestions.length > 0 ? activeQuestions : bank.questions;
+
+  const finalizeWithOptionalPostReview = async (
+    baseResult: ExamStageResult
+  ): Promise<ExamStageResult> => {
+    let enriched = baseResult;
+    if (
+      baseResult.stage === "POST_TEST" &&
+      (!baseResult.questionResults || baseResult.questionResults.length === 0)
+    ) {
+      try {
+        const review = await getPostTestReview(bank.id);
+        enriched = {
+          ...baseResult,
+          earnedMarks: review.earnedMarks || baseResult.earnedMarks,
+          totalMarks: review.totalMarks || baseResult.totalMarks,
+          percentage:
+            Number.isFinite(review.percentage) ? review.percentage : baseResult.percentage,
+          passed: review.passed ?? baseResult.passed,
+          questionResults: review.questionResults,
+        };
+      } catch {
+        // 409 already viewed or unavailable — keep score result cleanly
+      }
+    }
+    setLocalResult(enriched);
+    if (onAttemptFinalized) {
+      await onAttemptFinalized(enriched);
+    }
+    return enriched;
+  };
+
+  // Live 1-second server-anchored countdown while exam attempt is running
   useEffect(() => {
-    if (runnerState !== "running" || submitResult) return;
+    if (runnerState !== "running" || effectiveResult || !attemptSession) return;
 
     const timerId = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(timerId);
-          setRunnerState("expired");
-          return 0;
-        }
-        return prev - 1;
-      });
+      const targetMs = deadlineLocalMsRef.current;
+      const nextRemaining =
+        targetMs !== null
+          ? Math.max(0, Math.ceil((targetMs - Date.now()) / 1000))
+          : 0;
+
+      setSecondsLeft(nextRemaining);
+
+      if (nextRemaining <= 0 && !expiryCheckedRef.current) {
+        expiryCheckedRef.current = true;
+        window.clearInterval(timerId);
+        setRunnerState("expired");
+        void (async () => {
+          try {
+            const status = await getExamAttemptStatus(
+              bank.id,
+              attemptSession.id,
+              bank.stage
+            );
+            if (status.status !== "IN_PROGRESS" && status.result) {
+              await finalizeWithOptionalPostReview(status.result);
+            }
+          } catch {
+            // Keep expired banner visible
+          }
+        })();
+      }
     }, 1000);
 
     return () => window.clearInterval(timerId);
-  }, [runnerState, submitResult]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runnerState, effectiveResult, attemptSession?.id, bank.id, bank.stage]);
 
-  const answeredCount = Object.keys(selectedAnswers).length;
-  const totalQuestions = bank.questions.length;
-  const elapsedSeconds = Math.max(0, initialDurationSeconds - secondsLeft);
+  const answeredCount = useMemo(
+    () =>
+      displayedQuestions.filter((q) => Boolean(selectedAnswers[q.id])).length,
+    [displayedQuestions, selectedAnswers]
+  );
+  const totalQuestions = displayedQuestions.length;
   const isLowTime = secondsLeft > 0 && secondsLeft <= 120;
   const isCriticalTime = secondsLeft > 0 && secondsLeft <= 60;
 
-  const handleStart = () => {
+  const handleStart = async () => {
     setError(null);
-    setRunnerState("running");
+    setIsStarting(true);
+    expiryCheckedRef.current = false;
+    try {
+      const attemptRes = await startExamAttempt(bank.id, bank.stage);
+      const { attempt, questions, result } = attemptRes;
+
+      const mappedQuestions: StageExamQuestion[] = questions.map((q) => ({
+        id: q.id,
+        prompt: q.text,
+        order: q.order,
+        marks: q.marks,
+        options: q.options,
+      }));
+      if (mappedQuestions.length > 0) {
+        setActiveQuestions(mappedQuestions);
+      }
+
+      const initialAnswers: Record<number, number> = {};
+      const initialRevs: Record<number, number> = {};
+      for (const q of questions) {
+        if (q.answer) {
+          initialAnswers[q.id] = q.answer.optionId;
+          initialRevs[q.id] = q.answer.revision;
+        } else {
+          initialRevs[q.id] = 0;
+        }
+      }
+      revisionsRef.current = initialRevs;
+      setSelectedAnswers(initialAnswers);
+      setAttemptSession(attempt);
+      setDurationMinutes(attempt.durationMinutes);
+      setSecondsLeft(attempt.remainingSeconds);
+      deadlineLocalMsRef.current = Date.now() + attempt.remainingSeconds * 1000;
+
+      if (attempt.status !== "IN_PROGRESS" && result) {
+        await finalizeWithOptionalPostReview(result);
+        return;
+      }
+
+      setRunnerState(attempt.remainingSeconds <= 0 ? "expired" : "running");
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to start examination attempt."
+      );
+    } finally {
+      setIsStarting(false);
+    }
+  };
+
+  const handleSelectOption = (questionId: number, optionId: number) => {
+    setError(null);
+    setSelectedAnswers((prev) => ({
+      ...prev,
+      [questionId]: optionId,
+    }));
+
+    if (!attemptSession) return;
+    const attemptId = attemptSession.id;
+
+    // Queue optimistic saves sequentially per question so expectedRevision stays ordered
+    const prior = saveChainRef.current[questionId] ?? Promise.resolve();
+    saveChainRef.current[questionId] = prior.then(async () => {
+      setSavingQuestionIds((prev) => ({ ...prev, [questionId]: true }));
+      try {
+        const expectedRev = revisionsRef.current[questionId] ?? 0;
+        const saved = await saveExamAttemptAnswer(
+          bank.id,
+          attemptId,
+          questionId,
+          optionId,
+          expectedRev
+        );
+        revisionsRef.current[questionId] = saved.revision;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "";
+        if (/revision|stale|conflict/i.test(msg)) {
+          try {
+            const fresh = await getExamAttempt(bank.id, attemptId);
+            const matchedQ = fresh.questions.find((q) => q.id === questionId);
+            const freshRev = matchedQ?.answer?.revision ?? 0;
+            revisionsRef.current[questionId] = freshRev;
+            const retried = await saveExamAttemptAnswer(
+              bank.id,
+              attemptId,
+              questionId,
+              optionId,
+              freshRev
+            );
+            revisionsRef.current[questionId] = retried.revision;
+          } catch (retryErr: unknown) {
+            setError(
+              retryErr instanceof Error
+                ? retryErr.message
+                : "Could not save your selected answer."
+            );
+          }
+        } else if (/expired|deadline|finaliz/i.test(msg)) {
+          setRunnerState("expired");
+          try {
+            const status = await getExamAttemptStatus(bank.id, attemptId, bank.stage);
+            if (status.result) {
+              await finalizeWithOptionalPostReview(status.result);
+            }
+          } catch {
+            setError(msg);
+          }
+        } else {
+          setError(msg || "Could not save your selected answer.");
+        }
+      } finally {
+        setSavingQuestionIds((prev) => ({ ...prev, [questionId]: false }));
+      }
+    });
   };
 
   const handleSubmit = async () => {
-    const answers: ExamSubmissionAnswer[] = bank.questions
+    setError(null);
+    // Ensure all queued answer writes settle before validating or submitting
+    await Promise.all(Object.values(saveChainRef.current));
+
+    const answers: ExamSubmissionAnswer[] = displayedQuestions
       .map((q) => ({
         questionId: q.id,
         optionId: selectedAnswers[q.id],
@@ -102,19 +295,44 @@ export function TimedExamRunner({
     }
 
     setIsSubmitting(true);
-    setError(null);
     try {
-      await onSubmitAnswers(answers);
+      if (attemptSession) {
+        const result = await submitExamAttempt(
+          bank.id,
+          attemptSession.id,
+          bank.stage
+        );
+        await finalizeWithOptionalPostReview(result);
+      } else if (onSubmitAnswers) {
+        const result = await onSubmitAnswers(answers);
+        await finalizeWithOptionalPostReview(result);
+      }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to submit examination.");
+      const msg = err instanceof Error ? err.message : "Failed to submit examination.";
+      if (attemptSession && /expired|finaliz/i.test(msg)) {
+        try {
+          const status = await getExamAttemptStatus(
+            bank.id,
+            attemptSession.id,
+            bank.stage
+          );
+          if (status.result) {
+            await finalizeWithOptionalPostReview(status.result);
+            return;
+          }
+        } catch {
+          // Fall through to error message
+        }
+      }
+      setError(msg);
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  if (submitResult) {
+  if (effectiveResult) {
     const breakdownMap = new Map(
-      (submitResult.questionResults ?? []).map((item) => [item.questionId, item])
+      (effectiveResult.questionResults ?? []).map((item) => [item.questionId, item])
     );
     const hasPerQuestionBreakdown = breakdownMap.size > 0;
     const correctCount = Array.from(breakdownMap.values()).filter(
@@ -130,11 +348,25 @@ export function TimedExamRunner({
           <div className="space-y-1">
             <p className="font-bold text-sm flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4 text-[#194611]" />
-              {submitResult.stage === "PRE_TEST" ? "Pre-Exam" : "Post-Exam"} Submitted
+              {effectiveResult.stage === "PRE_TEST" ? "Pre-Exam" : "Post-Exam"} Submitted
             </p>
             <p className="text-xs">
-              Final Score: <strong>{Math.round(submitResult.percentage)}%</strong> (
-              {submitResult.earnedMarks} / {submitResult.totalMarks} marks)
+              Final Score: <strong>{Math.round(effectiveResult.percentage)}%</strong> (
+              {effectiveResult.earnedMarks} / {effectiveResult.totalMarks} marks)
+              {effectiveResult.passed !== undefined && (
+                <>
+                  {" "}
+                  ·{" "}
+                  <span
+                    className={cn(
+                      "font-semibold",
+                      effectiveResult.passed ? "text-emerald-800" : "text-amber-800"
+                    )}
+                  >
+                    {effectiveResult.passed ? "Passed" : "Below Passing Threshold"}
+                  </span>
+                </>
+              )}
               {hasPerQuestionBreakdown && (
                 <>
                   {" "}
@@ -145,21 +377,23 @@ export function TimedExamRunner({
             </p>
           </div>
           <Badge className="bg-[#194611] text-white text-xs w-fit">
-            Completed (One-Time Review)
+            {hasPerQuestionBreakdown ? "One-Time Review" : "Score Recorded"}
           </Badge>
         </div>
 
         {!hasPerQuestionBreakdown && (
-          <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/70 text-amber-900 text-xs flex items-start gap-2">
-            <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/40 text-emerald-950 text-xs flex items-start gap-2">
+            <Info className="w-4 h-4 text-[#194611] shrink-0 mt-0.5" />
             <span>
-              Your official score has been recorded above. Per-question right/wrong indicators are not included in the backend submission response yet.
+              {effectiveResult.stage === "PRE_TEST"
+                ? "Your baseline Pre-Exam score has been recorded and all course modules are now unlocked."
+                : "Your Post-Exam score has been recorded. One-time detailed answer reviews are only displayed immediately after first viewing."}
             </span>
           </div>
         )}
 
         <div className="space-y-3 max-h-[48vh] overflow-y-auto pr-1">
-          {bank.questions.map((question, qIndex) => {
+          {displayedQuestions.map((question, qIndex) => {
             const selectedId =
               breakdownMap.get(question.id)?.selectedOptionId ??
               selectedAnswers[question.id] ??
@@ -237,14 +471,15 @@ export function TimedExamRunner({
                   })}
                 </div>
 
-                {isCorrect === false && (correctOption || breakdown?.correctAnswerLabel || breakdown?.correctAnswerText) && (
-                  <p className="text-[11px] font-semibold text-emerald-800">
-                    Correct Answer:{" "}
-                    {correctOption
-                      ? `${correctOption.label}. ${correctOption.text}`
-                      : `${breakdown?.correctAnswerLabel ? `${breakdown.correctAnswerLabel}. ` : ""}${breakdown?.correctAnswerText ?? ""}`}
-                  </p>
-                )}
+                {isCorrect === false &&
+                  (correctOption || breakdown?.correctAnswerLabel || breakdown?.correctAnswerText) && (
+                    <p className="text-[11px] font-semibold text-emerald-800">
+                      Correct Answer:{" "}
+                      {correctOption
+                        ? `${correctOption.label}. ${correctOption.text}`
+                        : `${breakdown?.correctAnswerLabel ? `${breakdown.correctAnswerLabel}. ` : ""}${breakdown?.correctAnswerText ?? ""}`}
+                    </p>
+                  )}
               </div>
             );
           })}
@@ -273,7 +508,7 @@ export function TimedExamRunner({
           <div
             className={cn(
               "inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-mono font-bold",
-              runnerState === "expired" || isCriticalTime
+              runnerState === "expired" || (runnerState === "running" && isCriticalTime)
                 ? "bg-red-50 border-red-300 text-red-700"
                 : isLowTime && runnerState === "running"
                   ? "bg-amber-50 border-amber-300 text-amber-800"
@@ -288,7 +523,13 @@ export function TimedExamRunner({
                 runnerState === "running" && "animate-pulse"
               )}
             />
-            <span>{formatCountdown(secondsLeft)}</span>
+            <span>
+              {runnerState === "idle"
+                ? durationMinutes
+                  ? `${durationMinutes} min`
+                  : "Timed"
+                : formatCountdown(secondsLeft)}
+            </span>
           </div>
 
           <div className="text-xs text-gray-600">
@@ -300,24 +541,34 @@ export function TimedExamRunner({
                   : "Time Expired"}
             </p>
             <p className="text-[11px] text-gray-500">
-              {answeredCount} of {totalQuestions} answered ·{" "}
-              {Math.round(initialDurationSeconds / 60)} min limit
-              {elapsedSeconds > 0 ? ` · ${formatCountdown(elapsedSeconds)} elapsed` : ""}
+              {runnerState === "idle"
+                ? `${totalQuestions} questions · Randomized on start`
+                : `${answeredCount} of ${totalQuestions} answered${durationMinutes ? ` · ${durationMinutes} min limit` : ""}`}
             </p>
           </div>
         </div>
 
-        {/* Standard Start / Progress Indicator */}
+        {/* Start / Progress Indicator */}
         <div className="flex items-center gap-2">
           {runnerState === "idle" ? (
             <Button
               type="button"
               size="sm"
-              onClick={handleStart}
+              disabled={isStarting}
+              onClick={() => void handleStart()}
               className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-9 px-4 rounded-xl cursor-pointer"
             >
-              <Play className="w-3.5 h-3.5 mr-1.5" />
-              Start Exam
+              {isStarting ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                  Starting...
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5 mr-1.5" />
+                  Start Exam
+                </>
+              )}
             </Button>
           ) : (
             <Badge
@@ -348,20 +599,34 @@ export function TimedExamRunner({
               Ready to Start {bank.stage === "PRE_TEST" ? "Pre-Exam" : "Post-Exam"}
             </h4>
             <p className="text-xs text-gray-600 max-w-lg mx-auto">
-              This timed examination has <strong>{totalQuestions}</strong> question
-              {totalQuestions === 1 ? "" : "s"} ({bank.totalMarks} total marks) with a continuous{" "}
-              <strong>{Math.round(initialDurationSeconds / 60)}-minute</strong> countdown timer.
-              Once started, the timer runs continuously until you submit.
+              This examination has <strong>{totalQuestions}</strong> question
+              {totalQuestions === 1 ? "" : "s"} ({bank.totalMarks} total marks). Questions and answer choices are automatically shuffled when you start, and your progress saves automatically as you answer.
+            </p>
+            <p className="text-[11px] text-gray-500 inline-flex items-center gap-1 pt-1">
+              <Shuffle className="w-3 h-3 text-[#194611]" />
+              If you close and reopen before time runs out, your session resumes with the same timer.
             </p>
           </div>
-          <Button
-            type="button"
-            onClick={handleStart}
-            className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-10 px-6 rounded-xl cursor-pointer"
-          >
-            <Play className="w-4 h-4 mr-1.5" />
-            Start Exam
-          </Button>
+          <div>
+            <Button
+              type="button"
+              disabled={isStarting}
+              onClick={() => void handleStart()}
+              className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-10 px-6 rounded-xl cursor-pointer"
+            >
+              {isStarting ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                  Preparing Attempt...
+                </>
+              ) : (
+                <>
+                  <Play className="w-4 h-4 mr-1.5" />
+                  Start Exam
+                </>
+              )}
+            </Button>
+          </div>
         </div>
       )}
 
@@ -371,18 +636,45 @@ export function TimedExamRunner({
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
             <span>
-              <strong>Time Expired!</strong> Complete any unanswered questions below and submit your examination.
+              <strong>Time Expired!</strong> Saved answers have been recorded by the server timer. Check status or submit if any final sync is pending.
             </span>
           </div>
+          {attemptSession && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={async () => {
+                try {
+                  const status = await getExamAttemptStatus(
+                    bank.id,
+                    attemptSession.id,
+                    bank.stage
+                  );
+                  if (status.result) {
+                    await finalizeWithOptionalPostReview(status.result);
+                  }
+                } catch (err) {
+                  setError(
+                    err instanceof Error ? err.message : "Could not check attempt status."
+                  );
+                }
+              }}
+              className="border-red-300 bg-white text-red-800 hover:bg-red-100 text-xs h-8 shrink-0"
+            >
+              View Final Result
+            </Button>
+          )}
         </div>
       )}
 
-      {/* Active Questions List (running or expired so user can finish & submit) */}
+      {/* Active Shuffled Questions List */}
       {(runnerState === "running" || runnerState === "expired") && (
         <>
           <div className="space-y-3">
-            {bank.questions.map((question, qIndex) => {
+            {displayedQuestions.map((question, qIndex) => {
               const selectedId = selectedAnswers[question.id];
+              const isSavingThis = Boolean(savingQuestionIds[question.id]);
               return (
                 <div
                   key={question.id}
@@ -395,12 +687,17 @@ export function TimedExamRunner({
                       </span>
                       {question.prompt}
                     </p>
-                    <Badge
-                      variant="outline"
-                      className="text-[10px] shrink-0 text-gray-600 bg-white"
-                    >
-                      {question.marks} {question.marks === 1 ? "mark" : "marks"}
-                    </Badge>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isSavingThis && (
+                        <Loader2 className="w-3 h-3 animate-spin text-[#194611]" />
+                      )}
+                      <Badge
+                        variant="outline"
+                        className="text-[10px] shrink-0 text-gray-600 bg-white"
+                      >
+                        {question.marks} {question.marks === 1 ? "mark" : "marks"}
+                      </Badge>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -420,13 +717,8 @@ export function TimedExamRunner({
                             type="radio"
                             name={`timed_exam_${bank.id}_${bank.stage}_q_${question.id}`}
                             checked={isChecked}
-                            onChange={() => {
-                              setError(null);
-                              setSelectedAnswers((prev) => ({
-                                ...prev,
-                                [question.id]: option.id,
-                              }));
-                            }}
+                            disabled={runnerState === "expired" || isSubmitting}
+                            onChange={() => handleSelectOption(question.id, option.id)}
                             className="accent-[#194611]"
                           />
                           <span>
@@ -442,26 +734,28 @@ export function TimedExamRunner({
             })}
           </div>
 
-          <div className="pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <span className="text-xs text-gray-500 font-medium">
-              {answeredCount} of {totalQuestions} questions answered
-            </span>
-            <Button
-              type="button"
-              disabled={isSubmitting}
-              onClick={() => void handleSubmit()}
-              className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-10 px-6 rounded-xl cursor-pointer"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Submitting Examination...
-                </>
-              ) : (
-                submitLabel
-              )}
-            </Button>
-          </div>
+          {runnerState === "running" && (
+            <div className="pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <span className="text-xs text-gray-500 font-medium">
+                {answeredCount} of {totalQuestions} questions answered
+              </span>
+              <Button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => void handleSubmit()}
+                className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-10 px-6 rounded-xl cursor-pointer"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Submitting Examination...
+                  </>
+                ) : (
+                  submitLabel
+                )}
+              </Button>
+            </div>
+          )}
         </>
       )}
     </div>

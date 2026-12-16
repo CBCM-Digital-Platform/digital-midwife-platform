@@ -1,3 +1,4 @@
+import { useState } from "react";
 import Link from "next/link";
 import {
     ArrowUpDown,
@@ -7,6 +8,8 @@ import {
     ChevronDown,
     Clock,
     Eye,
+    Loader2,
+    Trash2,
     type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -177,13 +180,18 @@ export function AssessmentsTable({
     onSort,
     sessionByAssessmentId = {},
     onSelectAssessment,
+    onDeleteAssessment,
+    deletingAssessmentId = null,
 }: {
     rows: MentorAssessment[];
     sort: SortState;
     onSort: (key: SortKey) => void;
     sessionByAssessmentId?: Record<string, ClinicalSession | null>;
     onSelectAssessment?: (assessment: MentorAssessment) => void;
+    onDeleteAssessment?: (assessment: MentorAssessment) => void;
+    deletingAssessmentId?: string | null;
 }) {
+    const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
     return (
         <div className="overflow-x-auto">
@@ -298,13 +306,58 @@ export function AssessmentsTable({
                                                     <span>View Result</span>
                                                 </button>
                                             ) : (
-                                                <Link
-                                                    href={`/my-assessments/${a.id}`}
-                                                    className="inline-flex items-center gap-1 rounded-lg bg-[#194611] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#12330c] transition"
-                                                >
-                                                    <span>Evaluate</span>
-                                                    <span>→</span>
-                                                </Link>
+                                                <div className="inline-flex items-center gap-1.5">
+                                                    <Link
+                                                        href={`/my-assessments/${a.id}`}
+                                                        className="inline-flex items-center gap-1 rounded-lg bg-[#194611] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#12330c] transition"
+                                                    >
+                                                        <span>Evaluate</span>
+                                                        <span>→</span>
+                                                    </Link>
+                                                    {onDeleteAssessment &&
+                                                        (a.status === "DRAFT" || a.status === "PENDING") &&
+                                                        (confirmDeleteId === String(a.id) ? (
+                                                            <div className="inline-flex items-center gap-1">
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={deletingAssessmentId === String(a.id)}
+                                                                    onClick={() => {
+                                                                        setConfirmDeleteId(null);
+                                                                        onDeleteAssessment(a);
+                                                                    }}
+                                                                    className="rounded-lg bg-red-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-red-700 disabled:opacity-50 transition cursor-pointer"
+                                                                >
+                                                                    {deletingAssessmentId === String(a.id) ? (
+                                                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                                    ) : (
+                                                                        "Confirm"
+                                                                    )}
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setConfirmDeleteId(null)}
+                                                                    className="rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-[11px] font-medium text-gray-600 hover:bg-gray-50 transition cursor-pointer"
+                                                                >
+                                                                    Cancel
+                                                                </button>
+                                                            </div>
+                                                        ) : (
+                                                            <button
+                                                                type="button"
+                                                                disabled={deletingAssessmentId === String(a.id)}
+                                                                onClick={() => setConfirmDeleteId(String(a.id))}
+                                                                className="inline-flex items-center justify-center rounded-lg border border-gray-200 bg-white p-1.5 text-gray-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600 transition cursor-pointer"
+                                                                title="Delete draft assessment"
+                                                                aria-label={`Delete assessment for ${a.menteeName}`}
+                                                            >
+                                                                {deletingAssessmentId === String(a.id) ? (
+                                                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                                ) : (
+                                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                                )}
+                                                            </button>
+                                                        ))}
+                                                </div>
                                             )}
                                         </div>
                                     </td>

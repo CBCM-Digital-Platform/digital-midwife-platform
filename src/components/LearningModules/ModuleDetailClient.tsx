@@ -3828,7 +3828,7 @@ export function ModuleDetailClient({
                           {assessment.practicalScore !== null &&
                             assessment.practicalScore !== undefined && (
                               <Badge className="bg-[#194611] text-white">
-                                Practical Score: {Math.round(assessment.practicalScore)}%
+                                Practical Score: {assessment.practicalScore} / 5
                               </Badge>
                             )}
                           {assessment.scorePct !== null &&

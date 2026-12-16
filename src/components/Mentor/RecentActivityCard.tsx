@@ -49,12 +49,12 @@ export function RecentActivityCard({
           <History className={cn("h-5 w-5", config.pageAccent)} />
           Recent Activity
         </h2>
-        <button
-          type="button"
-          className={cn("text-sm font-semibold transition-colors cursor-pointer", config.accentText)}
+        <Link
+          href="/my-assessments"
+          className={cn("text-sm font-semibold transition-colors hover:underline", config.accentText)}
         >
           View All
-        </button>
+        </Link>
       </div>
 
       {items.length === 0 ? (

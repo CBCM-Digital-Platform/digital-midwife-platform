@@ -13,7 +13,10 @@ import {
 import { cn } from "@/lib/utils";
 import type { ClinicalSession } from "@/types/clinical-session";
 import type { MentorAssessment } from "@/types/mentor-assessment";
-import { parseAssessmentSummary } from "@/services/mentor-assessments.service";
+import {
+    deleteAssessment,
+    parseAssessmentSummary,
+} from "@/services/mentor-assessments.service";
 import { AssessmentsTable, type SortKey, type SortState } from "./AssessmentsTable";
 import { AssessmentsPagination } from "./AssessmentsPagination";
 import { AssessmentDetailDialog } from "./AssessmentDetailDialog";
@@ -82,6 +85,8 @@ export function AssessmentsView({
         text: string;
         assessmentId: string;
     } | null>(initialNotice);
+    const [deletingAssessmentId, setDeletingAssessmentId] = useState<string | null>(null);
+    const [actionError, setActionError] = useState<string | null>(null);
 
     const sessionByAssessmentId = useMemo(() => {
         const map: Record<string, ClinicalSession | null> = {};
@@ -172,6 +177,29 @@ export function AssessmentsView({
         setTab("ALL");
         setPage(1);
         setActiveSection("overview");
+    };
+
+    const handleDeleteAssessment = async (target: MentorAssessment) => {
+        const targetId = String(target.id);
+        setDeletingAssessmentId(targetId);
+        setActionError(null);
+        try {
+            await deleteAssessment(targetId);
+            setAssessments((prev) => prev.filter((a) => String(a.id) !== targetId));
+            if (selectedAssessment && String(selectedAssessment.id) === targetId) {
+                setSelectedAssessment(null);
+                setIsDetailOpen(false);
+            }
+            if (creationNotice && creationNotice.assessmentId === targetId) {
+                setCreationNotice(null);
+            }
+        } catch (err) {
+            setActionError(
+                err instanceof Error ? err.message : "Failed to delete assessment."
+            );
+        } finally {
+            setDeletingAssessmentId(null);
+        }
     };
 
     const tabs: { id: Tab; label: string }[] = [
@@ -338,12 +366,30 @@ export function AssessmentsView({
             </div>
 
             <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xs">
+                {actionError && (
+                    <div
+                        role="alert"
+                        className="flex items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-800"
+                    >
+                        <span>{actionError}</span>
+                        <button
+                            type="button"
+                            onClick={() => setActionError(null)}
+                            className="rounded p-0.5 text-red-700 hover:bg-red-100 cursor-pointer"
+                            aria-label="Dismiss error"
+                        >
+                            <X className="h-3.5 w-3.5" />
+                        </button>
+                    </div>
+                )}
                 <AssessmentsTable
                     rows={visible}
                     sort={sort}
                     onSort={onSort}
                     sessionByAssessmentId={sessionByAssessmentId}
                     onSelectAssessment={handleSelectAssessment}
+                    onDeleteAssessment={(a) => void handleDeleteAssessment(a)}
+                    deletingAssessmentId={deletingAssessmentId}
                 />
                 <AssessmentsPagination
                     page={safePage}
