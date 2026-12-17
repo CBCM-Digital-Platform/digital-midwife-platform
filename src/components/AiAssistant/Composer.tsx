@@ -3,9 +3,8 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { Mic, Paperclip, Send, X } from "lucide-react";
 
-const ALLOWED = ["pdf", "docx", "jpg", "jpeg", "png"];
+const ALLOWED = ["pdf", "docx"];
 const MAX_MB = 10;
-const MAX_FILES = 3;
 
 function extension(name: string) {
     return name.split(".").pop()?.toLowerCase() ?? "";
@@ -13,12 +12,12 @@ function extension(name: string) {
 
 interface Props {
     disabled: boolean;
-    onSend: (text: string, attachmentNames: string[]) => void;
+    onSend: (text: string, attachment: File | null) => boolean | Promise<boolean>;
 }
 
 export function Composer({ disabled, onSend }: Props) {
     const [text, setText] = useState("");
-    const [files, setFiles] = useState<File[]>([]);
+    const [file, setFile] = useState<File | null>(null);
     const [fileError, setFileError] = useState<string | null>(null);
     const area = useRef<HTMLTextAreaElement>(null);
     const picker = useRef<HTMLInputElement>(null);
@@ -33,12 +32,12 @@ export function Composer({ disabled, onSend }: Props) {
 
     const canSend = text.trim().length > 0 && !disabled;
 
-    const send = () => {
+    const send = async () => {
         if (!canSend) return;
-        // TODO: upload the attached files to the backend with the question
-        onSend(text.trim(), files.map((f) => f.name));
+        const sent = await onSend(text.trim(), file);
+        if (!sent) return;
         setText("");
-        setFiles([]);
+        setFile(null);
         setFileError(null);
         area.current?.focus();
     };
@@ -51,54 +50,42 @@ export function Composer({ disabled, onSend }: Props) {
     };
 
     const onPick = (e: ChangeEvent<HTMLInputElement>) => {
-        const picked = Array.from(e.target.files ?? []);
+        const picked = e.target.files?.[0];
         e.target.value = ""; // allow picking the same file again
-        if (picked.length === 0) return;
+        if (!picked) return;
 
-        const unsupported = picked.find((f) => !ALLOWED.includes(extension(f.name)));
-        if (unsupported) {
-            setFileError(`"${unsupported.name}" isn't supported. Use PDF, DOCX, JPG or PNG.`);
+        if (!ALLOWED.includes(extension(picked.name))) {
+            setFileError(`"${picked.name}" isn't supported. Use PDF or DOCX.`);
             return;
         }
-        const tooBig = picked.find((f) => f.size > MAX_MB * 1024 * 1024);
-        if (tooBig) {
-            setFileError(`"${tooBig.name}" is larger than ${MAX_MB} MB.`);
+        if (picked.size > MAX_MB * 1024 * 1024) {
+            setFileError(`"${picked.name}" is larger than ${MAX_MB} MB.`);
             return;
         }
 
-        const merged = [
-            ...files,
-            ...picked.filter((p) => !files.some((f) => f.name === p.name && f.size === p.size)),
-        ];
-        if (merged.length > MAX_FILES) {
-            setFileError(`You can attach up to ${MAX_FILES} files.`);
-            return;
-        }
-        setFiles(merged);
+        setFile(picked);
         setFileError(null);
     };
 
     return (
         <div className="border-t border-gray-100 px-5 pb-4 pt-3">
-            {files.length > 0 && (
+            {file && (
                 <ul className="mb-2 flex flex-wrap gap-2">
-                    {files.map((f, i) => (
-                        <li
-                            key={`${f.name}-${f.size}`}
-                            className="flex items-center gap-1.5 rounded-full bg-gray-100 py-1 pl-3 pr-1.5 text-xs text-gray-700"
+                    <li
+                        key={`${file.name}-${file.size}`}
+                        className="flex items-center gap-1.5 rounded-full bg-gray-100 py-1 pl-3 pr-1.5 text-xs text-gray-700"
+                    >
+                        <Paperclip className="h-3 w-3" />
+                        <span className="max-w-[160px] truncate">{file.name}</span>
+                        <button
+                            type="button"
+                            aria-label={`Remove ${file.name}`}
+                            onClick={() => setFile(null)}
+                            className="rounded-full p-0.5 text-gray-500 hover:bg-gray-200 hover:text-gray-900"
                         >
-                            <Paperclip className="h-3 w-3" />
-                            <span className="max-w-[160px] truncate">{f.name}</span>
-                            <button
-                                type="button"
-                                aria-label={`Remove ${f.name}`}
-                                onClick={() => setFiles(files.filter((_, idx) => idx !== i))}
-                                className="rounded-full p-0.5 text-gray-500 hover:bg-gray-200 hover:text-gray-900"
-                            >
-                                <X className="h-3 w-3" />
-                            </button>
-                        </li>
-                    ))}
+                            <X className="h-3 w-3" />
+                        </button>
+                    </li>
                 </ul>
             )}
             {fileError && <p className="mb-2 text-xs text-red-600">{fileError}</p>}
@@ -106,7 +93,7 @@ export function Composer({ disabled, onSend }: Props) {
             <div className="flex items-end gap-2 rounded-2xl border border-gray-300 bg-white px-3 py-2 focus-within:border-[#194611] focus-within:ring-1 focus-within:ring-[#194611]">
                 <button
                     type="button"
-                    aria-label="Attach files"
+                    aria-label="Attach a PDF or DOCX file"
                     onClick={() => picker.current?.click()}
                     className="mb-1 rounded p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-800"
                 >
@@ -115,7 +102,6 @@ export function Composer({ disabled, onSend }: Props) {
                 <input
                     ref={picker}
                     type="file"
-                    multiple
                     accept={ALLOWED.map((e) => `.${e}`).join(",")}
                     onChange={onPick}
                     className="hidden"
@@ -159,6 +145,9 @@ export function Composer({ disabled, onSend }: Props) {
 
             <p className="mt-2 text-center text-[11px] text-gray-500">
                 AI-generated responses should not replace clinical judgment. Verify critical information.
+            </p>
+            <p className="mt-1 text-center text-[11px] text-gray-500">
+                Attach one PDF or DOCX (max 10 MB). Do not include patient identifiers.
             </p>
         </div>
     );
