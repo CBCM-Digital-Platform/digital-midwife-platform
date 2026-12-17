@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { BookOpen, Brain, FlaskConical, History, Library } from "lucide-react";
+import type { AssistantConversation } from "@/types/assistant";
 
 const TAGS = [
     { label: "Guidelines", style: "bg-[#E3EBDD] text-[#3D5A37]" },
@@ -14,12 +15,18 @@ const LIBRARY = [
 ];
 
 interface Props {
-    recentQueries: string[];
-    onPick: (query: string) => void;
+    conversations: AssistantConversation[];
+    activeConversationId: number | null;
+    onSelect: (conversationId: number) => void;
     disabled: boolean;
 }
 
-export function AssistantSidebar({ recentQueries, onPick, disabled }: Props) {
+export function AssistantSidebar({
+    conversations = [],
+    activeConversationId,
+    onSelect,
+    disabled,
+}: Props) {
     return (
         <aside className="hidden min-h-0 flex-col gap-5 rounded-2xl border border-gray-200 bg-[#EEF0E6] p-4 lg:flex">
             <div className="rounded-xl bg-white p-5 text-center shadow-xs">
@@ -43,21 +50,24 @@ export function AssistantSidebar({ recentQueries, onPick, disabled }: Props) {
             <section className="min-h-0 flex-1 overflow-y-auto">
                 <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-gray-900">
                     <History className="h-4 w-4" />
-                    Recent Queries
+                    Recent Conversations
                 </h3>
-                {recentQueries.length === 0 ? (
-                    <p className="text-xs text-gray-500">No recent queries yet.</p>
+                {conversations.length === 0 ? (
+                    <p className="text-xs text-gray-500">Your conversations will appear here.</p>
                 ) : (
                     <ul className="space-y-0.5">
-                        {recentQueries.map((query) => (
-                            <li key={query}>
+                        {conversations.map((conversation) => (
+                            <li key={conversation.id}>
                                 <button
                                     type="button"
                                     disabled={disabled}
-                                    onClick={() => onPick(query)}
-                                    className="w-full rounded-md px-2 py-2 text-left text-sm text-gray-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-60"
+                                    aria-current={activeConversationId === conversation.id ? "page" : undefined}
+                                    onClick={() => onSelect(conversation.id)}
+                                    className={`w-full truncate rounded-md px-2 py-2 text-left text-sm text-gray-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-60 ${
+                                        activeConversationId === conversation.id ? "bg-white font-semibold text-[#194611]" : ""
+                                    }`}
                                 >
-                                    {query}
+                                    {conversation.title || "New conversation"}
                                 </button>
                             </li>
                         ))}

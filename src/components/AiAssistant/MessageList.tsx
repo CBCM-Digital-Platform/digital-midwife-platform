@@ -48,16 +48,30 @@ export function MessageList({ messages, pending, error }: Props) {
                             <p className="whitespace-pre-wrap">{m.content}</p>
                             {m.sources && m.sources.length > 0 && (
                                 <ul className="mt-3 space-y-1 border-t border-gray-200 pt-2 text-xs">
-                                    {m.sources.map((s) => (
-                                        <li key={s.url}>
-                                            <a
-                                                href={s.url}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="font-medium text-[#194611] hover:underline"
-                                            >
-                                                {s.title}
-                                            </a>
+                                    {m.sources.map((source, index) => (
+                                        <li key={`${source.title}-${index}`}>
+                                            {source.url ? (
+                                                <a
+                                                    href={source.url}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="font-medium text-[#194611] hover:underline"
+                                                >
+                                                    {source.title}
+                                                </a>
+                                            ) : (
+                                                <span className="font-medium text-[#194611]">{source.title}</span>
+                                            )}
+                                            {(source.version || source.pageNumber || source.sectionHeading) && (
+                                                <span className="ml-1 text-gray-500">
+                                                    {[source.version, source.sectionHeading, source.pageNumber ? `p. ${source.pageNumber}` : null]
+                                                        .filter(Boolean)
+                                                        .join(" · ")}
+                                                </span>
+                                            )}
+                                            {source.excerpt && (
+                                                <p className="mt-1 text-gray-600">{source.excerpt}</p>
+                                            )}
                                         </li>
                                     ))}
                                 </ul>
