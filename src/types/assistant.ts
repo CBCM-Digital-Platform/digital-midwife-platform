@@ -9,23 +9,47 @@ export interface Suggestion {
 
 export interface AssistantSource {
     title: string;
-    url: string;
+    url?: string;
+    version?: string | null;
+    excerpt?: string;
+    pageNumber?: number | null;
+    sectionHeading?: string | null;
 }
 
 export interface ChatMessage {
     id: string;
     role: "user" | "assistant";
     content: string;
-    attachments?: string[]; // names of the files the user attached
+    createdAt?: string;
+    attachments?: string[];
     sources?: AssistantSource[];
 }
 
 export interface AssistantReply {
-    content: string;
-    sources: AssistantSource[];
+    userMessage: ChatMessage;
+    assistantMessage: ChatMessage;
 }
 
 export interface AssistantData {
     suggestions: Suggestion[];
     recentQueries: string[];
+}
+
+export interface AssistantConversation {
+    id: number;
+    title: string | null;
+    status: "active" | "archived";
+    lastMessageAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface AssistantStatus {
+    configured: boolean;
+    model: string;
+    embeddingModel: string;
+    embeddingDimensions: number;
+    privacyGate: {
+        userContextSharing: boolean;
+    };
 }

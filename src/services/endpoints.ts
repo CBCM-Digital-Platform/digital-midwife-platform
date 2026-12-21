@@ -121,6 +121,11 @@ export const ENDPOINTS = {
       `/api/v1/resources/${resourceId}/mentees/${menteeId}`,
     GRANT_MENTOR: (id: string | number) => `/api/v1/resources/${id}`,
   },
+  AI_ASSISTANT: {
+    STATUS: "/api/v1/ai/status",
+    CONVERSATIONS: "/api/v1/ai/conversations",
+    MESSAGES: (id: string | number) => `/api/v1/ai/conversations/${id}/messages`,
+  },
   HIERARCHICAL_RESOURCES: {
     BASE: "/api/v1/resources",
     DETAIL: (id: string | number) => `/api/v1/resources/${id}`,
