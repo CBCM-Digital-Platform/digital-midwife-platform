@@ -167,20 +167,8 @@ export function TheoreticalExamsPanel({
           }
         }
 
-        // Filter API exams to the mentor's assigned thematic areas if modules are present
-        const mentorAreaIds = new Set(
-          modulesList
-            .map((m) => Number(m.thematicAreaId))
-            .filter((n) => Number.isFinite(n) && n > 0)
-        );
-        const scopedExams =
-          mentorAreaIds.size > 0
-            ? loadedExams.filter(
-                (e) =>
-                  e.thematicAreaId === null ||
-                  mentorAreaIds.has(Number(e.thematicAreaId))
-              )
-            : loadedExams;
+        // GET /api/v1/exams already scopes results to the mentor's active cycle & thematic-area assignments
+        const scopedExams = loadedExams;
         setApiExams(scopedExams);
 
         // Preselect default starting module per thematic area
@@ -976,24 +964,33 @@ export function TheoreticalExamsPanel({
                             <Badge className="bg-[#194611] text-white text-[10px]">
                               {stageTab === "PRETEST" ? "Pre-Exam" : "Post-Exam"}
                             </Badge>
-                            {exam.isPublished ? (
-                              <Badge className="bg-emerald-100 text-emerald-800 text-[10px]">
-                                Published
-                              </Badge>
-                            ) : (
-                              <Badge variant="outline" className="text-[10px] text-amber-800 border-amber-300 bg-amber-50">
-                                Draft (Not Published)
-                              </Badge>
+                            {!(exam.isMentorSummary && stageTab === "PRETEST") && (
+                              <>
+                                {exam.isPublished ? (
+                                  <Badge className="bg-emerald-100 text-emerald-800 text-[10px]">
+                                    Published
+                                  </Badge>
+                                ) : (
+                                  <Badge variant="outline" className="text-[10px] text-amber-800 border-amber-300 bg-amber-50">
+                                    Draft (Not Published)
+                                  </Badge>
+                                )}
+                                {exam.isAuthorized ? (
+                                  <Badge className="bg-[#FDD028]/30 text-[#194611] text-[10px]">
+                                    Authorized
+                                  </Badge>
+                                ) : (
+                                  <Badge variant="outline" className="text-[10px] text-gray-600">
+                                    Pending Authorization
+                                  </Badge>
+                                )}
+                              </>
                             )}
-                            {exam.isAuthorized ? (
-                              <Badge className="bg-[#FDD028]/30 text-[#194611] text-[10px]">
-                                Authorized
+                            {exam.cycleId ? (
+                              <Badge variant="outline" className="bg-white text-[10px] text-gray-700">
+                                Cycle #{exam.cycleId}
                               </Badge>
-                            ) : (
-                              <Badge variant="outline" className="text-[10px] text-gray-600">
-                                Pending Authorization
-                              </Badge>
-                            )}
+                            ) : null}
                             <Badge variant="outline" className="bg-white text-[10px] text-gray-700">
                               {activeArea.name}
                             </Badge>
@@ -1003,7 +1000,9 @@ export function TheoreticalExamsPanel({
                             {exam.title}
                           </CardTitle>
                           <CardDescription className="text-xs text-gray-600 mt-0.5">
-                            Thematic Area Exam · {exam.totalQuestions} questions · {exam.totalMarks} total marks · v{exam.version} · Questions hidden
+                            {exam.isMentorSummary
+                              ? `Thematic Area Exam${exam.cycleId ? ` · Cycle #${exam.cycleId}` : ""} · Questions hidden`
+                              : `Thematic Area Exam · ${exam.totalQuestions} questions · ${exam.totalMarks} total marks · v${exam.version} · Questions hidden`}
                           </CardDescription>
                         </div>
                       </div>

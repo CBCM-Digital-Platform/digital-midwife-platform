@@ -1,5 +1,7 @@
+import { AlertCircle, CheckCircle2, Clock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { CompetencyLevel } from "@/types/my-mentee";
+import type { MentorAssessment } from "@/types/mentor-assessment";
 
 const AVATAR_COLORS = [
     "bg-[#8B2F5C]",
@@ -98,6 +100,54 @@ export function LastSession({ iso, overdue }: { iso: string; overdue: boolean })
             {overdue && <span className="h-1.5 w-1.5 rounded-full bg-red-600" />}
             {formatSessionDate(iso)}
             {overdue && <span className="text-xs text-red-600">(Overdue)</span>}
+        </span>
+    );
+}
+
+export function isAssessmentEvaluated(assessment?: MentorAssessment | null): boolean {
+    if (!assessment) return false;
+    return (
+        assessment.status === "PASS" ||
+        assessment.status === "FINALIZED" ||
+        assessment.status === "REVIEWED" ||
+        assessment.scorePct !== null
+    );
+}
+
+export function AssessmentStatusBadge({ assessment }: { assessment: MentorAssessment }) {
+    const scoreSuffix = assessment.scorePct !== null ? ` (${assessment.scorePct}%)` : "";
+
+    if (assessment.status === "PASS") {
+        return (
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 shrink-0">
+                <CheckCircle2 className="h-2.5 w-2.5 text-emerald-600" />
+                Passed{scoreSuffix}
+            </span>
+        );
+    }
+
+    if (assessment.status === "FINALIZED" || assessment.status === "REVIEWED") {
+        return (
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 shrink-0">
+                <CheckCircle2 className="h-2.5 w-2.5 text-emerald-600" />
+                Evaluated{scoreSuffix}
+            </span>
+        );
+    }
+
+    if (assessment.status === "NEEDS_REVIEW" || assessment.status === "IN_REVIEW") {
+        return (
+            <span className="inline-flex items-center gap-1 rounded-full border border-rose-200/80 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-800 shrink-0">
+                <AlertCircle className="h-2.5 w-2.5 text-rose-600" />
+                Needs Review{scoreSuffix}
+            </span>
+        );
+    }
+
+    return (
+        <span className="inline-flex items-center gap-1 rounded-full border border-amber-200/80 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 shrink-0">
+            <Clock className="h-2.5 w-2.5 text-amber-600" />
+            {assessment.status === "DRAFT" ? "Draft" : "Pending"}
         </span>
     );
 }

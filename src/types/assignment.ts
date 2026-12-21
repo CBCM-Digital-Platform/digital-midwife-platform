@@ -69,7 +69,7 @@ export interface AssignmentFiltersState {
     mentorId: string; // "all" or a mentor id
     facility: string; // "all" or a facility name
     domain: string; // "all" or a domain name
-    status: "all" | AssignmentStatus;
+    status: string; // "all" or backend status
 }
 
 export type AssignmentTab = "all" | "new" | "previous" | "active" | "pending";

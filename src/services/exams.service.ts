@@ -39,6 +39,7 @@ export interface ExamSummary {
   totalMarks: number;
   isPublished: boolean;
   isAuthorized: boolean;
+  isMentorSummary?: boolean;
   createdAt: string | null;
 }
 
@@ -174,6 +175,30 @@ export interface ExamAttemptStatusPayload {
   submittedAt: string | null;
   timeSpentSeconds: number | null;
   result: ExamStageResult | null;
+}
+
+export interface AvailableExamStage {
+  stage: ExamStage;
+  version: number;
+  totalQuestions: number;
+  totalMarks: number;
+  durationMinutes: number | null;
+  activeAttempt: boolean;
+  submitted?: boolean;
+  submittedAt?: string | null;
+  status?: string | null;
+  percentage?: number | null;
+}
+
+export interface AvailableExamSummary {
+  id: number;
+  title: string;
+  description: string | null;
+  cycleId: number;
+  thematicAreaId: number;
+  cycleName: string | null;
+  thematicAreaName: string | null;
+  stages: AvailableExamStage[];
 }
 
 type RawRecord = Record<string, unknown>;
@@ -441,7 +466,30 @@ function normalizeExamEntries(rawPayload: unknown): ExamSummary[] {
     raw.stage_summaries;
   const sets = asArray(rawSets);
   if (sets.length === 0) {
-    return [base];
+    const postTestRaw = asRecord(raw.postTest ?? raw.post_test);
+    const hasMentorPostTestShape = Object.keys(postTestRaw).length > 0;
+    if (!hasMentorPostTestShape) {
+      return [base];
+    }
+
+    const preEntry: ExamSummary = {
+      ...base,
+      stage: "PRE_TEST",
+      isMentorSummary: true,
+    };
+    const entries: ExamSummary[] = [preEntry];
+    const postExists =
+      postTestRaw.exists === undefined ? true : asBoolean(postTestRaw.exists);
+    if (postExists) {
+      entries.push({
+        ...base,
+        stage: "POST_TEST",
+        isPublished: asBoolean(postTestRaw.isPublished ?? postTestRaw.is_published),
+        isAuthorized: asBoolean(postTestRaw.isAuthorized ?? postTestRaw.is_authorized),
+        isMentorSummary: true,
+      });
+    }
+    return entries;
   }
 
   const byStage = new Map<ExamStage, ExamSummary>();
@@ -542,9 +590,18 @@ export async function getExam(
   const rec = asRecord(data);
   const questionSet = asRecord(rec.questionSet ?? rec.question_set);
   const questionSetsArr = asArray(rec.questionSets ?? rec.question_sets);
-  const matchingStageSet =
-    questionSetsArr.find((s) => normalizeStage(s.stage) === targetStage) ??
-    (!stage ? questionSetsArr[0] : undefined);
+  const matchingStageSets = stage
+    ? questionSetsArr.filter((s) => normalizeStage(s.stage) === targetStage)
+    : questionSetsArr;
+  const matchingStageSet = matchingStageSets.reduce<RawRecord | undefined>(
+    (best, candidate) => {
+      if (!best) return candidate;
+      const bestVer = asNumber(best.version) ?? 1;
+      const candVer = asNumber(candidate.version) ?? 1;
+      return candVer >= bestVer ? candidate : best;
+    },
+    undefined
+  );
   const questionSetMatchesStage =
     Object.keys(questionSet).length > 0 &&
     (!stage || !questionSet.stage || normalizeStage(questionSet.stage) === targetStage);
@@ -614,6 +671,105 @@ export async function deleteExam(examId: string | number): Promise<{ examId: num
 }
 
 /**
+ * GET /api/v1/exams/available
+ * Discovers examinations and startable/resumable stages currently available to the authenticated mentee.
+ */
+export async function getAvailableExams(): Promise<AvailableExamSummary[]> {
+  const res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.AVAILABLE);
+  const unwrapped = unwrapData(res);
+  const recRoot = asRecord(unwrapped);
+  const list = Array.isArray(unwrapped)
+    ? unwrapped
+    : Array.isArray(recRoot.items)
+      ? (recRoot.items as unknown[])
+      : Array.isArray(recRoot.exams)
+        ? (recRoot.exams as unknown[])
+        : Array.isArray(recRoot.availableExams)
+          ? (recRoot.availableExams as unknown[])
+          : Array.isArray(recRoot.results)
+            ? (recRoot.results as unknown[])
+            : [];
+
+  return list
+    .map((entry): AvailableExamSummary | null => {
+      const rec = asRecord(entry);
+      const id = parsePositiveInt(rec.id ?? rec.examId ?? rec.exam_id);
+      if (!id) return null;
+
+      const cycleRec = asRecord(rec.cycle);
+      const areaRec = asRecord(rec.thematicArea ?? rec.thematic_area);
+      const cycleId =
+        parsePositiveInt(rec.cycleId ?? rec.cycle_id ?? cycleRec.id) ?? 0;
+      const thematicAreaId =
+        parsePositiveInt(
+          rec.thematicAreaId ?? rec.thematic_area_id ?? areaRec.id
+        ) ?? 0;
+
+      const rawStageList = asArray(
+        rec.stages ?? rec.questionSets ?? rec.question_sets
+      );
+      const stageSources =
+        rawStageList.length > 0
+          ? rawStageList
+          : rec.stage !== undefined
+            ? [rec]
+            : [];
+      const stages: AvailableExamStage[] = stageSources.map(
+        (st): AvailableExamStage => {
+          const stResult =
+            st.result && typeof st.result === "object"
+              ? (st.result as Record<string, unknown>)
+              : null;
+          const rawStatus =
+            typeof st.status === "string" && st.status.trim()
+              ? st.status.trim()
+              : null;
+          const rawSubmittedAt =
+            typeof (st.submittedAt ?? st.submitted_at) === "string" &&
+            String(st.submittedAt ?? st.submitted_at).trim()
+              ? String(st.submittedAt ?? st.submitted_at).trim()
+              : null;
+          const submittedFlag =
+            asBoolean(
+              st.submitted ?? st.isSubmitted ?? st.is_submitted ?? st.hasSubmitted ?? st.has_submitted
+            ) ||
+            rawStatus?.toUpperCase() === "SUBMITTED" ||
+            Boolean(rawSubmittedAt);
+          const percentage =
+            asNumber(stResult?.percentage ?? st.percentage) ?? null;
+
+          return {
+            stage: normalizeStage(st.stage ?? st.examStage),
+            version: asNumber(st.version) ?? 1,
+            totalQuestions:
+              asNumber(st.totalQuestions ?? st.total_questions) ?? 0,
+            totalMarks: asNumber(st.totalMarks ?? st.total_marks) ?? 0,
+            durationMinutes:
+              asNumber(st.durationMinutes ?? st.duration_minutes) ?? null,
+            activeAttempt: asBoolean(st.activeAttempt ?? st.active_attempt),
+            submitted: submittedFlag,
+            submittedAt: rawSubmittedAt,
+            status: rawStatus,
+            percentage,
+          };
+        }
+      );
+
+      return {
+        id,
+        title: asString(rec.title) ?? `Examination #${id}`,
+        description: asString(rec.description),
+        cycleId,
+        thematicAreaId,
+        cycleName: asString(cycleRec.name),
+        thematicAreaName: asString(areaRec.name),
+        stages,
+      };
+    })
+    .filter((item): item is AvailableExamSummary => item !== null);
+}
+
+/**
  * GET /api/v1/exams/questions?stage=PRE_TEST|POST_TEST&cycle_id=...&thematic_area_id=...
  * Retrieves published and authorized examination questions for the authenticated mentee.
  */
@@ -622,13 +778,18 @@ export async function getExamQuestions(params: {
   cycleId: number;
   thematicAreaId: number;
 }): Promise<ExamQuestionsBank> {
-  const res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.QUESTIONS, {
-    params: {
-      stage: params.stage,
-      cycle_id: params.cycleId,
-      thematic_area_id: params.thematicAreaId,
-    },
-  });
+  let res: unknown;
+  try {
+    res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.QUESTIONS, {
+      params: {
+        stage: params.stage,
+        cycle_id: params.cycleId,
+        thematic_area_id: params.thematicAreaId,
+      },
+    });
+  } catch (err) {
+    rethrowWithAttemptContext("GET", ENDPOINTS.EXAMS.QUESTIONS, err);
+  }
   const data = asRecord(unwrapData(res));
   const id = parsePositiveInt(data.id);
   if (!id) {
@@ -943,98 +1104,6 @@ export async function updateExamAnswerKey(
 }
 
 /**
- * POST /api/v1/exams/{examId}/submit
- * Submits the authenticated mentee's answers for PRE_TEST or POST_TEST.
- */
-export async function submitExamStage(
-  examId: string | number,
-  stage: ExamStage,
-  answers: ExamSubmissionAnswer[]
-): Promise<ExamStageResult> {
-  const numericId = parsePositiveInt(examId);
-  if (!numericId) {
-    throw new Error("Invalid examination ID.");
-  }
-  if (!answers || answers.length === 0) {
-    throw new Error("Please select an answer before submitting.");
-  }
-  const res = await apiClient.post<unknown>(ENDPOINTS.EXAMS.SUBMIT(numericId), {
-    stage,
-    answers,
-  });
-  const data = asRecord(unwrapData(res));
-  const rawBreakdown = asArray(
-    data.questionResults ??
-      data.question_results ??
-      data.results ??
-      data.breakdown ??
-      data.gradedAnswers ??
-      data.graded_answers ??
-      data.items
-  );
-  const questionResults: ExamSubmittedQuestionResult[] = rawBreakdown
-    .map((entry): ExamSubmittedQuestionResult | null => {
-      const qId = parsePositiveInt(
-        entry.questionId ?? entry.question_id ?? entry.id
-      );
-      if (!qId) return null;
-      const selectedOptionId = parsePositiveInt(
-        entry.selectedOptionId ??
-          entry.selected_option_id ??
-          entry.optionId ??
-          entry.option_id
-      );
-      const correctOptionId = parsePositiveInt(
-        entry.correctOptionId ??
-          entry.correct_option_id ??
-          entry.answerOptionId ??
-          entry.answer_option_id
-      );
-      const isCorrectRaw =
-        entry.isCorrect ?? entry.is_correct ?? entry.correct;
-      const isCorrect =
-        typeof isCorrectRaw === "boolean"
-          ? isCorrectRaw
-          : selectedOptionId && correctOptionId
-          ? selectedOptionId === correctOptionId
-          : null;
-      const rawLabel = asString(
-        entry.correctAnswerLabel ??
-          entry.correct_answer_label ??
-          entry.correctOptionLabel ??
-          entry.correct_option_label ??
-          entry.correctAnswer
-      );
-      return {
-        questionId: qId,
-        selectedOptionId,
-        correctOptionId,
-        correctAnswerLabel: rawLabel ? normalizeOptionLabel(rawLabel, 0) : null,
-        correctAnswerText: asString(
-          entry.correctAnswerText ??
-            entry.correct_answer_text ??
-            entry.correctOptionText ??
-            entry.correct_option_text
-        ),
-        isCorrect,
-        earnedMarks: asNumber(entry.earnedMarks ?? entry.earned_marks),
-        maxMarks: asNumber(entry.maxMarks ?? entry.max_marks ?? entry.marks),
-      };
-    })
-    .filter((item): item is ExamSubmittedQuestionResult => item !== null);
-
-  return {
-    examId: parsePositiveInt(data.examId) ?? numericId,
-    stage: normalizeStage(data.stage ?? stage),
-    earnedMarks: asNumber(data.earnedMarks) ?? 0,
-    totalMarks: asNumber(data.totalMarks) ?? 0,
-    percentage: asNumber(data.percentage) ?? 0,
-    submittedAt: asString(data.submittedAt) ?? new Date().toISOString(),
-    questionResults: questionResults.length > 0 ? questionResults : undefined,
-  };
-}
-
-/**
  * GET /api/v1/exams/{examId}/my-results
  * Retrieves the authenticated mentee's examination results.
  */
@@ -1046,17 +1115,24 @@ export async function getMyExamResults(
     throw new Error("Invalid examination ID.");
   }
   const res = await apiClient.get<unknown>(ENDPOINTS.EXAMS.MY_RESULTS(numericId));
-  const data = asRecord(unwrapData(res));
-  const resultsRaw = Array.isArray(data.results) ? data.results : [];
+  const unwrapped = unwrapData(res);
+  const data = asRecord(unwrapped);
+  const resultsRaw = Array.isArray(unwrapped)
+    ? unwrapped
+    : Array.isArray(data.results)
+      ? data.results
+      : Array.isArray(data.items)
+        ? data.items
+        : [];
   return resultsRaw.map((entry) => {
     const r = asRecord(entry);
     return {
-      examId: parsePositiveInt(data.examId) ?? numericId,
+      examId: parsePositiveInt(data.examId ?? data.exam_id ?? r.examId ?? r.exam_id) ?? numericId,
       stage: normalizeStage(r.stage),
-      earnedMarks: asNumber(r.earnedMarks) ?? 0,
-      totalMarks: asNumber(r.totalMarks) ?? 0,
+      earnedMarks: asNumber(r.earnedMarks ?? r.earned_marks) ?? 0,
+      totalMarks: asNumber(r.totalMarks ?? r.total_marks) ?? 0,
       percentage: asNumber(r.percentage) ?? 0,
-      submittedAt: asString(r.submittedAt) ?? "",
+      submittedAt: asString(r.submittedAt ?? r.submitted_at) ?? "",
     };
   });
 }
@@ -1264,32 +1340,91 @@ function normalizeAttemptStatus(value: unknown): "IN_PROGRESS" | "SUBMITTED" | "
   return "IN_PROGRESS";
 }
 
+function isAttemptIdValidationError(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    err.status >= 400 &&
+    err.status < 500 &&
+    /attempt[_ ]?id/i.test(err.message)
+  );
+}
+
+function rethrowWithAttemptContext(
+  action: string,
+  endpoint: string,
+  err: unknown
+): never {
+  if (err instanceof ApiError && /attempt[_ ]?id/i.test(err.message)) {
+    throw new ApiError(
+      `${err.message} (Failed at ${action} ${endpoint})`,
+      err.status,
+      err.data
+    );
+  }
+  throw err;
+}
+
 function normalizeAttemptPayload(
   rawPayload: unknown,
   fallbackExamId: number,
   fallbackStage?: ExamStage
 ): ExamAttemptResponsePayload {
   const data = asRecord(unwrapData(rawPayload));
-  const rawAttempt = asRecord(data.attempt);
-  const attemptId = parsePositiveInt(rawAttempt.id ?? data.attemptId) ?? 0;
-  const stage = normalizeStage(rawAttempt.stage ?? fallbackStage);
+  const nestedAttempt = asRecord(data.attempt);
+  const rawAttempt =
+    Object.keys(nestedAttempt).length > 0 ? nestedAttempt : data;
+  const attemptId = parsePositiveInt(
+    rawAttempt.id ??
+      rawAttempt.attemptId ??
+      rawAttempt.attempt_id ??
+      data.attemptId ??
+      data.attempt_id ??
+      data.id
+  );
+  if (!attemptId) {
+    throw new Error(
+      "The server started the examination without returning a valid attempt ID."
+    );
+  }
+  const stage = normalizeStage(rawAttempt.stage ?? data.stage ?? fallbackStage);
 
   const attempt: ExamAttemptSession = {
     id: attemptId,
-    examId: parsePositiveInt(rawAttempt.examId) ?? fallbackExamId,
-    menteeId: parsePositiveInt(rawAttempt.menteeId) ?? 0,
+    examId:
+      parsePositiveInt(rawAttempt.examId ?? rawAttempt.exam_id ?? data.examId) ??
+      fallbackExamId,
+    menteeId:
+      parsePositiveInt(rawAttempt.menteeId ?? rawAttempt.mentee_id) ?? 0,
     stage,
-    questionSetId: parsePositiveInt(rawAttempt.questionSetId) ?? 0,
-    questionSetVersion: asNumber(rawAttempt.questionSetVersion) ?? 1,
+    questionSetId:
+      parsePositiveInt(rawAttempt.questionSetId ?? rawAttempt.question_set_id) ??
+      0,
+    questionSetVersion:
+      asNumber(rawAttempt.questionSetVersion ?? rawAttempt.question_set_version) ??
+      1,
     status: normalizeAttemptStatus(rawAttempt.status),
-    durationMinutes: asNumber(rawAttempt.durationMinutes) ?? 30,
-    startedAt: asString(rawAttempt.startedAt) ?? new Date().toISOString(),
-    deadlineAt: asString(rawAttempt.deadlineAt) ?? new Date().toISOString(),
-    serverNow: asString(rawAttempt.serverNow) ?? new Date().toISOString(),
-    remainingSeconds: Math.max(0, Math.floor(asNumber(rawAttempt.remainingSeconds) ?? 0)),
-    submittedAt: asString(rawAttempt.submittedAt),
-    finalizedAt: asString(rawAttempt.finalizedAt),
-    timeSpentSeconds: asNumber(rawAttempt.timeSpentSeconds),
+    durationMinutes:
+      asNumber(rawAttempt.durationMinutes ?? rawAttempt.duration_minutes) ?? 30,
+    startedAt:
+      asString(rawAttempt.startedAt ?? rawAttempt.started_at) ??
+      new Date().toISOString(),
+    deadlineAt:
+      asString(rawAttempt.deadlineAt ?? rawAttempt.deadline_at) ??
+      new Date().toISOString(),
+    serverNow:
+      asString(rawAttempt.serverNow ?? rawAttempt.server_now) ??
+      new Date().toISOString(),
+    remainingSeconds: Math.max(
+      0,
+      Math.floor(
+        asNumber(rawAttempt.remainingSeconds ?? rawAttempt.remaining_seconds) ?? 0
+      )
+    ),
+    submittedAt: asString(rawAttempt.submittedAt ?? rawAttempt.submitted_at),
+    finalizedAt: asString(rawAttempt.finalizedAt ?? rawAttempt.finalized_at),
+    timeSpentSeconds: asNumber(
+      rawAttempt.timeSpentSeconds ?? rawAttempt.time_spent_seconds
+    ),
   };
 
   const questions: ExamAttemptQuestion[] = asArray(data.questions)
@@ -1346,10 +1481,15 @@ export async function startExamAttempt(
   if (!numericExamId) {
     throw new Error("Invalid examination ID.");
   }
-  const res = await apiClient.post<unknown>(ENDPOINTS.EXAMS.ATTEMPTS(numericExamId), {
-    stage,
-  });
-  return normalizeAttemptPayload(res, numericExamId, stage);
+  const endpoint = ENDPOINTS.EXAMS.ATTEMPTS(numericExamId);
+  try {
+    const res = await apiClient.post<unknown>(endpoint, {
+      stage,
+    });
+    return normalizeAttemptPayload(res, numericExamId, stage);
+  } catch (err) {
+    rethrowWithAttemptContext("POST", endpoint, err);
+  }
 }
 
 /**
@@ -1365,9 +1505,20 @@ export async function getExamAttempt(
   if (!numericExamId || !numericAttemptId) {
     throw new Error("Invalid examination or attempt ID.");
   }
-  const res = await apiClient.get<unknown>(
-    ENDPOINTS.EXAMS.ATTEMPT_DETAIL(numericExamId, numericAttemptId)
-  );
+  const endpoint = ENDPOINTS.EXAMS.ATTEMPT_DETAIL(numericExamId, numericAttemptId);
+  let res: unknown;
+  try {
+    res = await apiClient.get<unknown>(endpoint);
+  } catch (err) {
+    if (!isAttemptIdValidationError(err)) throw err;
+    try {
+      res = await apiClient.get<unknown>(endpoint, {
+        params: { attempt_id: numericAttemptId, attemptId: numericAttemptId },
+      });
+    } catch (retryErr) {
+      rethrowWithAttemptContext("GET", endpoint, retryErr);
+    }
+  }
   return normalizeAttemptPayload(res, numericExamId);
 }
 
@@ -1388,20 +1539,38 @@ export async function saveExamAttemptAnswer(
   if (!numericExamId || !numericAttemptId || !numericQuestionId || !optionId) {
     throw new Error("Invalid attempt answer parameters.");
   }
-  const res = await apiClient.put<unknown>(
-    ENDPOINTS.EXAMS.ATTEMPT_ANSWER(numericExamId, numericAttemptId, numericQuestionId),
-    {
-      optionId: Number(optionId),
-      expectedRevision: Math.max(0, Math.floor(expectedRevision)),
-    }
+  const body = {
+    optionId: Number(optionId),
+    expectedRevision: Math.max(0, Math.floor(expectedRevision)),
+  };
+  const endpoint = ENDPOINTS.EXAMS.ATTEMPT_ANSWER(
+    numericExamId,
+    numericAttemptId,
+    numericQuestionId
   );
+  let res: unknown;
+  try {
+    res = await apiClient.put<unknown>(endpoint, body);
+  } catch (err) {
+    if (!isAttemptIdValidationError(err)) throw err;
+    try {
+      res = await apiClient.put<unknown>(
+        endpoint,
+        { ...body, attempt_id: numericAttemptId },
+        { params: { attempt_id: numericAttemptId } }
+      );
+    } catch (retryErr) {
+      rethrowWithAttemptContext("PUT", endpoint, retryErr);
+    }
+  }
   const data = asRecord(unwrapData(res));
   return {
-    attemptId: parsePositiveInt(data.attemptId) ?? numericAttemptId,
-    questionId: parsePositiveInt(data.questionId) ?? numericQuestionId,
-    optionId: parsePositiveInt(data.optionId) ?? optionId,
+    attemptId:
+      parsePositiveInt(data.attemptId ?? data.attempt_id) ?? numericAttemptId,
+    questionId: parsePositiveInt(data.questionId ?? data.question_id) ?? numericQuestionId,
+    optionId: parsePositiveInt(data.optionId ?? data.option_id) ?? optionId,
     revision: asNumber(data.revision) ?? expectedRevision + 1,
-    savedAt: asString(data.savedAt) ?? new Date().toISOString(),
+    savedAt: asString(data.savedAt ?? data.saved_at) ?? new Date().toISOString(),
   };
 }
 
@@ -1419,28 +1588,55 @@ export async function getExamAttemptStatus(
   if (!numericExamId || !numericAttemptId) {
     throw new Error("Invalid examination or attempt ID.");
   }
-  const res = await apiClient.get<unknown>(
-    ENDPOINTS.EXAMS.ATTEMPT_STATUS(numericExamId, numericAttemptId)
-  );
+  const endpoint = ENDPOINTS.EXAMS.ATTEMPT_STATUS(numericExamId, numericAttemptId);
+  let res: unknown;
+  try {
+    res = await apiClient.get<unknown>(endpoint);
+  } catch (err) {
+    if (!isAttemptIdValidationError(err)) throw err;
+    try {
+      res = await apiClient.get<unknown>(endpoint, {
+        params: { attempt_id: numericAttemptId, attemptId: numericAttemptId },
+      });
+    } catch (retryErr) {
+      rethrowWithAttemptContext("GET", endpoint, retryErr);
+    }
+  }
   const data = asRecord(unwrapData(res));
   const rawAttempt = asRecord(data.attempt);
   const rawResult =
     data.result && typeof data.result === "object" ? asRecord(data.result) : null;
-  const submittedAt = asString(rawAttempt.submittedAt);
+  const submittedAt = asString(rawAttempt.submittedAt ?? rawAttempt.submitted_at);
 
   return {
-    attemptId: parsePositiveInt(rawAttempt.id) ?? numericAttemptId,
+    attemptId:
+      parsePositiveInt(
+        rawAttempt.id ??
+          rawAttempt.attemptId ??
+          rawAttempt.attempt_id ??
+          data.attemptId ??
+          data.attempt_id
+      ) ?? numericAttemptId,
     status: normalizeAttemptStatus(rawAttempt.status),
-    deadlineAt: asString(rawAttempt.deadlineAt) ?? new Date().toISOString(),
-    remainingSeconds: Math.max(0, Math.floor(asNumber(rawAttempt.remainingSeconds) ?? 0)),
+    deadlineAt:
+      asString(rawAttempt.deadlineAt ?? rawAttempt.deadline_at) ??
+      new Date().toISOString(),
+    remainingSeconds: Math.max(
+      0,
+      Math.floor(
+        asNumber(rawAttempt.remainingSeconds ?? rawAttempt.remaining_seconds) ?? 0
+      )
+    ),
     submittedAt,
-    timeSpentSeconds: asNumber(rawAttempt.timeSpentSeconds),
+    timeSpentSeconds: asNumber(
+      rawAttempt.timeSpentSeconds ?? rawAttempt.time_spent_seconds
+    ),
     result: rawResult
       ? {
           examId: numericExamId,
           stage,
-          earnedMarks: asNumber(rawResult.earnedMarks) ?? 0,
-          totalMarks: asNumber(rawResult.totalMarks) ?? 0,
+          earnedMarks: asNumber(rawResult.earnedMarks ?? rawResult.earned_marks) ?? 0,
+          totalMarks: asNumber(rawResult.totalMarks ?? rawResult.total_marks) ?? 0,
           percentage: asNumber(rawResult.percentage) ?? 0,
           passed:
             typeof rawResult.passed === "boolean" ? rawResult.passed : undefined,
@@ -1452,7 +1648,7 @@ export async function getExamAttemptStatus(
 
 /**
  * POST /api/v1/exams/{examId}/attempts/{attemptId}/submit
- * Finalizes and scores an active examination attempt.
+ * Finalizes and scores an active examination attempt (with compatibility fallback to POST /exams/{examId}/submit).
  */
 export async function submitExamAttempt(
   examId: string | number,
@@ -1464,20 +1660,57 @@ export async function submitExamAttempt(
   if (!numericExamId || !numericAttemptId) {
     throw new Error("Invalid examination or attempt ID.");
   }
-  const res = await apiClient.post<unknown>(
-    ENDPOINTS.EXAMS.ATTEMPT_SUBMIT(numericExamId, numericAttemptId)
+
+  const attemptSubmitEndpoint = ENDPOINTS.EXAMS.ATTEMPT_SUBMIT(
+    numericExamId,
+    numericAttemptId
   );
+  const compatSubmitEndpoint = ENDPOINTS.EXAMS.SUBMIT(numericExamId);
+
+  let res: unknown;
+  try {
+    res = await apiClient.post<unknown>(attemptSubmitEndpoint);
+  } catch (err) {
+    if (!isAttemptIdValidationError(err)) throw err;
+    try {
+      res = await apiClient.post<unknown>(attemptSubmitEndpoint, {
+        attempt_id: numericAttemptId,
+      });
+    } catch (secondErr) {
+      if (!isAttemptIdValidationError(secondErr)) throw secondErr;
+      try {
+        res = await apiClient.post<unknown>(compatSubmitEndpoint, {
+          attemptId: numericAttemptId,
+        });
+      } catch (thirdErr) {
+        if (!isAttemptIdValidationError(thirdErr)) throw thirdErr;
+        try {
+          res = await apiClient.post<unknown>(compatSubmitEndpoint, {
+            attempt_id: numericAttemptId,
+          });
+        } catch (finalErr) {
+          rethrowWithAttemptContext("POST", attemptSubmitEndpoint, finalErr);
+        }
+      }
+    }
+  }
+
   const data = asRecord(unwrapData(res));
   const rawResult = asRecord(data.result);
   return {
     examId: numericExamId,
     stage,
-    earnedMarks: asNumber(rawResult.earnedMarks) ?? 0,
-    totalMarks: asNumber(rawResult.totalMarks) ?? 0,
+    earnedMarks: asNumber(rawResult.earnedMarks ?? rawResult.earned_marks) ?? 0,
+    totalMarks: asNumber(rawResult.totalMarks ?? rawResult.total_marks) ?? 0,
     percentage: asNumber(rawResult.percentage) ?? 0,
     passed: typeof rawResult.passed === "boolean" ? rawResult.passed : undefined,
     submittedAt:
-      asString(data.submittedAt ?? data.finalizedAt) ?? new Date().toISOString(),
+      asString(
+        data.submittedAt ??
+          data.submitted_at ??
+          data.finalizedAt ??
+          data.finalized_at
+      ) ?? new Date().toISOString(),
   };
 }
 

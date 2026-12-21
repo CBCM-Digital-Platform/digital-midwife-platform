@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ShieldCheck, User } from "lucide-react";
 import { changePassword } from "@/services/settings-data.service";
+import { refreshSessionAfterPasswordChange } from "@/lib/reauth-session";
 import { passwordSchema, type PasswordFormValues } from "./settingsSchema";
 import { Field, inputClass } from "./FormField";
 
@@ -30,6 +31,7 @@ export default function AccountSecurityCard({ username }: { username: string }) 
                 currentPassword: values.currentPassword,
                 newPassword: values.newPassword,
             });
+            await refreshSessionAfterPasswordChange(values.newPassword);
             reset();
             setSuccess(true);
         } catch (err) {

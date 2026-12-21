@@ -1,9 +1,8 @@
 import { apiClient } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
 import { FACILITY_ID_MAP } from "@/services/users.service";
-import { getStoredAssessments } from "@/services/mentor-assessments.service";
 import type { CompetencyLevel, MyMentee } from "@/types/my-mentee";
-import type { MentorAssessment } from "@/types/mentor-assessment";
+import type { AssessmentStatus, MentorAssessment } from "@/types/mentor-assessment";
 
 function parseCompetencyLevel(rawLevel?: string, qualification?: string): CompetencyLevel {
     const l = (rawLevel || "").toUpperCase();
@@ -56,6 +55,32 @@ function getApiList(response: unknown, collectionKeys: string[]): ApiRecord[] {
         payload = payload.data ?? payload.result ?? payload.payload;
     }
     return [];
+}
+
+function normalizeMenteeAssessmentStatus(
+    rawStatus: unknown,
+    scorePct: number | null
+): AssessmentStatus {
+    const upper = String(rawStatus ?? "")
+        .trim()
+        .toUpperCase()
+        .replace(/[\s-]+/g, "_");
+    if (upper === "PASS" || upper === "PASSED" || upper === "APPROVED") return "PASS";
+    if (upper === "FINALIZED") return "FINALIZED";
+    if (upper === "REVIEWED") return "REVIEWED";
+    if (upper === "IN_REVIEW") return "IN_REVIEW";
+    if (
+        upper === "NEEDS_REVIEW" ||
+        upper === "PENDING_REVIEW" ||
+        upper === "SUBMITTED" ||
+        upper === "FAIL" ||
+        upper === "FAILED"
+    ) {
+        return "NEEDS_REVIEW";
+    }
+    if (upper === "DRAFT") return "DRAFT";
+    if (scorePct !== null) return "PASS";
+    return "PENDING";
 }
 
 function getApiRecord(response: unknown, recordKeys: string[]): ApiRecord {
@@ -169,7 +194,12 @@ export async function getMyMentees(mentorIdOverride?: string | number): Promise<
         const assignmentIdsByMentee = new Map<string, Set<string | number>>();
         const assignmentContextByMentee = new Map<
             string,
-            { facilityId?: string | number; cycleId?: string | number }
+            {
+                facilityId?: string | number;
+                cycleId?: string | number;
+                cycleIds: Set<string | number>;
+                thematicAreaIds: Set<string | number>;
+            }
         >();
 
         for (const assignment of allAssignments) {
@@ -204,8 +234,28 @@ export async function getMyMentees(mentorIdOverride?: string | number): Promise<
             }
 
             const facilityId = getId(assignment.facility_id ?? assignment.facilityId);
-            const cycleId = getId(assignment.cycle_id ?? assignment.cycleId);
-            assignmentContextByMentee.set(menteeId, { facilityId, cycleId });
+            const cycleId = getId(
+                assignment.cycle_id ?? assignment.cycleId ?? getApiRecord(assignment, ["cycle"]).id
+            );
+            const areaId = getId(
+                assignment.thematic_area_id ??
+                    assignment.thematicAreaId ??
+                    getApiRecord(assignment, ["thematic_area", "thematicArea"]).id
+            );
+            const prevCtx = assignmentContextByMentee.get(menteeId) ?? {
+                facilityId,
+                cycleId,
+                cycleIds: new Set<string | number>(),
+                thematicAreaIds: new Set<string | number>(),
+            };
+            if (cycleId !== undefined) {
+                prevCtx.cycleId = prevCtx.cycleId ?? cycleId;
+                prevCtx.cycleIds.add(cycleId);
+            }
+            if (areaId !== undefined) {
+                prevCtx.thematicAreaIds.add(areaId);
+            }
+            assignmentContextByMentee.set(menteeId, prevCtx);
         }
 
         // If no assignments exist for this mentor, return empty list (NO MOCK DATA)
@@ -218,25 +268,63 @@ export async function getMyMentees(mentorIdOverride?: string | number): Promise<
             return [];
         }
 
-        // Parse assessments without calling getAssessments() to avoid circular recursion
-        const parsedAssessments: MentorAssessment[] = [];
+        // Parse assessments strictly scoped to the signed-in mentor's own assignments
+        const parsedAssessments: Array<{
+            assessment: MentorAssessment;
+            assignmentId?: string | number;
+        }> = [];
         const rawAstList = getApiList(rawAssessmentsRes, ["assessments", "items", "results"]);
         rawAstList.forEach((ast: any) => {
+            const rawScore =
+                ast.score ??
+                ast.overall_score ??
+                ast.final_score ??
+                ast.practical_score ??
+                ast.post_test_score;
+            const scorePct =
+                typeof rawScore === "number" && Number.isFinite(rawScore)
+                    ? rawScore
+                    : typeof rawScore === "string" && rawScore.trim() !== "" && Number.isFinite(Number(rawScore))
+                    ? Number(rawScore)
+                    : null;
+            const astMentorId = getId(
+                ast.mentor_id ?? ast.mentorId ?? getApiRecord(ast, ["mentor"]).id
+            );
+            if (astMentorId !== undefined && !isSameId(astMentorId, myId)) {
+                return;
+            }
+            const astCycleId = getId(
+                ast.cycle_id ?? ast.cycleId ?? getApiRecord(ast, ["cycle"]).id
+            );
+            const astAreaId = getId(
+                ast.thematic_area_id ??
+                    ast.thematicAreaId ??
+                    getApiRecord(ast, ["thematic_area", "thematicArea"]).id
+            );
+            const astAssignmentId = getId(ast.assignment_id ?? ast.assignmentId);
+
             parsedAssessments.push({
-                id: String(ast.id),
-                menteeId: String(ast.mentee_id || ast.menteeId),
-                menteeName: ast.mentee?.full_name || ast.mentee_name || "Mentee",
-                menteeTitle: ast.mentee?.highest_qualification || "Resident Midwife",
-                date: ast.assessment_date || ast.date || new Date().toISOString().slice(0, 10),
-                type: ast.thematic_area?.name || ast.title || ast.type || "Clinical Assessment",
-                status: ast.status || "PENDING",
-                scorePct: ast.score !== undefined ? ast.score : null,
-                dueDate: ast.due_date || ast.dueDate,
-                instructions: ast.instructions,
+                assignmentId: astAssignmentId,
+                assessment: {
+                    id: String(ast.id),
+                    menteeId: String(ast.mentee_id || ast.menteeId),
+                    menteeName: ast.mentee?.full_name || ast.mentee_name || "Mentee",
+                    menteeTitle: ast.mentee?.highest_qualification || "Resident Midwife",
+                    mentorId: astMentorId,
+                    cycleId: astCycleId,
+                    thematicAreaId: astAreaId,
+                    date: ast.assessment_date || ast.date || new Date().toISOString().slice(0, 10),
+                    type: ast.thematic_area?.name || ast.title || ast.type || "Clinical Assessment",
+                    status: normalizeMenteeAssessmentStatus(
+                        ast.status ?? ast.lifecycle_state,
+                        scorePct
+                    ),
+                    scorePct,
+                    dueDate: ast.due_date || ast.dueDate,
+                    instructions: ast.instructions,
+                },
             });
         });
-        const storedAssessments = getStoredAssessments();
-        const allAssessments = [...storedAssessments, ...parsedAssessments];
 
         // Build MyMentee list from real assigned mentees
         const result: MyMentee[] = [];
@@ -284,10 +372,42 @@ export async function getMyMentees(mentorIdOverride?: string | number): Promise<
                 (Date.now() - new Date(lastSession).getTime()) / 86_400_000
             );
 
-            // Find any active assessment assigned to this mentee
-            const menteeAssessment = allAssessments.find(
-                (ast) => String(ast.menteeId) === assignedId
-            );
+            // Find active assessment belonging to THIS mentor's assignment with this mentee
+            const ctx = assignmentContextByMentee.get(assignedId);
+            const menteeAssignments = assignmentIdsByMentee.get(assignedId);
+            const menteeAssessment = parsedAssessments.find((item) => {
+                if (!isSameId(item.assessment.menteeId, assignedId)) return false;
+                if (item.assessment.mentorId !== undefined && !isSameId(item.assessment.mentorId, myId)) {
+                    return false;
+                }
+                if (
+                    item.assignmentId !== undefined &&
+                    menteeAssignments &&
+                    menteeAssignments.size > 0 &&
+                    !Array.from(menteeAssignments).some((aId) => isSameId(aId, item.assignmentId))
+                ) {
+                    return false;
+                }
+                if (
+                    item.assessment.cycleId !== undefined &&
+                    ctx?.cycleIds &&
+                    ctx.cycleIds.size > 0 &&
+                    !Array.from(ctx.cycleIds).some((cId) => isSameId(cId, item.assessment.cycleId))
+                ) {
+                    return false;
+                }
+                if (
+                    item.assessment.thematicAreaId !== undefined &&
+                    ctx?.thematicAreaIds &&
+                    ctx.thematicAreaIds.size > 0 &&
+                    !Array.from(ctx.thematicAreaIds).some((aId) =>
+                        isSameId(aId, item.assessment.thematicAreaId)
+                    )
+                ) {
+                    return false;
+                }
+                return true;
+            })?.assessment;
 
             const assignmentName = getMenteeDisplayName(userObj);
             const menteeName =

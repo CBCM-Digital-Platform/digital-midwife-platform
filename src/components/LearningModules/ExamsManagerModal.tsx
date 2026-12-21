@@ -59,6 +59,7 @@ interface ExamsManagerModalProps {
 interface SelectOption {
   id: number;
   name: string;
+  status?: string;
 }
 
 type ManagerView = "exams" | "import";
@@ -392,11 +393,17 @@ export function ExamsManagerModal({
           .map((c) => ({
             id: parsePositiveInt(c.id) ?? 0,
             name: String(c.name ?? c.title ?? `Cycle #${c.id}`).trim(),
+            status: String(c.status ?? "").trim() || undefined,
           }))
           .filter((c) => c.id > 0);
         setCycles(mappedCycles);
         if (mappedCycles.length > 0 && !cycleId) {
-          setCycleId(String(mappedCycles[0].id));
+          const activeCycle = mappedCycles.find((c) =>
+            ["active", "in_progress", "ongoing"].includes(
+              String(c.status ?? "").toLowerCase()
+            )
+          );
+          setCycleId(String((activeCycle ?? mappedCycles[0]).id));
         }
       }
     } finally {
@@ -1164,6 +1171,7 @@ export function ExamsManagerModal({
                           cycles.map((c) => (
                             <option key={c.id} value={String(c.id)}>
                               {c.name}
+                              {c.status ? ` (${c.status.toUpperCase()})` : ""}
                             </option>
                           ))
                         )}
@@ -1413,10 +1421,10 @@ export function ExamsManagerModal({
                 ) : (
                   filteredExams.map((exam) => {
                     const areaLabel = exam.thematicAreaId
-                      ? areaNameMap.get(exam.thematicAreaId) ?? `Area #${exam.thematicAreaId}`
+                      ? `${areaNameMap.get(exam.thematicAreaId) ?? `Area`} (#${exam.thematicAreaId})`
                       : null;
                     const cycleLabel = exam.cycleId
-                      ? cycleNameMap.get(exam.cycleId) ?? `Cycle #${exam.cycleId}`
+                      ? `${cycleNameMap.get(exam.cycleId) ?? `Cycle`} (#${exam.cycleId})`
                       : null;
                     const rowKey = `${exam.id}-${exam.stage}`;
                     const isSelected =

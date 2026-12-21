@@ -28,6 +28,7 @@ import {
 } from "@/lib/validators";
 import type { ProfileData } from "@/types/settings";
 import { updateProfile, changePassword } from "@/services/settings-data.service";
+import { refreshSessionAfterPasswordChange } from "@/lib/reauth-session";
 
 interface SuperAdminSettingsViewProps {
   data: ProfileData;
@@ -149,6 +150,7 @@ export function SuperAdminSettingsView({
 
     try {
       await changePassword({ currentPassword, newPassword });
+      await refreshSessionAfterPasswordChange(newPassword);
       setIsSaving(false);
       setCurrentPassword("");
       setNewPassword("");

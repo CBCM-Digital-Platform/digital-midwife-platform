@@ -21,6 +21,7 @@ interface AssignmentFiltersProps {
     onChange: (next: AssignmentFiltersState) => void;
     mentorOptions: Option[];
     domainOptions: Option[];
+    statusOptions: Option[];
 }
 
 const selectClass =
@@ -31,6 +32,7 @@ export default function AssignmentFilters({
     onChange,
     mentorOptions,
     domainOptions,
+    statusOptions,
 }: AssignmentFiltersProps) {
     const set = <K extends keyof AssignmentFiltersState>(key: K, value: AssignmentFiltersState[K]) =>
         onChange({ ...filters, [key]: value });
@@ -47,6 +49,20 @@ export default function AssignmentFilters({
                     className="h-9 w-full rounded-lg border border-gray-200 bg-white pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#FDD028]"
                 />
             </div>
+
+            <select
+                aria-label="Status"
+                className={selectClass}
+                value={filters.status}
+                onChange={(e) => set("status", e.target.value)}
+            >
+                <option value="all">Status: All Statuses</option>
+                {statusOptions.map((o) => (
+                    <option key={o.value} value={o.value}>
+                        {o.label}
+                    </option>
+                ))}
+            </select>
 
             <select
                 aria-label="Thematic area"

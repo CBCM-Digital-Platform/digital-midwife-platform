@@ -19,14 +19,33 @@ interface AssignmentsViewProps {
     stats: AssignmentStats;
 }
 
-type TabType = "all" | "active" | "pending";
+const STATUS_LABELS: Record<string, string> = {
+    assigned: "Assigned",
+    active: "Active",
+    pending_match: "Pending Match",
+    pending: "Pending",
+    completed: "Completed",
+    cancelled: "Cancelled",
+    unassigned: "Unassigned",
+};
+
+function formatStatusLabel(status: string): string {
+    const normalized = status.trim().toLowerCase();
+    return (
+        STATUS_LABELS[normalized] ??
+        normalized
+            .split("_")
+            .filter(Boolean)
+            .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+            .join(" ")
+    );
+}
 
 export default function AssignmentsView({
     assignments: serverAssignments,
     stats,
 }: AssignmentsViewProps) {
     const router = useRouter();
-    const [tab, setTab] = useState<TabType>("all");
     const [filters, setFilters] = useState<AssignmentFiltersState>(DEFAULT_FILTERS);
 
     // Group assignments by mentor so each mentor appears once with all her assigned mentees
@@ -49,19 +68,21 @@ export default function AssignmentsView({
             .filter((d): d is string => Boolean(d));
         const uniqueDomains = [...new Set(rawDomains)].sort();
 
+        const rawStatuses = allAssignments
+            .map((a) => (a.backendStatus || a.status || "").trim().toLowerCase())
+            .filter(Boolean);
+        const uniqueStatuses = [...new Set(rawStatuses)].sort();
+
         return {
             mentors: [...mentorsMap.entries()].map(([value, label]) => ({ value, label })),
             domains: uniqueDomains.map((v) => ({ value: v, label: v })),
+            statuses: uniqueStatuses.map((v) => ({ value: v, label: formatStatusLabel(v) })),
         };
     }, [allAssignments]);
 
     // Compute key facility mentorship metrics
     const activeAssignments = useMemo(
         () => allAssignments.filter((a) => a.status === "active").length,
-        [allAssignments],
-    );
-    const pendingAssignments = useMemo(
-        () => allAssignments.filter((a) => a.status !== "active").length,
         [allAssignments],
     );
     const assignedMentorsCount = useMemo(
@@ -84,9 +105,13 @@ export default function AssignmentsView({
     // Apply active filters across assignments
     const filteredAssignments = useMemo(() => {
         return allAssignments.filter((a) => {
-            // 1. Tab Status Filter
-            if (tab === "active" && a.status !== "active") return false;
-            if (tab === "pending" && a.status === "active") return false;
+            // 1. Status Filter
+            if (filters.status !== "all") {
+                const effectiveStatus = (a.backendStatus || a.status || "").trim().toLowerCase();
+                if (effectiveStatus !== filters.status.toLowerCase()) {
+                    return false;
+                }
+            }
 
             // 2. Mentor Filter
             if (
@@ -124,25 +149,7 @@ export default function AssignmentsView({
 
             return true;
         });
-    }, [allAssignments, tab, filters]);
-
-    const tabs: { id: TabType; label: string; count: number }[] = [
-        {
-            id: "all",
-            label: "All Assignments",
-            count: allAssignments.length,
-        },
-        {
-            id: "active",
-            label: "Active Pairings",
-            count: activeAssignments,
-        },
-        {
-            id: "pending",
-            label: "Pending Start",
-            count: pendingAssignments,
-        },
-    ];
+    }, [allAssignments, filters]);
 
     return (
         <div className="space-y-6">
@@ -177,36 +184,6 @@ export default function AssignmentsView({
 
             {/* Main Table and Filters Card */}
             <section className="rounded-xl border border-gray-200 bg-white shadow-2xs">
-                {/* Tabs */}
-                <div className="border-b border-gray-200 px-4 pt-3">
-                    <div role="tablist" className="flex flex-wrap gap-6">
-                        {tabs.map((t) => (
-                            <button
-                                key={t.id}
-                                role="tab"
-                                aria-selected={tab === t.id}
-                                onClick={() => setTab(t.id)}
-                                className={`-mb-px inline-flex items-center gap-2 border-b-2 pb-3 text-sm font-medium transition cursor-pointer ${
-                                    tab === t.id
-                                        ? "border-[#194611] text-[#194611] font-semibold"
-                                        : "border-transparent text-gray-500 hover:text-gray-800"
-                                }`}
-                            >
-                                {t.label}
-                                <span
-                                    className={`ml-1 rounded-full px-2 py-0.5 text-xs font-semibold ${
-                                        tab === t.id
-                                            ? "bg-emerald-100 text-[#194611]"
-                                            : "bg-gray-100 text-gray-600"
-                                    }`}
-                                >
-                                    {t.count}
-                                </span>
-                            </button>
-                        ))}
-                    </div>
-                </div>
-
                 {/* Filters */}
                 <div className="border-b border-gray-100 p-4">
                     <AssignmentFilters
@@ -214,6 +191,7 @@ export default function AssignmentsView({
                         onChange={setFilters}
                         mentorOptions={options.mentors}
                         domainOptions={options.domains}
+                        statusOptions={options.statuses}
                     />
                 </div>
 

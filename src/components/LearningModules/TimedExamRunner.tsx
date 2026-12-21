@@ -61,7 +61,9 @@ export function TimedExamRunner({
   const [runnerState, setRunnerState] = useState<RunnerState>("idle");
   const [attemptSession, setAttemptSession] = useState<ExamAttemptSession | null>(null);
   const [activeQuestions, setActiveQuestions] = useState<StageExamQuestion[]>(() => bank.questions);
-  const [durationMinutes, setDurationMinutes] = useState<number | null>(null);
+  const [durationMinutes, setDurationMinutes] = useState<number | null>(
+    bank.durationMinutes ?? null
+  );
   const [secondsLeft, setSecondsLeft] = useState<number>(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>({});
   const [savingQuestionIds, setSavingQuestionIds] = useState<Record<number, boolean>>({});
@@ -152,7 +154,10 @@ export function TimedExamRunner({
       displayedQuestions.filter((q) => Boolean(selectedAnswers[q.id])).length,
     [displayedQuestions, selectedAnswers]
   );
-  const totalQuestions = displayedQuestions.length;
+  const totalQuestions =
+    displayedQuestions.length > 0
+      ? displayedQuestions.length
+      : bank.totalQuestions;
   const isLowTime = secondsLeft > 0 && secondsLeft <= 120;
   const isCriticalTime = secondsLeft > 0 && secondsLeft <= 60;
 
@@ -492,7 +497,9 @@ export function TimedExamRunner({
               onClick={onDone}
               className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-9 px-5 rounded-xl cursor-pointer"
             >
-              Done
+              {effectiveResult.stage === "PRE_TEST"
+                ? "Continue to Course Modules"
+                : "Done"}
             </Button>
           </div>
         )}
@@ -561,12 +568,12 @@ export function TimedExamRunner({
               {isStarting ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                  Starting...
+                  {bank.activeAttempt ? "Resuming..." : "Starting..."}
                 </>
               ) : (
                 <>
                   <Play className="w-3.5 h-3.5 mr-1.5" />
-                  Start Exam
+                  {bank.activeAttempt ? "Resume Exam" : "Start Exam"}
                 </>
               )}
             </Button>
@@ -596,11 +603,14 @@ export function TimedExamRunner({
           </div>
           <div className="space-y-1">
             <h4 className="text-sm font-bold text-gray-900">
-              Ready to Start {bank.stage === "PRE_TEST" ? "Pre-Exam" : "Post-Exam"}
+              {bank.activeAttempt
+                ? `Resume ${bank.stage === "PRE_TEST" ? "Pre-Exam" : "Post-Exam"}`
+                : `Ready to Start ${bank.stage === "PRE_TEST" ? "Pre-Exam" : "Post-Exam"}`}
             </h4>
             <p className="text-xs text-gray-600 max-w-lg mx-auto">
               This examination has <strong>{totalQuestions}</strong> question
-              {totalQuestions === 1 ? "" : "s"} ({bank.totalMarks} total marks). Questions and answer choices are automatically shuffled when you start, and your progress saves automatically as you answer.
+              {totalQuestions === 1 ? "" : "s"} ({bank.totalMarks} total marks
+              {durationMinutes ? ` · ${durationMinutes} min` : ""}). Questions and answer choices are automatically shuffled when you start, and your progress saves automatically as you answer.
             </p>
             <p className="text-[11px] text-gray-500 inline-flex items-center gap-1 pt-1">
               <Shuffle className="w-3 h-3 text-[#194611]" />
@@ -617,12 +627,12 @@ export function TimedExamRunner({
               {isStarting ? (
                 <>
                   <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
-                  Preparing Attempt...
+                  {bank.activeAttempt ? "Resuming Attempt..." : "Preparing Attempt..."}
                 </>
               ) : (
                 <>
                   <Play className="w-4 h-4 mr-1.5" />
-                  Start Exam
+                  {bank.activeAttempt ? "Resume Exam" : "Start Exam"}
                 </>
               )}
             </Button>

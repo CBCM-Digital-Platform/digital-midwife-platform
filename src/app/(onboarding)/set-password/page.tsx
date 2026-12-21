@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useSession, signOut } from "next-auth/react";
 import { Lock, Eye, EyeOff, AlertCircle, ShieldCheck, CheckCircle2, LogOut, Loader2 } from "lucide-react";
 import { changePassword, resetPassword } from "@/services/auth";
+import { refreshSessionAfterPasswordChange } from "@/lib/reauth-session";
 
 function SetPasswordForm() {
   const router = useRouter();
@@ -68,16 +69,23 @@ function SetPasswordForm() {
       } else {
         // Authenticated first-time password reset using change-password endpoint
         await changePassword(currentPassword, newPassword);
-        setSuccess("Password updated successfully! Redirecting to your dashboard...");
+        setSuccess("Password updated successfully! Refreshing session and redirecting...");
 
-        // Update local session to clear the must_change_password flag
+        // Re-sign in so the backend-revoked pre-reset token is replaced with a fresh session
+        const refreshed = await refreshSessionAfterPasswordChange(
+          newPassword,
+          session?.user?.email
+        );
+        if (!refreshed) {
+          return;
+        }
         if (update) {
-          await update({ must_change_password: false });
+          await update({ must_change_password: false }).catch(() => {});
         }
 
         setTimeout(() => {
           window.location.href = "/dashboard";
-        }, 1200);
+        }, 600);
       }
     } catch (err: any) {
       setError(

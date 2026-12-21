@@ -44,7 +44,6 @@ import {
   type AssessmentTheoreticalResults,
 } from "@/services/mentor-assessments.service";
 import {
-  PRACTICAL_RATING_POINTS,
   getAssessmentPracticalChecklists,
   selectPracticalChecklistsForAssessment,
   submitAssessmentPracticalEvaluation,
@@ -330,96 +329,44 @@ export function AssessmentGradingClient({
     };
   }, [assessmentId, initialAssessment, initialLoadError]);
 
-  // Live checklist rating summary (backend computes official points & percentages upon save/submit)
+  // Backend-calculated checklist metrics (no client-side score/percentage math)
   const checklistMetrics = useMemo(() => {
-    if (!activeChecklist || activeChecklist.items.length === 0) {
+    if (!activeChecklist) {
       return {
         evaluatedCount: 0,
-        applicableCount: 0,
-        performedCount: 0,
-        earnedPoints: 0,
-        maxPoints: 0,
+        earnedPoints: null as number | null,
+        maxPoints: null as number | null,
         pct: null as number | null,
-        suggestedRating: null as number | null,
+        backendPracticalScore: null as number | null,
       };
     }
-
-    const backendPct = activeChecklist.evaluation?.practical_percentage;
-    const backendEarned = activeChecklist.evaluation?.total_earned_points;
-    const backendMax = activeChecklist.evaluation?.maximum_possible_points;
 
     let evaluatedCount = 0;
-    let applicableCount = 0;
-    let performedCount = 0;
-    let earnedPoints = 0;
-    let maxPoints = 0;
-
     for (const item of activeChecklist.items) {
       const resp = item.id ? itemResponses[item.id] : undefined;
-      if (!resp) continue;
-      evaluatedCount += 1;
-      if (resp.status === "not_applicable") continue;
-
-      applicableCount += 1;
-      maxPoints += 5;
-
-      if (resp.rating && PRACTICAL_RATING_POINTS[resp.rating] !== undefined) {
-        const pts = PRACTICAL_RATING_POINTS[resp.rating];
-        earnedPoints += pts;
-        if (pts >= 3) performedCount += 1;
-      } else if (typeof resp.points === "number" && resp.points >= 1 && resp.points <= 5) {
-        earnedPoints += resp.points;
-        if (resp.points >= 3) performedCount += 1;
-      } else if (typeof resp.score === "number" && resp.score >= 0 && resp.score <= 4) {
-        const mappedPts = resp.score + 1;
-        earnedPoints += mappedPts;
-        if (mappedPts >= 3) performedCount += 1;
-      } else if (resp.status === "performed_correctly") {
-        earnedPoints += 5;
-        performedCount += 1;
-      } else if (resp.status === "needs_improvement") {
-        earnedPoints += 2;
-      } else {
-        earnedPoints += 1;
-      }
+      if (resp) evaluatedCount += 1;
     }
 
-    if (evaluatedCount === 0 || maxPoints === 0) {
-      return {
-        evaluatedCount,
-        applicableCount,
-        performedCount,
-        earnedPoints: backendEarned ?? 0,
-        maxPoints: backendMax ?? 0,
-        pct: typeof backendPct === "number" ? Math.round(backendPct) : evaluatedCount > 0 ? 100 : null,
-        suggestedRating: evaluatedCount > 0 ? 5 : null,
-      };
-    }
-
-    const computedPct = Math.round((earnedPoints / maxPoints) * 100);
+    const ev = activeChecklist.evaluation;
     const pct =
-      activeChecklist.evaluation?.submitted_at && typeof backendPct === "number"
-        ? Math.round(backendPct)
-        : computedPct;
-    const suggestedRating = Math.max(
-      1,
-      Math.min(5, Math.round(earnedPoints / applicableCount))
-    );
+      typeof ev?.practical_percentage === "number"
+        ? Math.round(ev.practical_percentage)
+        : null;
+    const earnedPoints =
+      typeof ev?.total_earned_points === "number" ? ev.total_earned_points : null;
+    const maxPoints =
+      typeof ev?.maximum_possible_points === "number"
+        ? ev.maximum_possible_points
+        : null;
+    const backendPracticalScore =
+      typeof ev?.practical_score === "number" ? ev.practical_score : null;
 
     return {
       evaluatedCount,
-      applicableCount,
-      performedCount,
-      earnedPoints:
-        activeChecklist.evaluation?.submitted_at && typeof backendEarned === "number"
-          ? backendEarned
-          : earnedPoints,
-      maxPoints:
-        activeChecklist.evaluation?.submitted_at && typeof backendMax === "number"
-          ? backendMax
-          : maxPoints,
+      earnedPoints,
+      maxPoints,
       pct,
-      suggestedRating,
+      backendPracticalScore,
     };
   }, [activeChecklist, itemResponses]);
 
@@ -439,7 +386,7 @@ export function AssessmentGradingClient({
           ? Number(assessment.theoryScore)
           : theoryScoreInput;
 
-  // Aggregate score calculation from available Theory and Practical components
+  // Aggregate score preview from backend Practical % / score or legacy rubric
   const criteriaAveragePct =
     criteria.length > 0
       ? Math.round(
@@ -514,7 +461,7 @@ export function AssessmentGradingClient({
         delete nextEntry.score;
       } else if (rating) {
         nextEntry.rating = rating;
-        nextEntry.points = PRACTICAL_RATING_POINTS[rating];
+        delete nextEntry.points;
         delete nextEntry.score;
       }
       return {
@@ -561,7 +508,6 @@ export function AssessmentGradingClient({
           ...(nextMap[item.id] ?? { checklist_item_id: item.id }),
           checklist_item_id: item.id,
           rating: "EXCELLENT",
-          points: 5,
           status: "performed_correctly",
         };
       }
@@ -608,12 +554,6 @@ export function AssessmentGradingClient({
       }
     }
 
-    const derivedScore =
-      hasManualPracticalScore && practicalScore >= 1 && practicalScore <= 5
-        ? practicalScore
-        : checklistMetrics.suggestedRating ??
-          (practicalScore >= 1 && practicalScore <= 5 ? practicalScore : undefined);
-
     setIsSavingPracticalEval(true);
     setPracticalEvalMessage(null);
     try {
@@ -623,7 +563,6 @@ export function AssessmentGradingClient({
           ? { module_id: Number(activeChecklist.module_id) }
           : {}),
         responses,
-        ...(derivedScore !== undefined ? { practical_score: derivedScore } : {}),
         ...(feedback.trim() ? { practical_feedback: feedback.trim() } : {}),
         submit: submitEvaluation,
       });
@@ -655,10 +594,8 @@ export function AssessmentGradingClient({
       const finalScore =
         Number.isInteger(backendScoreNum) && backendScoreNum >= 1 && backendScoreNum <= 5
           ? backendScoreNum
-          : derivedScore;
-      const finalPct = Number.isFinite(backendPctNum)
-        ? Math.round(backendPctNum)
-        : checklistMetrics.pct;
+          : undefined;
+      const finalPct = Number.isFinite(backendPctNum) ? Math.round(backendPctNum) : null;
       const pointsNote =
         Number.isFinite(backendEarnedNum) && Number.isFinite(backendMaxNum)
           ? `${backendEarnedNum}/${backendMaxNum} pts · `
@@ -761,10 +698,12 @@ export function AssessmentGradingClient({
       ? buildChecklistResponsesPayload(activeChecklist)
       : [];
     const hasPracticalChecklist = Boolean(activeChecklist && activeChecklist.items.length > 0);
-    const effectivePracticalScore =
-      practicalScore >= 1 && practicalScore <= 5
+    const manualPracticalScore =
+      hasManualPracticalScore && practicalScore >= 1 && practicalScore <= 5
         ? practicalScore
-        : checklistMetrics.suggestedRating ?? 0;
+        : practicalScore >= 1 && practicalScore <= 5
+          ? practicalScore
+          : undefined;
 
     if (!hasPracticalChecklist && (criteria.length === 0 || checklist.length === 0)) {
       setStatusMessage({
@@ -780,10 +719,10 @@ export function AssessmentGradingClient({
       });
       return;
     }
-    if (!Number.isInteger(effectivePracticalScore) || effectivePracticalScore < 1 || effectivePracticalScore > 5) {
+    if (!hasPracticalChecklist && (!manualPracticalScore || manualPracticalScore < 1 || manualPracticalScore > 5)) {
       setStatusMessage({
         type: "error",
-        text: "Evaluate the practical checklist or enter a practical assessment result (1-5) before finalizing.",
+        text: "Enter a practical assessment result (1-5) before finalizing.",
       });
       return;
     }
@@ -821,7 +760,7 @@ export function AssessmentGradingClient({
         await syncAssessmentTheory(assessmentId).catch(() => undefined);
       }
 
-      // 2. Submit Practical Checklist Evaluation (per-module endpoint sets practical_score)
+      // 2. Submit Practical Checklist Evaluation (backend calculates points & percentage from ratings)
       if (hasPracticalChecklist && activeChecklist) {
         await submitAssessmentPracticalEvaluation(assessmentId, {
           checklist_id: activeChecklist.id,
@@ -829,14 +768,13 @@ export function AssessmentGradingClient({
             ? { module_id: Number(activeChecklist.module_id) }
             : {}),
           responses: activeResponses,
-          practical_score: effectivePracticalScore,
           ...(feedback.trim() ? { practical_feedback: feedback.trim() } : {}),
           submit: true,
         });
       }
 
       // 3. Submit Legacy Checklist / Criteria / Practical Result only when no practical checklist exists
-      if (!hasPracticalChecklist) {
+      if (!hasPracticalChecklist && manualPracticalScore !== undefined) {
         if (checklist.length > 0) {
           await submitChecklist(assessmentId, {
             checklist_items: checklist,
@@ -850,7 +788,7 @@ export function AssessmentGradingClient({
             })),
           });
         }
-        await setAssessmentPracticalResult(assessmentId, effectivePracticalScore);
+        await setAssessmentPracticalResult(assessmentId, manualPracticalScore);
       }
 
       // 5. Save Mentor Feedback & Finalize (admin /review is only called for Admin accounts)
@@ -1296,7 +1234,9 @@ export function AssessmentGradingClient({
                     )}
                     {checklistMetrics.pct !== null && (
                       <Badge variant="outline" className="bg-white text-[11px] font-semibold text-[#194611] border-emerald-200">
-                        {checklistMetrics.maxPoints > 0
+                        {checklistMetrics.earnedPoints !== null &&
+                        checklistMetrics.maxPoints !== null &&
+                        checklistMetrics.maxPoints > 0
                           ? `${checklistMetrics.earnedPoints}/${checklistMetrics.maxPoints} pts · `
                           : ""}
                         {checklistMetrics.pct}%
@@ -1706,7 +1646,9 @@ export function AssessmentGradingClient({
                   Grading Panel
                 </CardTitle>
                 <CardDescription className="text-xs text-gray-500">
-                  Theory score is locked from the mentee&apos;s exam; record practical rating and sign-off below.
+                  {activeChecklist
+                    ? "Theory and checklist scores are calculated automatically by the system; add preceptor feedback below."
+                    : "Theory score is locked from the mentee's exam; record practical rating and sign-off below."}
                 </CardDescription>
               </CardHeader>
 
@@ -1754,51 +1696,75 @@ export function AssessmentGradingClient({
                     </AccordionContent>
                   </AccordionItem>
 
-                  {/* Practical observation result */}
+                  {/* Practical score summary (auto-calculated from checklist when present; 1-5 input only for legacy fallback) */}
                   <AccordionItem value="step-practical">
                     <AccordionTrigger>
                       <span className="flex items-center gap-2">
                         <CheckCircle2 className="h-4 w-4 text-[#194611]" />
-                        <span>Practical Result (1-5)</span>
+                        <span>
+                          {activeChecklist ? "Practical Score (From Checklist)" : "Practical Result (1-5)"}
+                        </span>
                       </span>
                     </AccordionTrigger>
                     <AccordionContent className="space-y-3">
-                      <p className="text-xs text-gray-500">
-                        {checklistMetrics.suggestedRating !== null
-                          ? `Suggested from checklist: ${checklistMetrics.suggestedRating} / 5 (${checklistMetrics.pct}% performed). Adjust 1-5 if needed.`
-                          : "Record the observed practical competency rating on the 1-5 scale."}
-                      </p>
-                      <div className="grid grid-cols-5 gap-1.5">
-                        {[1, 2, 3, 4, 5].map((val) => {
-                          const activeVal =
-                            practicalScore >= 1
-                              ? practicalScore
-                              : checklistMetrics.suggestedRating ?? 0;
-                          return (
-                            <button
-                              key={val}
-                              type="button"
-                              onClick={() => {
-                                setHasManualPracticalScore(true);
-                                setPracticalScore(val);
-                              }}
-                              className={cn(
-                                "py-1.5 text-xs font-bold rounded-md border transition cursor-pointer",
-                                activeVal === val
-                                  ? "bg-[#194611] text-white border-[#194611] shadow-2xs"
-                                  : "bg-white text-gray-700 border-gray-200 hover:bg-gray-100"
-                              )}
-                            >
-                              {val}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div className="flex justify-between text-[10px] text-gray-400">
-                        <span>1: Needs Support</span>
-                        <span>3: Competent</span>
-                        <span>5: Mastery</span>
-                      </div>
+                      {activeChecklist ? (
+                        <>
+                          <p className="text-xs text-gray-500">
+                            Calculated automatically by the backend from your checklist step ratings (Excellent to Poor).
+                          </p>
+                          <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/50 px-3 py-2.5">
+                            <span className="text-xs font-semibold text-gray-700">
+                              Checklist Practical Score
+                            </span>
+                            <span className="text-base font-bold text-[#194611]">
+                              {checklistMetrics.pct !== null
+                                ? `${checklistMetrics.pct}%`
+                                : "Pending"}
+                            </span>
+                          </div>
+                          {checklistMetrics.earnedPoints !== null &&
+                            checklistMetrics.maxPoints !== null &&
+                            checklistMetrics.maxPoints > 0 && (
+                              <p className="text-[11px] text-gray-500">
+                                Points: {checklistMetrics.earnedPoints} / {checklistMetrics.maxPoints}
+                              </p>
+                            )}
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-xs text-gray-500">
+                            Record the observed practical competency rating on the 1-5 scale.
+                          </p>
+                          <div className="grid grid-cols-5 gap-1.5">
+                            {[1, 2, 3, 4, 5].map((val) => {
+                              const activeVal = practicalScore >= 1 ? practicalScore : 0;
+                              return (
+                                <button
+                                  key={val}
+                                  type="button"
+                                  onClick={() => {
+                                    setHasManualPracticalScore(true);
+                                    setPracticalScore(val);
+                                  }}
+                                  className={cn(
+                                    "py-1.5 text-xs font-bold rounded-md border transition cursor-pointer",
+                                    activeVal === val
+                                      ? "bg-[#194611] text-white border-[#194611] shadow-2xs"
+                                      : "bg-white text-gray-700 border-gray-200 hover:bg-gray-100"
+                                  )}
+                                >
+                                  {val}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="flex justify-between text-[10px] text-gray-400">
+                            <span>1: Needs Support</span>
+                            <span>3: Competent</span>
+                            <span>5: Mastery</span>
+                          </div>
+                        </>
+                      )}
                     </AccordionContent>
                   </AccordionItem>
 

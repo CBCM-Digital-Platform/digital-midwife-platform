@@ -804,11 +804,11 @@ export function LearningModulesListClient({
   };
 
   const handleExamAttemptFinalized = async (
-    bank: StageExamBank,
+    _bank: StageExamBank,
     result: ExamStageResult
   ): Promise<void> => {
     setExamSubmitResult(result);
-    await loadCourseFlowForArea(selectedArea, [bank.id]);
+    await loadCourseFlowForArea(selectedArea);
   };
 
   const handleConfirmDeleteResource = async () => {
@@ -1319,7 +1319,9 @@ export function LearningModulesListClient({
                       onClick={() => handleOpenCourseExam(courseFlow.pretestExam as StageExamBank)}
                       className="h-7 bg-[#194611] hover:bg-[#13360d] text-white text-[11px] font-semibold cursor-pointer"
                     >
-                      Take Pre-Exam
+                      {courseFlow.pretestExam.activeAttempt
+                        ? "Resume Pre-Exam"
+                        : "Take Pre-Exam"}
                     </Button>
                   )}
                 </div>
@@ -1420,7 +1422,9 @@ export function LearningModulesListClient({
                       onClick={() => handleOpenCourseExam(courseFlow.postTestExam as StageExamBank)}
                       className="h-7 bg-[#194611] hover:bg-[#13360d] text-white text-[11px] font-semibold cursor-pointer"
                     >
-                      Take Post-Exam
+                      {courseFlow.postTestExam.activeAttempt
+                        ? "Resume Post-Exam"
+                        : "Take Post-Exam"}
                     </Button>
                   )}
                 </div>
@@ -2104,7 +2108,14 @@ export function LearningModulesListClient({
                               className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-8 px-4 shrink-0 cursor-pointer"
                             >
                               <ClipboardCheck className="w-3.5 h-3.5 mr-1.5" />
-                              Take Pre-Exam ({courseFlow.pretestExam.totalQuestions} Qs)
+                              {courseFlow.pretestExam.activeAttempt
+                                ? "Resume Pre-Exam"
+                                : "Take Pre-Exam"}{" "}
+                              ({courseFlow.pretestExam.totalQuestions} Qs
+                              {courseFlow.pretestExam.durationMinutes
+                                ? ` · ${courseFlow.pretestExam.durationMinutes}m`
+                                : ""}
+                              )
                             </Button>
                           </>
                         ) : (
@@ -2141,7 +2152,14 @@ export function LearningModulesListClient({
                             className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold h-8 px-4 shrink-0 cursor-pointer"
                           >
                             <ClipboardCheck className="w-3.5 h-3.5 mr-1.5" />
-                            Take Post-Exam ({courseFlow.postTestExam.totalQuestions} Qs)
+                            {courseFlow.postTestExam.activeAttempt
+                              ? "Resume Post-Exam"
+                              : "Take Post-Exam"}{" "}
+                            ({courseFlow.postTestExam.totalQuestions} Qs
+                            {courseFlow.postTestExam.durationMinutes
+                              ? ` · ${courseFlow.postTestExam.durationMinutes}m`
+                              : ""}
+                            )
                           </Button>
                         </>
                       ) : (

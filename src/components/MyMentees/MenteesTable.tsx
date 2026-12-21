@@ -1,9 +1,14 @@
 import React from "react";
 import Link from "next/link";
-import { Building2, Clock, CheckCircle2, AlertCircle, FileText, Plus, Eye, MessageSquare } from "lucide-react";
+import { Building2, FileText, MessageSquare } from "lucide-react";
 import type { MyMentee } from "@/types/my-mentee";
 import type { MentorAssessment } from "@/types/mentor-assessment";
-import { CompetencyBadge, LastSession, MenteeAvatar, formatSessionDate } from "./MenteeParts";
+import {
+    AssessmentStatusBadge,
+    CompetencyBadge,
+    LastSession,
+    MenteeAvatar,
+} from "./MenteeParts";
 import { cn } from "@/lib/utils";
 
 interface MenteesTableProps {
@@ -22,6 +27,7 @@ export function MenteesTable({ mentees, onSelectAssessment, highlightMenteeId }:
                         <th className="px-4 py-3.5">Facility</th>
                         <th className="px-4 py-3.5">Competency Level</th>
                         <th className="px-4 py-3.5">Assigned Assessment</th>
+                        <th className="px-4 py-3.5">Status</th>
                         <th className="px-4 py-3.5">Last Session</th>
                         <th className="px-6 py-3.5 text-right">Actions</th>
                     </tr>
@@ -29,7 +35,7 @@ export function MenteesTable({ mentees, onSelectAssessment, highlightMenteeId }:
                 <tbody className="divide-y divide-gray-100">
                     {mentees.length === 0 ? (
                         <tr>
-                            <td colSpan={6} className="px-6 py-10 text-center text-gray-500">
+                            <td colSpan={7} className="px-6 py-10 text-center text-gray-500">
                                 No mentees match these filters.
                             </td>
                         </tr>
@@ -86,51 +92,30 @@ export function MenteesTable({ mentees, onSelectAssessment, highlightMenteeId }:
                                         <CompetencyBadge level={m.level} />
                                     </td>
 
-                                    {/* 4. Assigned Assessment (NEW) */}
+                                    {/* 4. Assigned Assessment */}
                                     <td className="px-4 py-4">
                                         {assigned ? (
-                                            <div className="space-y-1">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onSelectAssessment && onSelectAssessment(assigned, m)}
-                                                    className="group flex items-center gap-1.5 text-left text-xs font-semibold text-gray-900 hover:text-[#194611] transition"
-                                                >
-                                                    <FileText className="h-3.5 w-3.5 text-[#194611] shrink-0 group-hover:scale-110 transition-transform" />
-                                                    <span className="underline decoration-gray-300 underline-offset-2 group-hover:decoration-[#194611] truncate max-w-[200px]">
-                                                        {assigned.type}
-                                                    </span>
-                                                </button>
-
-                                                <div className="flex items-center gap-2">
-                                                    {assigned.status === "PENDING" ? (
-                                                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200/80 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                                                            <Clock className="h-2.5 w-2.5 text-amber-600" />
-                                                            Pending · Due {formatSessionDate(assigned.dueDate || assigned.date)}
-                                                        </span>
-                                                    ) : assigned.status === "PASS" ? (
-                                                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-                                                            <CheckCircle2 className="h-2.5 w-2.5 text-emerald-600" />
-                                                            Passed {assigned.scorePct !== null ? `(${assigned.scorePct}%)` : ""}
-                                                        </span>
-                                                    ) : (
-                                                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200/80 px-2 py-0.5 text-[11px] font-semibold text-rose-800">
-                                                            <AlertCircle className="h-2.5 w-2.5 text-rose-600" />
-                                                            Needs Review {assigned.scorePct !== null ? `(${assigned.scorePct}%)` : ""}
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => onSelectAssessment && onSelectAssessment(assigned, m)}
+                                                className="group flex items-center gap-1.5 text-left text-xs font-semibold text-gray-900 hover:text-[#194611] transition"
+                                            >
+                                                <FileText className="h-3.5 w-3.5 text-[#194611] shrink-0 group-hover:scale-110 transition-transform" />
+                                                <span className="underline decoration-gray-300 underline-offset-2 group-hover:decoration-[#194611] truncate max-w-[200px]">
+                                                    {assigned.type}
+                                                </span>
+                                            </button>
                                         ) : (
-                                            <div className="flex items-center gap-2 text-xs text-gray-500">
-                                                <span>None active</span>
-                                                <Link
-                                                    href={`/my-assessments?menteeId=${m.id}`}
-                                                    className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#194611] hover:underline"
-                                                >
-                                                    <Plus className="h-3 w-3" />
-                                                    Assign
-                                                </Link>
-                                            </div>
+                                            <span className="text-xs text-gray-500">None active</span>
+                                        )}
+                                    </td>
+
+                                    {/* 5. Assessment Status */}
+                                    <td className="px-4 py-4">
+                                        {assigned ? (
+                                            <AssessmentStatusBadge assessment={assigned} />
+                                        ) : (
+                                            <span className="text-xs text-gray-400">—</span>
                                         )}
                                     </td>
 
@@ -149,25 +134,6 @@ export function MenteesTable({ mentees, onSelectAssessment, highlightMenteeId }:
                                             >
                                                 <MessageSquare className="h-3.5 w-3.5 text-[#194611]" />
                                                 <span>Message</span>
-                                            </Link>
-
-                                            {assigned && onSelectAssessment && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onSelectAssessment(assigned, m)}
-                                                    className="inline-flex items-center gap-1 text-xs font-semibold text-gray-700 hover:text-[#194611] transition"
-                                                    title="View assignment details"
-                                                >
-                                                    <Eye className="h-3.5 w-3.5" />
-                                                    <span>View</span>
-                                                </button>
-                                            )}
-
-                                            <Link
-                                                href={`/my-assessments?menteeId=${m.id}`}
-                                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#194611] hover:bg-[#14380e] text-white text-xs font-semibold transition shadow-2xs"
-                                            >
-                                                <span>{assigned ? "Assess Again" : "Assess"}</span>
                                             </Link>
                                         </div>
                                     </td>

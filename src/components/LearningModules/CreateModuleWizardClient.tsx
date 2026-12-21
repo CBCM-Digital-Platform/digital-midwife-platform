@@ -137,12 +137,9 @@ export function CreateModuleWizardClient({
 }: CreateModuleWizardClientProps) {
   const router = useRouter();
 
-  // Wizard Navigation State
+  // Wizard Navigation State (2 steps total: Module Info -> Category, Content & Assessments)
   const [activeStep, setActiveStep] = useState<1 | 2>(1);
   const [isStep2Unlocked, setIsStep2Unlocked] = useState(false);
-
-  // Step 2 internal page: 1 = Category & Metadata, 2 = Tailored Upload / Builder
-  const [step2Page, setStep2Page] = useState<1 | 2>(1);
 
   // Step 1 Form State
   const [title, setTitle] = useState("");
@@ -306,7 +303,6 @@ export function CreateModuleWizardClient({
         setCreatedModuleTitle(title.trim());
         setIsStep2Unlocked(true);
         setActiveStep(2);
-        setStep2Page(1); // Start on Category & Metadata page
 
         // Prepopulate titles based on module title and active category
         if (!isMaterialTitleCustomized || !materialTitle) {
@@ -333,8 +329,8 @@ export function CreateModuleWizardClient({
     }
   };
 
-  // Validate Page 1 of Step 2 (Category & Metadata)
-  const validateStep2Page1 = (): boolean => {
+  // Validate Step 2 Category & Metadata
+  const validateStep2Metadata = (): boolean => {
     const errors: { materialTitle?: string; procedureName?: string } = {};
 
     if (!materialTitle.trim()) {
@@ -349,15 +345,8 @@ export function CreateModuleWizardClient({
     return Object.keys(errors).length === 0;
   };
 
-  // Proceed to Step 2 Page 2 (The Next Page)
-  const handleProceedToNextPage = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!validateStep2Page1()) return;
-    setStep2Page(2);
-  };
-
-  // Validate Page 2 of Step 2
-  const validateStep2Page2 = (): boolean => {
+  // Validate Step 2 Upload / Checklist Builder
+  const validateStep2Content = (): boolean => {
     const errors: { fileOrUrl?: string; checklist?: string } = {};
 
     if (materialCategory === "PRACTICAL_ASSESSMENT") {
@@ -512,7 +501,6 @@ export function CreateModuleWizardClient({
     setMaterialTitle(getDefaultMaterialTitle(targetCategory, createdModuleTitle || title));
     setChecklistItems(DEFAULT_OSCE_PRESETS);
     setStep2Errors({});
-    setStep2Page(1);
   };
 
   // Save current material and either stay to add more categories or finish and navigate to the module
@@ -526,7 +514,9 @@ export function CreateModuleWizardClient({
       return;
     }
 
-    if (!validateStep2Page2()) return;
+    const isMetadataValid = validateStep2Metadata();
+    const isContentValid = validateStep2Content();
+    if (!isMetadataValid || !isContentValid) return;
 
     setIsSubmittingStep2(true);
     setStep2SubmitError(null);
@@ -1003,27 +993,26 @@ export function CreateModuleWizardClient({
             </div>
           )}
 
-          {/* PAGE 1: CATEGORY SELECTOR AT VERY TOP & CONDITIONAL METADATA */}
-          {step2Page === 1 && (
-            <form onSubmit={handleProceedToNextPage} className="space-y-6">
-              <Card className="border-gray-200/90 shadow-2xs bg-white">
-                <CardHeader className="pb-4 border-b border-gray-100">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <CardTitle className="text-lg font-bold text-[#194611]">
-                        Content Category & Metadata
-                      </CardTitle>
-                      <CardDescription className="text-xs text-gray-500 mt-0.5">
-                        Select the resource category at the top; all fields and the next page adapt dynamically.
-                      </CardDescription>
-                    </div>
-                    <Badge variant="outline" className="border-gray-200 text-gray-600 bg-gray-50">
-                      Step 2 of 2 • Setup
-                    </Badge>
+          {/* UNIFIED STEP 2: CATEGORY, METADATA & UPLOAD / CHECKLIST BUILDER */}
+          <form onSubmit={handleStep2Submit} className="space-y-6">
+            <Card className="border-gray-200/90 shadow-2xs bg-white">
+              <CardHeader className="pb-4 border-b border-gray-100">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <CardTitle className="text-lg font-bold text-[#194611]">
+                      Content Category &amp; Material Setup
+                    </CardTitle>
+                    <CardDescription className="text-xs text-gray-500 mt-0.5">
+                      Choose a category, fill in details, and upload media or build the practical checklist below.
+                    </CardDescription>
                   </div>
-                </CardHeader>
+                  <Badge variant="outline" className="border-gray-200 text-gray-600 bg-gray-50">
+                    Step 2 of 2
+                  </Badge>
+                </div>
+              </CardHeader>
 
-                <CardContent className="pt-6 space-y-6">
+              <CardContent className="pt-6 space-y-6">
                   {/* CATEGORY SELECTOR PLACED RIGHT AT THE VERY TOP */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
@@ -1031,7 +1020,7 @@ export function CreateModuleWizardClient({
                         Select Category <span className="text-red-500">*</span>
                       </label>
                       <span className="text-[11px] text-gray-500">
-                        Controls subsequent fields and next page layout
+                        Fields below adapt to the selected category
                       </span>
                     </div>
 
@@ -1322,84 +1311,26 @@ export function CreateModuleWizardClient({
                       </div>
                     )}
                   </div>
-                </CardContent>
 
-                <CardFooter className="py-4 px-6 bg-gray-50/70 border-t border-gray-100 flex items-center justify-between">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setActiveStep(1)}
-                    className="border-gray-200 text-gray-600 hover:text-gray-900"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5 mr-1.5" />
-                    Back to Module Info
-                  </Button>
-
-                  <Button
-                    type="submit"
-                    className="bg-[#194611] hover:bg-[#13360d] text-white shadow-2xs font-semibold px-5 h-10 cursor-pointer"
-                  >
-                    {materialCategory === "PRACTICAL_ASSESSMENT" ? (
-                      <>
-                        Continue to OSCE Checklist Builder
-                        <ArrowRight className="w-4 h-4 ml-2" />
-                      </>
-                    ) : (
-                      <>
-                        Continue to Document Upload
-                        <ArrowRight className="w-4 h-4 ml-2" />
-                      </>
-                    )}
-                  </Button>
-                </CardFooter>
-              </Card>
-            </form>
-          )}
-
-          {/* PAGE 2: THE TAILORED NEXT PAGE (DOCUMENT UPLOAD OR OSCE PRACTICAL CHECKLIST BUILDER) */}
-          {step2Page === 2 && (
-            <form onSubmit={handleStep2Submit} className="space-y-6">
-              <Card className="border-gray-200/90 shadow-2xs bg-white">
-                <CardHeader className="pb-4 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setStep2Page(1)}
-                        className="text-xs text-gray-500 hover:text-gray-900 h-7 px-2 -ml-2"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5 mr-1" />
-                        Category & Metadata
-                      </Button>
-                      <span className="text-gray-300">|</span>
+                  {/* TAILORED UPLOAD OR OSCE CHECKLIST BUILDER (MERGED IN STEP 2) */}
+                  <div className="pt-6 border-t border-gray-200 space-y-5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-bold text-[#194611]">
+                          {materialCategory === "PRACTICAL_ASSESSMENT"
+                            ? "Practical Assessment Checklist Builder"
+                            : "Upload Training Media"}
+                        </h4>
+                        <p className="text-xs text-gray-500">
+                          {materialCategory === "PRACTICAL_ASSESSMENT"
+                            ? "Define the clinical observation checklist steps (rated Excellent to Poor by mentors)."
+                            : "Upload a file from your device or link an external video/resource."}
+                        </p>
+                      </div>
                       <Badge className="bg-[#194611] text-white text-[10px]">
                         {materialCategory.replace(/_/g, " ")}
                       </Badge>
                     </div>
-                    <CardTitle className="text-lg font-bold text-[#194611]">
-                      {materialCategory === "PRACTICAL_ASSESSMENT"
-                        ? "OSCE Practical Checklist Builder"
-                        : "Upload Training & Curriculum Media"}
-                    </CardTitle>
-                    <CardDescription className="text-xs text-gray-500 mt-0.5">
-                      {materialTitle}
-                    </CardDescription>
-                  </div>
-
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setStep2Page(1)}
-                    className="border-gray-200 text-xs h-8"
-                  >
-                    Change Category
-                  </Button>
-                </CardHeader>
-
-                <CardContent className="pt-6 space-y-6">
                   {/* TAILORED VIEW 1: PRACTICAL ASSESSMENT OSCE CHECKLIST BUILDER */}
                   {materialCategory === "PRACTICAL_ASSESSMENT" && (
                     <div className="space-y-5">
@@ -1821,9 +1752,10 @@ export function CreateModuleWizardClient({
                       </div>
                       )}
                     </div>
-                  )}
+                )}
+                </div>
 
-                  {step2SubmitError && (
+                {step2SubmitError && (
                     <div className="mt-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2.5 font-medium">
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
                       <span>{step2SubmitError}</span>
@@ -1835,11 +1767,11 @@ export function CreateModuleWizardClient({
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setStep2Page(1)}
+                    onClick={() => setActiveStep(1)}
                     className="border-gray-200 text-gray-600 hover:text-gray-900 w-full sm:w-auto"
                   >
                     <ArrowLeft className="w-3.5 h-3.5 mr-1.5" />
-                    Back to Category & Metadata
+                    Back to Module Info
                   </Button>
 
                   <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-end">
@@ -1917,7 +1849,6 @@ export function CreateModuleWizardClient({
                 </CardFooter>
               </Card>
             </form>
-          )}
         </div>
       )}
 

@@ -18,6 +18,7 @@ export default function DashboardError({
   const isAuthError =
     error?.message?.toLowerCase().includes("unauthorized") ||
     error?.message?.toLowerCase().includes("token") ||
+    error?.message?.toLowerCase().includes("session") ||
     error?.message?.toLowerCase().includes("forbidden") ||
     error?.status === 401;
 

@@ -52,6 +52,7 @@ export const ENDPOINTS = {
   EXAMS: {
     BASE: "/api/v1/exams",
     DETAIL: (examId: string | number) => `/api/v1/exams/${examId}`,
+    AVAILABLE: "/api/v1/exams/available",
     QUESTIONS: "/api/v1/exams/questions",
     PUBLISH: (examId: string | number) => `/api/v1/exams/${examId}/publish`,
     AUTHORIZE: (examId: string | number) => `/api/v1/exams/${examId}/authorize`,
