@@ -311,14 +311,16 @@ export function LandingPageManagement() {
     }));
   };
 
-  const saveContent = async (item?: string) => {
-    if (!content) return;
+  const saveContent = async (item?: string, nextContent?: LandingPageContent) => {
+    const previousContent = content;
+    const payload = nextContent ?? content;
+    if (!payload) return;
     setSaving(true);
     setSavingItem(item ?? null);
     setError(null);
     setNotice(null);
     try {
-      const saved = await updateLandingPageContent(content);
+      const saved = await updateLandingPageContent(payload);
       setContent(saved);
       setNotice(
         item
@@ -326,6 +328,9 @@ export function LandingPageManagement() {
           : "Landing page content saved. Visitors will see the updates on the public landing page."
       );
     } catch (saveError) {
+      if (nextContent && previousContent) {
+        setContent(previousContent);
+      }
       setError(messageFromError(saveError));
     } finally {
       setSaving(false);
@@ -412,16 +417,24 @@ export function LandingPageManagement() {
                 type="button"
                 variant="outline"
                 disabled={saving}
-                onClick={() => updateContent((current) => ({
-                  ...current,
-                  how_it_works: {
-                    ...current.how_it_works,
-                    cards: current.how_it_works.cards.filter((_, cardIndex) => cardIndex !== index),
-                  },
-                }))}
+                onClick={() => {
+                  const nextContent: LandingPageContent = {
+                    ...content,
+                    how_it_works: {
+                      ...content.how_it_works,
+                      cards: content.how_it_works.cards.filter((_, cardIndex) => cardIndex !== index),
+                    },
+                  };
+                  setContent(nextContent);
+                  void saveContent(`Feature card ${index + 1} removal`, nextContent);
+                }}
               >
-                <Trash2 aria-hidden="true" />
-                Remove card
+                {savingItem === `Feature card ${index + 1} removal` ? (
+                  <Loader2 className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Trash2 aria-hidden="true" />
+                )}
+                {savingItem === `Feature card ${index + 1} removal` ? "Removing..." : "Remove card"}
               </Button>
             </div>
             <div className="grid gap-4 md:grid-cols-2">
@@ -481,16 +494,24 @@ export function LandingPageManagement() {
                 type="button"
                 variant="outline"
                 disabled={saving}
-                onClick={() => updateContent((current) => ({
-                  ...current,
-                  roles: {
-                    ...current.roles,
-                    cards: current.roles.cards.filter((_, cardIndex) => cardIndex !== index),
-                  },
-                }))}
+                onClick={() => {
+                  const nextContent: LandingPageContent = {
+                    ...content,
+                    roles: {
+                      ...content.roles,
+                      cards: content.roles.cards.filter((_, cardIndex) => cardIndex !== index),
+                    },
+                  };
+                  setContent(nextContent);
+                  void saveContent(`Role card ${index + 1} removal`, nextContent);
+                }}
               >
-                <Trash2 aria-hidden="true" />
-                Remove role
+                {savingItem === `Role card ${index + 1} removal` ? (
+                  <Loader2 className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Trash2 aria-hidden="true" />
+                )}
+                {savingItem === `Role card ${index + 1} removal` ? "Removing..." : "Remove role"}
               </Button>
             </div>
             <div className="grid gap-4 md:grid-cols-2">
@@ -557,16 +578,24 @@ export function LandingPageManagement() {
                 type="button"
                 variant="outline"
                 disabled={saving}
-                onClick={() => updateContent((current) => ({
-                  ...current,
-                  impact: {
-                    ...current.impact,
-                    stats: current.impact.stats.filter((_, statIndex) => statIndex !== index),
-                  },
-                }))}
+                onClick={() => {
+                  const nextContent: LandingPageContent = {
+                    ...content,
+                    impact: {
+                      ...content.impact,
+                      stats: content.impact.stats.filter((_, statIndex) => statIndex !== index),
+                    },
+                  };
+                  setContent(nextContent);
+                  void saveContent(`Statistic ${index + 1} removal`, nextContent);
+                }}
               >
-                <Trash2 aria-hidden="true" />
-                Remove statistic
+                {savingItem === `Statistic ${index + 1} removal` ? (
+                  <Loader2 className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Trash2 aria-hidden="true" />
+                )}
+                {savingItem === `Statistic ${index + 1} removal` ? "Removing..." : "Remove statistic"}
               </Button>
             </div>
             <div className="grid gap-4 md:grid-cols-2">

@@ -127,3 +127,23 @@
     @apply font-sans;
     }
 }
+
+@keyframes role-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-role-marquee {
+  animation: role-marquee 38s linear infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-role-marquee {
+    animation: none;
+  }
+}

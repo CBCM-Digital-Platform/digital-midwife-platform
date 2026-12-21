@@ -7,8 +7,8 @@ export const DEFAULT_LANDING_PAGE_CONTENT: LandingPageContent = {
     highlight: "Saving Mother & Newborn Lives.",
     description:
       "The CBCM platform connects senior preceptors with frontline midwives across accredited teaching hospitals. Standardize clinical evaluations, oversee competency milestones, and transform health outcomes.",
-    image_url: "/image.png",
-    image_alt: "Midwife mentors and mentees outside an operating room",
+    image_url: "/image1.jpg",
+    image_alt: "Senior midwife mentor and mentee reviewing a tablet in the maternity ward",
     connected_badge: "12 Hospitals Connected",
     verification_title: "Theory Score: 85%",
     verification_label: "Pass",
@@ -46,8 +46,8 @@ export const DEFAULT_LANDING_PAGE_CONTENT: LandingPageContent = {
         title: "Standardized Curriculum",
         description:
           "Super Admins centralize clinical learning modules across thematic areas, ensuring hospital cohorts adhere to national health ministry directives and accredited protocols.",
-        image_url: "/image3.jpg",
-        image_alt: "Healthcare mentors and administrators aligning on curriculum standards",
+        image_url: "/image5.jpeg",
+        image_alt: "Midwife conducting antenatal consultation in the clinic",
         features: [
           "MOH directive alignment",
           "Thematic domain mapping",
@@ -118,8 +118,8 @@ export const DEFAULT_LANDING_PAGE_CONTENT: LandingPageContent = {
         title: "Mentor-Mentee Pairing & Content Distribution",
         description:
           "Facility Admins manage local hospital operations — mapping senior preceptors to junior midwives, dispatching learning modules, and monitoring compliance without curriculum interference.",
-        image_url: "/image3.jpg",
-        image_alt: "Facility administrator and hospital mentors coordinating mentorship pairs",
+        image_url: "/image6.jpg",
+        image_alt: "Facility administrator coordinating mentorship pairs at her workstation",
         caption: "Facility Oversight • Referral Hospital",
         subcaption: "100% Mentee-Preceptor Pairing Compliance",
         highlights: [
@@ -145,8 +145,8 @@ export const DEFAULT_LANDING_PAGE_CONTENT: LandingPageContent = {
         title: "Bedside Coaching & OSCE Assessment",
         description:
           "Senior preceptors oversee assigned mentees directly on the hospital floor — conducting bedside mentorship sessions, grading clinical skills with digital OSCE criteria, and assigning targeted learning interventions.",
-        image_url: "/image1.jpg",
-        image_alt: "Senior preceptors reviewing clinical mentorship protocols",
+        image_url: "/image2.jpg",
+        image_alt: "Senior midwife mentor observing and scoring a clinical OSCE procedure",
         caption: "Senior Midwife Preceptors • Bedside Observation",
         subcaption: "Real-time scoring with instant debrief",
         highlights: [
