@@ -285,9 +285,14 @@ export async function getAssignmentById(id: string | number): Promise<Assignment
                     String(mapped.mentor.id).trim(),
             );
             if (mentorAssignments.length > 1) {
-                const menteesMap = new Map<string, Person & { facility?: string }>();
+                const menteesMap = new Map<string, Person & { facility?: string; assignmentId?: string; backendStatus?: string }>();
                 if (mapped.mentee && mapped.mentee.id) {
-                    menteesMap.set(String(mapped.mentee.id), { ...mapped.mentee, facility: mapped.facility });
+                    menteesMap.set(String(mapped.mentee.id), {
+                        ...mapped.mentee,
+                        facility: mapped.facility,
+                        assignmentId: mapped.id,
+                        backendStatus: mapped.backendStatus,
+                    });
                 }
                 for (const rawA of mentorAssignments) {
                     const mAssignment = mapAssignment(rawA, lookups);
@@ -295,6 +300,8 @@ export async function getAssignmentById(id: string | number): Promise<Assignment
                         menteesMap.set(String(mAssignment.mentee.id), {
                             ...mAssignment.mentee,
                             facility: mAssignment.facility,
+                            assignmentId: mAssignment.id,
+                            backendStatus: mAssignment.backendStatus,
                         });
                     }
                     if (mAssignment.mentees) {
@@ -304,6 +311,15 @@ export async function getAssignmentById(id: string | number): Promise<Assignment
                     }
                 }
                 mapped.mentees = Array.from(menteesMap.values());
+            } else if (mapped.mentee && mapped.mentee.id) {
+                mapped.mentees = [
+                    {
+                        ...mapped.mentee,
+                        facility: mapped.facility,
+                        assignmentId: mapped.id,
+                        backendStatus: mapped.backendStatus,
+                    },
+                ];
             }
         } catch {
             // Ignore error and use base assignment
@@ -531,16 +547,16 @@ export function groupAssignmentsByMentor(assignments: Assignment[]): Assignment[
 
         const existing = map.get(mentorKey);
 
-        const currentMentees: (Person & { facility?: string })[] =
+        const currentMentees: (Person & { facility?: string; assignmentId?: string; backendStatus?: string })[] =
             a.mentees && a.mentees.length > 0
                 ? a.mentees
                 : a.mentee && (a.mentee.id || a.mentee.name)
-                ? [{ ...a.mentee, facility: a.facility }]
+                ? [{ ...a.mentee, facility: a.facility, assignmentId: a.id, backendStatus: a.backendStatus }]
                 : [];
 
         if (existing) {
             const existingMentees = existing.mentees || [
-                { ...existing.mentee, facility: existing.facility },
+                { ...existing.mentee, facility: existing.facility, assignmentId: existing.id, backendStatus: existing.backendStatus },
             ];
             const seenIds = new Set(existingMentees.map((m) => String(m.id ?? "").trim()).filter(Boolean));
             const seenNames = new Set(existingMentees.map((m) => String(m.name ?? "").trim().toLowerCase()).filter(Boolean));
@@ -578,4 +594,29 @@ export function groupAssignmentsByMentor(assignments: Assignment[]): Assignment[
     }
 
     return Array.from(map.values());
+}
+
+/**
+ * DELETE /api/v1/assignments/{id}
+ * Permanently deletes an assignment with no recorded clinical encounters.
+ */
+export async function deleteAssignment(id: string | number): Promise<void> {
+    const numericId = Number(id);
+    if (!Number.isInteger(numericId) || numericId < 1) {
+        throw new Error("Assignment ID must be a positive integer.");
+    }
+    await apiClient.delete(ENDPOINTS.ASSIGNMENTS.DETAIL(numericId));
+    removeCreatedAssignment(String(numericId));
+}
+
+/**
+ * POST /api/v1/assignments/{id}/unassign
+ * Cancels an assignment (used when clinical encounters prevent hard deletion).
+ */
+export async function unassignAssignment(id: string | number): Promise<void> {
+    const numericId = Number(id);
+    if (!Number.isInteger(numericId) || numericId < 1) {
+        throw new Error("Assignment ID must be a positive integer.");
+    }
+    await apiClient.post(ENDPOINTS.ASSIGNMENTS.UNASSIGN(numericId));
 }

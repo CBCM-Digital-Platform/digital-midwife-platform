@@ -3,8 +3,8 @@ import { CalendarDays, UserRound } from "lucide-react";
 import { getAssignedMentors } from "@/services/mentee.service";
 
 export const metadata = {
-  title: "My Mentor | Digital Midwife Mentorship Platform",
-  description: "View the mentor assigned to your mentorship placement.",
+  title: "Mentors | Digital Midwife Mentorship Platform",
+  description: "View the mentors assigned to your mentorship placement.",
 };
 
 export default async function MenteeMentorsPage() {
@@ -13,7 +13,7 @@ export default async function MenteeMentorsPage() {
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <header>
-        <h1 className="text-2xl font-bold text-gray-900">My Mentor</h1>
+        <h1 className="text-2xl font-bold text-gray-900">Mentors</h1>
         <p className="mt-1 text-sm text-gray-600">
           Your active mentor assignments and the sessions scheduled with them.
         </p>

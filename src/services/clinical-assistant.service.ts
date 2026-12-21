@@ -185,3 +185,12 @@ export async function askClinicalAssistant(
         assistantMessage: normalizeMessage(response.assistantMessage),
     };
 }
+
+export async function deleteAssistantConversation(
+    conversationId: number,
+    accessToken: string
+): Promise<void> {
+    await apiClient.delete(`${AI_API}/conversations/${conversationId}`, {
+        token: accessToken,
+    });
+}

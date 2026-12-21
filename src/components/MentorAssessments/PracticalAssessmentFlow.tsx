@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -32,7 +33,7 @@ import type { MyMentee } from "@/types/my-mentee";
 import type { ThematicArea } from "@/types/thematic-area";
 import { getModuleContents, getModules } from "@/services/learning.service";
 import { getMyMentees } from "@/services/my-mentees.service";
-import { createAssessment } from "@/services/mentor-assessments.service";
+import { createAssessment, getAssessments, patchAssessment } from "@/services/mentor-assessments.service";
 import {
   getThematicAreas,
   resolveThematicAreaName,
@@ -72,6 +73,7 @@ interface PracticalAssessmentFlowProps {
   initialThematicAreaId?: string;
   initialModuleId?: string;
   initialMenteeId?: string;
+  existingAssessments?: MentorAssessment[];
 }
 
 function normalizePracticalTitle(value?: string | null): string {
@@ -110,6 +112,7 @@ export function PracticalAssessmentFlow({
   initialThematicAreaId,
   initialModuleId,
   initialMenteeId,
+  existingAssessments: initialExistingAssessments = [],
 }: PracticalAssessmentFlowProps) {
   const router = useRouter();
   const didApplyDeepLinkRef = useRef(false);
@@ -121,6 +124,9 @@ export function PracticalAssessmentFlow({
   const [thematicAreas, setThematicAreas] = useState<ThematicArea[]>([]);
   const [checklists, setChecklists] = useState<PracticalChecklist[]>([]);
   const [mentees, setMentees] = useState<MyMentee[]>([]);
+  const [existingAssessments, setExistingAssessments] = useState<MentorAssessment[]>(
+    initialExistingAssessments
+  );
 
   // Step navigation: Thematic Area -> Module -> Topic & Specific Assessment -> Schedule & Assign Mentee
   const [selectedAreaId, setSelectedAreaId] = useState<number | null>(null);
@@ -139,11 +145,12 @@ export function PracticalAssessmentFlow({
     let isMounted = true;
     (async () => {
       try {
-        const [mods, rawChks, menteeList, areas] = await Promise.all([
+        const [mods, rawChks, menteeList, areas, fetchedAssessments] = await Promise.all([
           getModules().catch(() => [] as LearningModule[]),
           getPracticalChecklists({ limit: 100 }),
           getMyMentees().catch(() => [] as MyMentee[]),
           getThematicAreas().catch(() => [] as ThematicArea[]),
+          getAssessments().catch(() => initialExistingAssessments),
         ]);
 
         // Filter out explicit draft/archived statuses while keeping published checklists
@@ -185,6 +192,9 @@ export function PracticalAssessmentFlow({
         setThematicAreas(areas);
         setChecklists(chks);
         setMentees(menteeList);
+        if (fetchedAssessments && fetchedAssessments.length > 0) {
+          setExistingAssessments(fetchedAssessments);
+        }
         if (menteeList.length > 0) {
           const matchedInitialMentee = initialMenteeId
             ? menteeList.find((m) => String(m.id) === String(initialMenteeId))
@@ -439,6 +449,61 @@ export function PracticalAssessmentFlow({
     return `/sessions?${params.toString()}`;
   };
 
+  const menteeConflictState = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        exactMatch: MentorAssessment | null;
+        areaMatch: MentorAssessment | null;
+      }
+    >();
+    if (!selectedChecklist) return map;
+
+    const targetAreaId = Number(selectedChecklist.thematic_area_id);
+    const targetChecklistId = Number(selectedChecklist.id);
+    const targetModuleId = Number(
+      selectedChecklist.module_id ?? activeModule?.moduleId ?? 0
+    );
+    const chkTitleLower = selectedChecklist.title.trim().toLowerCase();
+
+    for (const m of mentees) {
+      const mIdStr = String(m.id);
+      const areaMatches = existingAssessments.filter((a) => {
+        if (String(a.menteeId) !== mIdStr) return false;
+        if (
+          targetAreaId > 0 &&
+          a.thematicAreaId &&
+          Number(a.thematicAreaId) !== targetAreaId
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+      const exactMatch =
+        areaMatches.find((a) => {
+          const meta = `${a.instructions ?? ""} ${a.feedback ?? ""} ${a.type ?? ""}`.toLowerCase();
+          if (meta.includes(`[checklist #${targetChecklistId}]`)) return true;
+          if (targetModuleId > 0 && meta.includes(`[module #${targetModuleId}]`)) return true;
+          if (a.evaluatedChecklistIds?.includes(targetChecklistId)) return true;
+          if (targetModuleId > 0 && a.evaluatedModuleIds?.includes(targetModuleId)) return true;
+          if (chkTitleLower && meta.includes(chkTitleLower)) return true;
+          return false;
+        }) ?? null;
+
+      const areaMatch = exactMatch ?? areaMatches[0] ?? null;
+      map.set(mIdStr, { exactMatch, areaMatch });
+    }
+    return map;
+  }, [selectedChecklist, activeModule?.moduleId, mentees, existingAssessments]);
+
+  const selectedMenteeConflict = selectedMenteeId
+    ? menteeConflictState.get(String(selectedMenteeId)) ?? {
+        exactMatch: null,
+        areaMatch: null,
+      }
+    : { exactMatch: null, areaMatch: null };
+
   const handleCreatePracticalAssessment = async (
     redirectToSessionCreation: boolean
   ) => {
@@ -447,22 +512,64 @@ export function PracticalAssessmentFlow({
       setCreateError("Select a mentee to create this practical assessment.");
       return;
     }
+    if (selectedMenteeConflict.exactMatch) {
+      setCreateError(
+        `"${selectedChecklist.title}" is already assigned to ${selectedMentee.name}. Open the existing evaluation instead.`
+      );
+      return;
+    }
 
     setIsCreating(true);
     setCreateError(null);
 
     try {
       const modeLabel = deliveryMode === "in_person" ? "In-Person" : "Virtual";
+      const targetModuleId = activeModule?.moduleId ?? selectedChecklist.module_id ?? null;
       const structuredSummary = [
         `Practical Assessment: ${selectedChecklist.title}`,
         `Topic: ${selectedChecklist.procedure}`,
         `Format: ${modeLabel}`,
         `[Checklist #${selectedChecklist.id}]`,
-        activeModule?.moduleId ? `[Module #${activeModule.moduleId}]` : null,
+        targetModuleId ? `[Module #${targetModuleId}]` : null,
         notes.trim() ? `Notes: ${notes.trim()}` : null,
       ]
         .filter(Boolean)
         .join(" | ");
+
+      // If this mentee already has a Thematic Area assessment in this area, reuse it so all
+      // per-module practical evaluations accumulate on the same assessment_id for finalization.
+      const reusableAreaAssessment = selectedMenteeConflict.areaMatch;
+      if (reusableAreaAssessment) {
+        const prevMeta = (reusableAreaAssessment.feedback || reusableAreaAssessment.instructions || "").trim();
+        const tagsToAppend = [
+          `[Checklist #${selectedChecklist.id}]`,
+          targetModuleId ? `[Module #${targetModuleId}]` : null,
+          notes.trim() ? `Notes: ${notes.trim()}` : null,
+        ]
+          .filter((tag): tag is string => Boolean(tag) && !prevMeta.toLowerCase().includes((tag as string).toLowerCase()));
+        if (tagsToAppend.length > 0) {
+          const nextFeedback = [prevMeta, ...tagsToAppend].filter(Boolean).join(" | ");
+          await patchAssessment(reusableAreaAssessment.id, { feedback: nextFeedback }).catch(
+            () => undefined
+          );
+        }
+
+        if (redirectToSessionCreation) {
+          router.push(buildSessionScheduleUrl(String(reusableAreaAssessment.id)));
+          router.refresh();
+          return;
+        }
+
+        const evalParams = new URLSearchParams({
+          checklistId: String(selectedChecklist.id),
+        });
+        if (targetModuleId) {
+          evalParams.set("moduleId", String(targetModuleId));
+        }
+        router.push(`/my-assessments/${reusableAreaAssessment.id}?${evalParams.toString()}`);
+        router.refresh();
+        return;
+      }
 
       const created = await createAssessment({
         menteeId: selectedMentee.id,
@@ -864,17 +971,51 @@ export function PracticalAssessmentFlow({
                 <select
                   id="practical-mentee"
                   value={selectedMenteeId}
-                  onChange={(e) => setSelectedMenteeId(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedMenteeId(e.target.value);
+                    setCreateError(null);
+                  }}
                   className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 focus:border-[#194611] outline-none"
                   required
                 >
                   <option value="">Choose a mentee assigned to you...</option>
-                  {mentees.map((m) => (
-                    <option key={m.id} value={String(m.id)}>
-                      {m.name} {m.facility ? `(${m.facility})` : ""}
-                    </option>
-                  ))}
+                  {mentees.map((m) => {
+                    const conflict = menteeConflictState.get(String(m.id));
+                    const suffix = conflict?.exactMatch
+                      ? " — Already assigned"
+                      : conflict?.areaMatch
+                        ? ` — Active course assessment #${conflict.areaMatch.id}`
+                        : "";
+                    return (
+                      <option key={m.id} value={String(m.id)}>
+                        {m.name} {m.facility ? `(${m.facility})` : ""}
+                        {suffix}
+                      </option>
+                    );
+                  })}
                 </select>
+                {selectedMenteeConflict.exactMatch ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 mt-2">
+                    <span>
+                      <strong>{selectedChecklist.title}</strong> is already assigned to{" "}
+                      <strong>{selectedMentee?.name}</strong>. Open the existing evaluation instead of creating a duplicate.
+                    </span>
+                    <Link
+                      href={`/my-assessments/${selectedMenteeConflict.exactMatch.id}?checklistId=${selectedChecklist.id}${
+                        selectedChecklist.module_id ? `&moduleId=${selectedChecklist.module_id}` : ""
+                      }`}
+                      className="font-bold text-[#194611] hover:underline shrink-0"
+                    >
+                      Open Existing Evaluation →
+                    </Link>
+                  </div>
+                ) : selectedMenteeConflict.areaMatch ? (
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950 mt-2">
+                    <strong>{selectedMentee?.name}</strong> already has an assessment (
+                    <strong>#{selectedMenteeConflict.areaMatch.id}</strong>) in this thematic area. Assigning this checklist links directly to Assessment #
+                    {selectedMenteeConflict.areaMatch.id} so all modules combine toward finalization.
+                  </div>
+                ) : null}
                 {mentees.length === 0 && (
                   <p className="text-xs text-amber-700">
                     No mentees are currently assigned to your account.
@@ -969,15 +1110,17 @@ export function PracticalAssessmentFlow({
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={isCreating || !selectedMenteeId}
+                  disabled={isCreating || !selectedMenteeId || Boolean(selectedMenteeConflict.exactMatch)}
                   onClick={() => void handleCreatePracticalAssessment(false)}
                   className="text-xs font-semibold cursor-pointer"
                 >
-                  Create Without Session
+                  {selectedMenteeConflict.areaMatch
+                    ? "Add & Evaluate on Existing Assessment"
+                    : "Create Without Session"}
                 </Button>
                 <Button
                   type="submit"
-                  disabled={isCreating || !selectedMenteeId}
+                  disabled={isCreating || !selectedMenteeId || Boolean(selectedMenteeConflict.exactMatch)}
                   className="bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold cursor-pointer"
                 >
                   {isCreating ? (
@@ -988,7 +1131,9 @@ export function PracticalAssessmentFlow({
                   ) : (
                     <>
                       <CalendarClock className="mr-1.5 h-3.5 w-3.5" />
-                      Create &amp; Schedule Session
+                      {selectedMenteeConflict.areaMatch
+                        ? "Link & Schedule Session"
+                        : "Create & Schedule Session"}
                     </>
                   )}
                 </Button>

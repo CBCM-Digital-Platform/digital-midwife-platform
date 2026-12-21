@@ -60,6 +60,10 @@ export interface MentorAssessment {
     preTestScore?: number | null;
     postTestScore?: number | null;
     practicalScore?: number | null;
+    practicalPercentage?: number | null;
+    hasSubmittedPractical?: boolean;
+    evaluatedModuleIds?: number[];
+    evaluatedChecklistIds?: number[];
     dueDate?: string;
     instructions?: string;
     referenceLink?: string;

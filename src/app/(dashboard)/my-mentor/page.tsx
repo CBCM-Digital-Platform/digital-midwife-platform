@@ -5,9 +5,9 @@ import { MyMentorView } from "@/components/MyMentor/MyMentorView";
 import { getMyMentorData } from "@/services/my-mentor.service";
 
 export const metadata = {
-  title: "My Mentor | Digital Midwife Mentoring Platform",
+  title: "Mentors | Digital Midwife Mentoring Platform",
   description:
-    "View your assigned clinical mentor profile, mentorship cycle details, and upcoming supervision sessions.",
+    "View your assigned clinical mentors, mentorship cycle details, and upcoming supervision sessions.",
 };
 
 export default async function MyMentorPage() {

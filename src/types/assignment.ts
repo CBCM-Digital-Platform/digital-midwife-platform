@@ -15,7 +15,7 @@ export interface Assignment {
     mentor: Person & { code: string };
     mentee: Person;
     /** List of mentees assigned to this mentor (supports multiple mentees) */
-    mentees?: (Person & { facility?: string })[];
+    mentees?: (Person & { facility?: string; assignmentId?: string; backendStatus?: string })[];
     facility: string;
     thematicDomain: string;
     /** ISO date, e.g. "2024-10-12" */

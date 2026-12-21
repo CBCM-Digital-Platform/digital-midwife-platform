@@ -224,6 +224,89 @@ export function normalizeAssessment(value: unknown): MentorAssessment {
         mentorFullName
     ).trim();
 
+    const rawPracticalResults = Array.isArray(raw.practical_results)
+        ? raw.practical_results.map(asRecord)
+        : Array.isArray(raw.practicalResults)
+        ? raw.practicalResults.map(asRecord)
+        : [];
+    const rawInstructions = typeof raw.instructions === "string" ? raw.instructions : "";
+    const rawFeedback = typeof raw.feedback === "string" ? raw.feedback : "";
+    const tagText = `${rawInstructions} ${rawFeedback}`;
+    const taggedModuleIds = Array.from(
+        tagText.matchAll(/\[Module\s*#(\d+)\]/gi)
+    )
+        .map((m) => Number(m[1]))
+        .filter((n) => Number.isInteger(n) && n > 0);
+    const taggedChecklistIds = Array.from(
+        tagText.matchAll(/\[Checklist\s*#(\d+)\]/gi)
+    )
+        .map((m) => Number(m[1]))
+        .filter((n) => Number.isInteger(n) && n > 0);
+
+    const submittedPracticalRows = rawPracticalResults.filter((r) => {
+        const rowStatus = String(r.status ?? "").trim().toLowerCase();
+        return (
+            Boolean(r.submitted_at ?? r.submittedAt) ||
+            rowStatus === "submitted" ||
+            rowStatus === "completed" ||
+            optionalNumber(r.practical_percentage ?? r.practicalPercentage) !== undefined
+        );
+    });
+
+    const evaluatedModuleIds = Array.from(
+        new Set(
+            submittedPracticalRows
+                .map((r) => optionalNumber(r.module_id ?? r.moduleId ?? asRecord(r.module).id))
+                .filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0)
+        )
+    );
+    const evaluatedChecklistIds = Array.from(
+        new Set(
+            submittedPracticalRows
+                .map((r) =>
+                    optionalNumber(r.practical_checklist_id ?? r.practicalChecklistId ?? r.checklist_id)
+                )
+                .filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0)
+        )
+    );
+
+    const scopedSubmittedRows =
+        taggedModuleIds.length > 0 || taggedChecklistIds.length > 0
+            ? submittedPracticalRows.filter((r) => {
+                  const rModId = optionalNumber(r.module_id ?? r.moduleId ?? asRecord(r.module).id);
+                  const rChkId = optionalNumber(
+                      r.practical_checklist_id ?? r.practicalChecklistId ?? r.checklist_id
+                  );
+                  if (rModId && taggedModuleIds.includes(rModId)) return true;
+                  if (rChkId && taggedChecklistIds.includes(rChkId)) return true;
+                  return false;
+              })
+            : submittedPracticalRows;
+
+    const effectivePracticalRows =
+        taggedModuleIds.length > 0 || taggedChecklistIds.length > 0
+            ? scopedSubmittedRows
+            : submittedPracticalRows;
+
+    const derivedPracticalPct = (() => {
+        const directPct = optionalNumber(raw.practical_percentage ?? raw.practicalPercentage);
+        if (directPct !== undefined) {
+            return Math.round(directPct);
+        }
+        if (effectivePracticalRows.length === 1) {
+            const singlePct = optionalNumber(
+                effectivePracticalRows[0].practical_percentage ??
+                    effectivePracticalRows[0].practicalPercentage
+            );
+            if (singlePct !== undefined) return Math.round(singlePct);
+        }
+        return null;
+    })();
+
+    const hasSubmittedPractical =
+        effectivePracticalRows.length > 0 ||
+        (derivedPracticalPct !== null && derivedPracticalPct !== undefined);
+
     return {
         id,
         menteeId,
@@ -246,9 +329,13 @@ export function normalizeAssessment(value: unknown): MentorAssessment {
         preTestScore: optionalNumber(raw.pre_test_score ?? raw.preTestScore) ?? null,
         postTestScore: optionalNumber(raw.post_test_score ?? raw.postTestScore) ?? null,
         practicalScore: optionalNumber(raw.practical_score ?? raw.practicalScore) ?? null,
-        instructions: typeof raw.instructions === "string" ? raw.instructions : "",
+        practicalPercentage: derivedPracticalPct,
+        hasSubmittedPractical,
+        evaluatedModuleIds,
+        evaluatedChecklistIds,
+        instructions: rawInstructions,
         referenceLink: typeof raw.reference_link === "string" ? raw.reference_link : "",
-        feedback: typeof raw.feedback === "string" ? raw.feedback : "",
+        feedback: rawFeedback,
         attachmentNames: Array.isArray(raw.attachmentNames)
             ? raw.attachmentNames.filter((name): name is string => typeof name === "string")
             : normalizedEvidence.map((item) => item.title),
@@ -346,14 +433,78 @@ async function enrichAssessmentsWithMenteeNames(
 }
 
 /**
- * Returns all assessments, fetching from the backend API sorted newest-first with mentee names resolved.
+ * True when an assessment is finalized/passed OR has a submitted practical evaluation
+ * (either legacy practicalScore 1-5 or per-module practical_results / practical_percentage).
+ */
+export function isAssessmentEvaluatedOrSubmitted(a?: MentorAssessment | null): boolean {
+    if (!a) return false;
+    const hasPracticalScore =
+        a.practicalScore !== null && a.practicalScore !== undefined && Number(a.practicalScore) > 0;
+    const hasPracticalPct =
+        a.practicalPercentage !== null && a.practicalPercentage !== undefined;
+    const isFinalizedOrPassed = ["PASS", "FINALIZED", "REVIEWED"].includes(a.status);
+    return Boolean(a.hasSubmittedPractical) || hasPracticalScore || hasPracticalPct || isFinalizedOrPassed;
+}
+
+/**
+ * Returns all assessments, fetching from the backend API sorted newest-first with mentee names
+ * and per-module practical submission state hydrated from GET /assessments/{id} when needed.
  */
 export async function getAssessments(): Promise<MentorAssessment[]> {
     const res = await apiClient.get<unknown>(ENDPOINTS.ASSESSMENTS.BASE, {
         params: { limit: 100 },
     });
     const normalized = getApiList(res).map(normalizeAssessment);
-    const enriched = await enrichAssessmentsWithMenteeNames(normalized);
+
+    // Hydrate per-module practical_results from GET /assessments/{id} when the list endpoint
+    // omitted practical results/percentage (including finalized/reviewed assessments).
+    const needsPracticalHydration = normalized.filter(
+        (a) =>
+            !a.hasSubmittedPractical &&
+            !(a.practicalScore !== null && a.practicalScore !== undefined && Number(a.practicalScore) > 0) &&
+            !(a.practicalPercentage !== null && a.practicalPercentage !== undefined)
+    );
+    const hydratedById = new Map<string, MentorAssessment>();
+    if (needsPracticalHydration.length > 0) {
+        const detailOutcomes = await Promise.allSettled(
+            needsPracticalHydration.map(async (item) => {
+                const detailRes = await apiClient.get<unknown>(ENDPOINTS.ASSESSMENTS.DETAIL(item.id));
+                const raw = asRecord(unwrap(detailRes));
+                const detailAst = asRecord(raw.assessment ?? raw);
+                if (detailAst.id === undefined) return null;
+                return normalizeAssessment(detailAst);
+            })
+        );
+        for (const outcome of detailOutcomes) {
+            if (outcome.status === "fulfilled" && outcome.value) {
+                hydratedById.set(outcome.value.id, outcome.value);
+            }
+        }
+    }
+
+    const merged = normalized.map((a) => {
+        const d = hydratedById.get(a.id);
+        if (!d) return a;
+        return {
+            ...a,
+            status: d.status || a.status,
+            practicalScore: d.practicalScore ?? a.practicalScore,
+            practicalPercentage: d.practicalPercentage ?? a.practicalPercentage,
+            hasSubmittedPractical: Boolean(d.hasSubmittedPractical || a.hasSubmittedPractical),
+            evaluatedModuleIds:
+                d.evaluatedModuleIds && d.evaluatedModuleIds.length > 0
+                    ? d.evaluatedModuleIds
+                    : a.evaluatedModuleIds,
+            evaluatedChecklistIds:
+                d.evaluatedChecklistIds && d.evaluatedChecklistIds.length > 0
+                    ? d.evaluatedChecklistIds
+                    : a.evaluatedChecklistIds,
+            postTestScore: d.postTestScore ?? a.postTestScore,
+            theoryScore: d.theoryScore ?? a.theoryScore,
+        };
+    });
+
+    const enriched = await enrichAssessmentsWithMenteeNames(merged);
     return [...enriched].sort((a, b) => {
         const ta = new Date(a.createdAt || a.date || 0).getTime();
         const tb = new Date(b.createdAt || b.date || 0).getTime();
@@ -581,10 +732,10 @@ export async function setAssessmentTheoryScore(
 ): Promise<void> {
     const id = requireAssessmentId(assessmentId);
     if (!Number.isFinite(theoryScore) || theoryScore < 0 || theoryScore > 100) {
-        throw new Error("Theory score must be between 0 and 100.");
+        throw new Error("Post-test score must be between 0 and 100.");
     }
-    await apiClient.post(ENDPOINTS.ASSESSMENTS.THEORY_SCORE(id), {
-        theory_score: theoryScore,
+    await apiClient.post(ENDPOINTS.ASSESSMENTS.POST_TEST_SCORE(id), {
+        post_test_score: theoryScore,
     });
 }
 
@@ -674,12 +825,15 @@ export interface ParsedAssessmentSummary {
  * assessment metadata (supporting PracticalAssessmentFlow pipe-separated strings).
  */
 export function parseAssessmentSummary(
-    assessment: Pick<MentorAssessment, "type" | "feedback" | "instructions" | "thematicAreaName">
+    assessment: Pick<
+        MentorAssessment,
+        "type" | "feedback" | "instructions" | "thematicAreaName" | "status" | "evaluatedModuleIds"
+    >
 ): ParsedAssessmentSummary {
     const courseName = (assessment.thematicAreaName || assessment.type || "Assessment").trim();
     const rawText = String(assessment.instructions || assessment.feedback || "")
-        .replace(/\s*\|\s*\[Checklist\s*#\d+\]/gi, "")
-        .replace(/\[Checklist\s*#\d+\]/gi, "")
+        .replace(/\s*\|\s*\[(?:Checklist|Module)\s*#\d+\]/gi, "")
+        .replace(/\[(?:Checklist|Module)\s*#\d+\]/gi, "")
         .trim();
 
     let title = "";
@@ -715,6 +869,20 @@ export function parseAssessmentSummary(
         else if (typeLower.includes("(in-person)")) deliveryMode = "In-Person";
     }
 
+    const evalModCount = assessment.evaluatedModuleIds?.length ?? 0;
+    const isCourseFinalized = ["FINALIZED", "REVIEWED", "PASS"].includes(
+        String(assessment.status ?? "").toUpperCase()
+    );
+    if (assessment.thematicAreaName && (evalModCount > 1 || isCourseFinalized)) {
+        title =
+            evalModCount > 1
+                ? `${assessment.thematicAreaName} (${evalModCount} Modules)`
+                : `${assessment.thematicAreaName} — Course Assessment`;
+        if (evalModCount > 1) {
+            topic = `${evalModCount} Modules Evaluated`;
+        }
+    }
+
     if (!title) {
         const cleanedType = String(assessment.type || "")
             .replace(/\s*\((in-person|virtual)\)\s*$/i, "")
@@ -748,6 +916,22 @@ export async function deleteAssessment(assessmentId: string | number): Promise<v
     await apiClient.delete(ENDPOINTS.ASSESSMENTS.DETAIL(id));
 }
 
+/**
+ * DELETE /api/v1/assessments/{id}/practical-results/{resultId}
+ * Deletes a single per-module practical evaluation result so the module returns to pending.
+ */
+export async function deleteAssessmentPracticalResult(
+    assessmentId: string | number,
+    resultId: string | number
+): Promise<void> {
+    const id = requireAssessmentId(assessmentId);
+    const numericResultId = Number(resultId);
+    if (!Number.isInteger(numericResultId) || numericResultId < 1) {
+        throw new Error("Practical result ID must be a positive integer.");
+    }
+    await apiClient.delete(ENDPOINTS.ASSESSMENTS.PRACTICAL_RESULT_DETAIL(id, numericResultId));
+}
+
 export async function syncAssessmentCriteria(assessmentId: string | number): Promise<unknown> {
     const id = requireAssessmentId(assessmentId);
     return apiClient.post<unknown>(ENDPOINTS.ASSESSMENTS.SYNC_CRITERIA(id));
@@ -755,7 +939,15 @@ export async function syncAssessmentCriteria(assessmentId: string | number): Pro
 
 export async function syncAssessmentTheory(assessmentId: string | number): Promise<unknown> {
     const id = requireAssessmentId(assessmentId);
-    return apiClient.post<unknown>(ENDPOINTS.ASSESSMENTS.SYNC_THEORY(id));
+    const results = await getAssessmentTheoreticalResults(id);
+    const syncedPostScore = results?.postTest?.score;
+    if (syncedPostScore !== null && syncedPostScore !== undefined && Number.isFinite(Number(syncedPostScore))) {
+        await setAssessmentTheoryScore(
+            id,
+            Math.max(0, Math.min(100, Number(syncedPostScore)))
+        );
+    }
+    return results;
 }
 
 export interface TheoreticalComponentResult {
@@ -771,13 +963,29 @@ export interface TheoreticalComponentResult {
     evaluatedAt?: string | null;
 }
 
+export interface PracticalProcedureEligibilityItem {
+    procedure: string;
+    checklistId: number | null;
+    checklistVersion: number | null;
+    practicalScore: number | null;
+    practicalPassed: boolean | null;
+    practicalPercentage: number | null;
+    completed: boolean;
+    status: string;
+}
+
 export interface PracticalModuleEligibilityItem {
     moduleId: number;
     moduleTitle: string | null;
     status: string;
+    completed?: boolean;
+    percentage?: number | null;
+    totalEarnedPoints?: number | null;
+    maximumPossiblePoints?: number | null;
     procedure: string | null;
     practicalScore: number | null;
     practicalPassed: boolean | null;
+    procedures?: PracticalProcedureEligibilityItem[];
 }
 
 export interface AssessmentTheoreticalResults {
@@ -786,8 +994,13 @@ export interface AssessmentTheoreticalResults {
     preTest: TheoreticalComponentResult;
     postTest: TheoreticalComponentResult;
     practicalScore: number | null;
+    practicalPercentage?: number | null;
     practicalMinimum: number | null;
     practicalStatus: string;
+    practicalRequiredModules?: number;
+    practicalCompletedModules?: number;
+    practicalPendingModules?: number;
+    practicalAggregationMethod?: string | null;
     practicalModules?: PracticalModuleEligibilityItem[];
     unmetRequirements?: string[];
     lifecycleState?: string;
@@ -833,14 +1046,36 @@ export async function getAssessmentTheoreticalResults(
                 const mr = asRecord(m);
                 const mId = Number(mr.module_id ?? mr.moduleId ?? 0);
                 if (!Number.isFinite(mId) || mId <= 0) return null;
+                const rawProcs = Array.isArray(mr.procedures) ? mr.procedures : [];
+                const procedures: PracticalProcedureEligibilityItem[] = rawProcs.map((p) => {
+                    const pr = asRecord(p);
+                    return {
+                        procedure: String(pr.procedure ?? "Procedure"),
+                        checklistId: optionalNumber(pr.checklist_id ?? pr.checklistId) ?? null,
+                        checklistVersion:
+                            optionalNumber(pr.checklist_version ?? pr.checklistVersion) ?? null,
+                        practicalScore: optionalNumber(pr.practical_score ?? pr.practicalScore) ?? null,
+                        practicalPassed:
+                            typeof pr.practical_passed === "boolean" ? pr.practical_passed : null,
+                        practicalPercentage:
+                            optionalNumber(pr.practical_percentage ?? pr.practicalPercentage) ?? null,
+                        completed: Boolean(pr.completed),
+                        status: String(pr.status ?? "pending"),
+                    };
+                });
                 return {
                     moduleId: mId,
                     moduleTitle: typeof mr.module_title === "string" ? mr.module_title : null,
                     status: String(mr.status ?? "pending"),
+                    completed: typeof mr.completed === "boolean" ? mr.completed : undefined,
+                    percentage: optionalNumber(mr.percentage ?? mr.practical_percentage) ?? null,
+                    totalEarnedPoints: optionalNumber(mr.total_earned_points) ?? null,
+                    maximumPossiblePoints: optionalNumber(mr.maximum_possible_points) ?? null,
                     procedure: typeof mr.procedure === "string" ? mr.procedure : null,
                     practicalScore: optionalNumber(mr.practical_score) ?? null,
                     practicalPassed:
                         typeof mr.practical_passed === "boolean" ? mr.practical_passed : null,
+                    procedures: procedures.length > 0 ? procedures : undefined,
                 };
             })
             .filter((item): item is PracticalModuleEligibilityItem => item !== null);
@@ -868,8 +1103,15 @@ export async function getAssessmentTheoreticalResults(
             },
             postTest: postComp,
             practicalScore: optionalNumber(prac.score) ?? null,
+            practicalPercentage:
+                optionalNumber(prac.practical_percentage ?? prac.practicalPercentage) ?? null,
             practicalMinimum: pracMin,
             practicalStatus: String(prac.status ?? "pending"),
+            practicalRequiredModules: optionalNumber(prac.required_modules),
+            practicalCompletedModules: optionalNumber(prac.completed_modules),
+            practicalPendingModules: optionalNumber(prac.pending_modules),
+            practicalAggregationMethod:
+                typeof prac.aggregation_method === "string" ? prac.aggregation_method : null,
             practicalModules,
             unmetRequirements,
             lifecycleState: typeof data.lifecycle_state === "string" ? data.lifecycle_state : undefined,

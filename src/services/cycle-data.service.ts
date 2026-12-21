@@ -644,25 +644,26 @@ export async function createCycle(input: CreateCycleInput & { ownerFacilityId?: 
 }
 
 /**
- * Deletes or cancels a mentorship cycle in the backend and local storage.
- * Uses DELETE /api/v1/mentorship-cycles/{id} or transitions status to "cancelled" (terminal cancelled state).
+ * Permanently deletes a mentorship cycle without assignments, assessments, or exams.
+ * Uses DELETE /api/v1/mentorship-cycles/{id}.
  */
 export async function deleteCycle(id: string | number): Promise<boolean> {
+    await apiClient(`${ENDPOINTS.CYCLES.BASE}/${id}`, {
+        method: "DELETE",
+    });
     removeLocallyCreatedCycle(id);
-    try {
-        await apiClient(`${ENDPOINTS.CYCLES.BASE}/${id}`, {
-            method: "DELETE",
-        });
-        return true;
-    } catch (deleteErr) {
-        await apiClient(ENDPOINTS.CYCLES.STATUS(id), {
-            method: "PATCH",
-            body: { status: "cancelled" },
-        }).catch((cancelErr) => {
-            throw cancelErr ?? deleteErr;
-        });
-        return true;
-    }
+    return true;
+}
+
+/**
+ * Cancels a mentorship cycle that already has operational records (PATCH /status -> "cancelled").
+ */
+export async function cancelCycle(id: string | number): Promise<boolean> {
+    await apiClient(ENDPOINTS.CYCLES.STATUS(id), {
+        method: "PATCH",
+        body: { status: "cancelled" },
+    });
+    return true;
 }
 
 /**

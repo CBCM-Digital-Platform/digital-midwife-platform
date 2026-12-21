@@ -123,6 +123,12 @@ function normalizeNotification(raw: any, role?: string): AppNotification {
   const category = (raw?.category ?? raw?.entity_type ?? "general").toLowerCase() as NotificationCategory;
 
   let actionUrl = raw?.action_url ?? raw?.actionUrl ?? raw?.link ?? undefined;
+  const rawTitleLower = String(raw?.title ?? raw?.subject ?? "").toLowerCase();
+  const rawMsgLower = String(raw?.message ?? raw?.body ?? raw?.content ?? "").toLowerCase();
+  const normalizedUserRole = String(role ?? "").toLowerCase().replace(/[-_\s]/g, "");
+  const isMenteeUser = normalizedUserRole === "mentee";
+  const isModuleCompletionText =
+    rawMsgLower.includes("learning module") || rawTitleLower.includes("batch completed");
 
   // Auto-resolve actionUrl from backend reference fields or notification type
   if (!actionUrl) {
@@ -142,27 +148,35 @@ function normalizeNotification(raw: any, role?: string): AppNotification {
       actionUrl = `/messaging?userId=${refId}`;
     } else if (rawType === "message_received" || rawType.includes("message")) {
       actionUrl = refId ? `/messaging?conversationId=${refId}` : "/messaging";
+    } else if (isModuleCompletionText || refType === "module" || rawType.includes("module") || rawType.includes("learning")) {
+      actionUrl =
+        normalizedUserRole === "mentor" && (rawType.includes("complet") || isModuleCompletionText)
+          ? "/learning/modules"
+          : refType === "module" && refId
+          ? `/learning/modules/${refId}`
+          : "/learning/modules";
     } else if (
       rawType.includes("post_test_submitted") ||
       rawType.includes("post_exam_completed") ||
       rawType.includes("exam_submitted")
     ) {
       actionUrl =
-        role?.toLowerCase() === "mentor"
+        normalizedUserRole === "mentor"
           ? "/my-assessments?tab=practical"
           : "/learning/modules";
     } else if (rawType.includes("post_test") || rawType.includes("post-exam") || rawType.includes("post_exam")) {
-      actionUrl = "/my-assessments?tab=theory&stage=POST_TEST";
+      actionUrl = isMenteeUser ? "/learning/modules" : "/my-assessments?tab=theory&stage=POST_TEST";
     } else if (rawType.includes("assessment")) {
-      actionUrl = refId ? `/my-assessments/${refId}` : "/my-assessments";
-    } else if (rawType.includes("module") || rawType.includes("learning")) {
-      actionUrl =
-        role?.toLowerCase() === "mentor" && rawType.includes("complet")
-          ? "/learning/modules"
-          : refId
-          ? `/learning/modules/${refId}`
-          : "/learning/modules";
+      actionUrl = isMenteeUser
+        ? "/learning/modules"
+        : refId
+          ? `/my-assessments/${refId}`
+          : "/my-assessments";
     }
+  } else if (isMenteeUser && String(actionUrl).toLowerCase().includes("/my-assessments")) {
+    actionUrl = "/learning/modules";
+  } else if (isModuleCompletionText && String(actionUrl).toLowerCase().includes("/my-assessments")) {
+    actionUrl = "/learning/modules";
   }
 
   const title =

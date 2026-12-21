@@ -802,7 +802,13 @@ export async function getProgressPageData(options?: {
                 : 2,
           preTestScore: areaAssessment?.preTestScore ?? null,
           postTestScore: areaAssessment?.postTestScore ?? null,
-          practicalScore: areaAssessment?.practicalScore ?? null,
+          practicalScore:
+            areaAssessment?.practicalPercentage ??
+            (areaAssessment?.practicalScore !== null &&
+            areaAssessment?.practicalScore !== undefined &&
+            areaAssessment.practicalScore <= 5
+              ? areaAssessment.practicalScore * 20
+              : areaAssessment?.practicalScore ?? null),
           modulesCompleted,
           totalModules: mods.length,
           resourcesCompleted: 0,

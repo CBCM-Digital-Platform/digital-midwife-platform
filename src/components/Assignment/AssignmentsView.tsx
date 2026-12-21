@@ -3,13 +3,27 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { UserPlus, Users } from "lucide-react";
+import { AlertTriangle, Ban, UserPlus } from "lucide-react";
 import type {
     Assignment,
     AssignmentFiltersState,
     AssignmentStats,
 } from "@/types/assignment";
-import { groupAssignmentsByMentor } from "@/services/assignments.service";
+import {
+    deleteAssignment,
+    groupAssignmentsByMentor,
+    unassignAssignment,
+} from "@/services/assignments.service";
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import AssignmentFilters, { DEFAULT_FILTERS } from "./AssignmentFilters";
 import AssignmentStatsCards from "./AssignmentStatsCards";
 import AssignmentTable from "./AssignmentTable";
@@ -47,12 +61,52 @@ export default function AssignmentsView({
 }: AssignmentsViewProps) {
     const router = useRouter();
     const [filters, setFilters] = useState<AssignmentFiltersState>(DEFAULT_FILTERS);
+    const [removedIds, setRemovedIds] = useState<Set<string>>(new Set());
+    const [assignmentToDelete, setAssignmentToDelete] = useState<Assignment | null>(null);
+    const [isDeleting, setIsDeleting] = useState(false);
+    const [deleteError, setDeleteError] = useState<string | null>(null);
+    const [requiresUnassign, setRequiresUnassign] = useState(false);
 
     // Group assignments by mentor so each mentor appears once with all her assigned mentees
     const allAssignments = useMemo(
-        () => groupAssignmentsByMentor(serverAssignments),
-        [serverAssignments]
+        () =>
+            groupAssignmentsByMentor(
+                serverAssignments.filter((a) => !removedIds.has(String(a.id)))
+            ),
+        [serverAssignments, removedIds]
     );
+
+    const handleConfirmDelete = async (mode: "delete" | "unassign") => {
+        if (!assignmentToDelete) return;
+        const targetId = assignmentToDelete.mentees?.[0]?.assignmentId || assignmentToDelete.id;
+        setIsDeleting(true);
+        setDeleteError(null);
+        try {
+            if (mode === "delete") {
+                await deleteAssignment(targetId);
+                setRemovedIds((prev) => new Set(prev).add(String(targetId)));
+            } else {
+                await unassignAssignment(targetId);
+            }
+            setAssignmentToDelete(null);
+            setRequiresUnassign(false);
+            router.refresh();
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : "Unable to update assignment.";
+            setDeleteError(msg);
+            const httpStatus = (err as { status?: number })?.status;
+            if (
+                mode === "delete" &&
+                (httpStatus === 409 ||
+                    msg.toLowerCase().includes("encounter") ||
+                    msg.toLowerCase().includes("unassign"))
+            ) {
+                setRequiresUnassign(true);
+            }
+        } finally {
+            setIsDeleting(false);
+        }
+    };
 
     // Filter options for dropdowns
     const options = useMemo(() => {
@@ -200,9 +254,95 @@ export default function AssignmentsView({
                     <AssignmentTable
                         data={filteredAssignments}
                         onRowClick={(a) => router.push(`/assignments/${a.id}`)}
+                        onDeleteClick={(a) => {
+                            setDeleteError(null);
+                            setRequiresUnassign(false);
+                            setAssignmentToDelete(a);
+                        }}
                     />
                 </div>
             </section>
+
+            <AlertDialog
+                open={Boolean(assignmentToDelete)}
+                onOpenChange={(open) => {
+                    if (!open && !isDeleting) {
+                        setAssignmentToDelete(null);
+                        setDeleteError(null);
+                        setRequiresUnassign(false);
+                    }
+                }}
+            >
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>
+                            {requiresUnassign ? "Unassign Mentor–Mentee Pair" : "Delete Assignment"}
+                        </AlertDialogTitle>
+                        <AlertDialogDescription>
+                            {requiresUnassign ? (
+                                <>
+                                    This assignment between{" "}
+                                    <span className="font-semibold text-gray-900">
+                                        {assignmentToDelete?.mentor.name}
+                                    </span>{" "}
+                                    and{" "}
+                                    <span className="font-semibold text-gray-900">
+                                        {assignmentToDelete?.mentee.name}
+                                    </span>{" "}
+                                    has recorded clinical encounters and cannot be permanently deleted. Unassign (cancel) it instead?
+                                </>
+                            ) : (
+                                <>
+                                    Are you sure you want to permanently delete the assignment between{" "}
+                                    <span className="font-semibold text-gray-900">
+                                        {assignmentToDelete?.mentor.name}
+                                    </span>{" "}
+                                    and{" "}
+                                    <span className="font-semibold text-gray-900">
+                                        {assignmentToDelete?.mentee.name}
+                                    </span>
+                                    ?
+                                </>
+                            )}
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+
+                    {deleteError && (
+                        <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                            <AlertTriangle className="size-4 shrink-0 mt-0.5 text-red-600" />
+                            <span>{deleteError}</span>
+                        </div>
+                    )}
+
+                    <AlertDialogFooter>
+                        <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
+                        {requiresUnassign ? (
+                            <AlertDialogAction
+                                disabled={isDeleting}
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    void handleConfirmDelete("unassign");
+                                }}
+                                className="bg-amber-600 hover:bg-amber-700 text-white"
+                            >
+                                <Ban className="size-3.5 mr-1.5" />
+                                {isDeleting ? "Unassigning..." : "Unassign Pair"}
+                            </AlertDialogAction>
+                        ) : (
+                            <AlertDialogAction
+                                disabled={isDeleting}
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    void handleConfirmDelete("delete");
+                                }}
+                                className="bg-red-600 hover:bg-red-700 text-white"
+                            >
+                                {isDeleting ? "Deleting..." : "Delete Assignment"}
+                            </AlertDialogAction>
+                        )}
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     );
 }

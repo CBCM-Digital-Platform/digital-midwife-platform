@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BookOpen, Brain, FlaskConical, History, Library } from "lucide-react";
+import { BookOpen, Brain, FlaskConical, History, Library, Trash2 } from "lucide-react";
 import type { AssistantConversation } from "@/types/assistant";
 
 const TAGS = [
@@ -18,6 +18,7 @@ interface Props {
     conversations: AssistantConversation[];
     activeConversationId: number | null;
     onSelect: (conversationId: number) => void;
+    onDelete?: (conversationId: number) => void;
     disabled: boolean;
 }
 
@@ -25,6 +26,7 @@ export function AssistantSidebar({
     conversations = [],
     activeConversationId,
     onSelect,
+    onDelete,
     disabled,
 }: Props) {
     return (
@@ -57,18 +59,35 @@ export function AssistantSidebar({
                 ) : (
                     <ul className="space-y-0.5">
                         {conversations.map((conversation) => (
-                            <li key={conversation.id}>
+                            <li
+                                key={conversation.id}
+                                className={`group flex items-center gap-1 rounded-md pr-1 hover:bg-white ${
+                                    activeConversationId === conversation.id ? "bg-white" : ""
+                                }`}
+                            >
                                 <button
                                     type="button"
                                     disabled={disabled}
                                     aria-current={activeConversationId === conversation.id ? "page" : undefined}
                                     onClick={() => onSelect(conversation.id)}
-                                    className={`w-full truncate rounded-md px-2 py-2 text-left text-sm text-gray-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-60 ${
-                                        activeConversationId === conversation.id ? "bg-white font-semibold text-[#194611]" : ""
+                                    className={`min-w-0 flex-1 truncate rounded-md px-2 py-2 text-left text-sm text-gray-700 disabled:cursor-not-allowed disabled:opacity-60 ${
+                                        activeConversationId === conversation.id ? "font-semibold text-[#194611]" : ""
                                     }`}
                                 >
                                     {conversation.title || "New conversation"}
                                 </button>
+                                {onDelete && (
+                                    <button
+                                        type="button"
+                                        disabled={disabled}
+                                        onClick={() => onDelete(conversation.id)}
+                                        title="Delete conversation"
+                                        aria-label="Delete conversation"
+                                        className="shrink-0 rounded p-1 text-gray-400 opacity-0 group-hover:opacity-100 hover:bg-red-50 hover:text-red-600 transition disabled:opacity-40 cursor-pointer"
+                                    >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                )}
                             </li>
                         ))}
                     </ul>

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import type { Cycle, CycleStatus } from "@/types/cycle";
 import {
+    cancelCycle,
     deleteCycle,
     transitionCycleStatus,
 } from "@/services/cycle-data.service";
@@ -74,6 +75,8 @@ export default function CyclesView({
     const [yearFilter, setYearFilter] = useState("ALL");
     const [cycleToDelete, setCycleToDelete] = useState<Cycle | null>(null);
     const [isDeleting, setIsDeleting] = useState(false);
+    const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
+    const [canOfferCancelCycle, setCanOfferCancelCycle] = useState(false);
     const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
     const cycleList = useMemo(
@@ -89,19 +92,38 @@ export default function CyclesView({
         window.setTimeout(() => setFeedback(null), 4000);
     };
 
-    const handleConfirmDelete = async () => {
+    const handleConfirmDelete = async (mode: "delete" | "cancel" = "delete") => {
         if (!cycleToDelete) return;
         setIsDeleting(true);
+        setDeleteModalError(null);
         try {
-            await deleteCycle(cycleToDelete.id);
-            setRemovedIds((prev) => new Set(prev).add(cycleToDelete.id));
-            showFeedback("success", `Cycle "${cycleToDelete.name}" was deleted/cancelled.`);
+            if (mode === "cancel") {
+                await cancelCycle(cycleToDelete.id);
+                setStatusOverrides((prev) => ({ ...prev, [cycleToDelete.id]: "CANCELLED" }));
+                showFeedback("success", `Cycle "${cycleToDelete.name}" was cancelled.`);
+            } else {
+                await deleteCycle(cycleToDelete.id);
+                setRemovedIds((prev) => new Set(prev).add(cycleToDelete.id));
+                showFeedback("success", `Cycle "${cycleToDelete.name}" was permanently deleted.`);
+            }
             setCycleToDelete(null);
+            setCanOfferCancelCycle(false);
             router.refresh();
         } catch (err: unknown) {
-            console.error("Delete cycle error:", err);
             const message = err instanceof Error ? err.message : "Failed to delete cycle.";
-            showFeedback("error", message);
+            setDeleteModalError(message);
+            const httpStatus = (err as { status?: number })?.status;
+            if (
+                mode === "delete" &&
+                (httpStatus === 409 ||
+                    httpStatus === 400 ||
+                    message.toLowerCase().includes("cancel") ||
+                    message.toLowerCase().includes("assignment") ||
+                    message.toLowerCase().includes("assessment") ||
+                    message.toLowerCase().includes("exam"))
+            ) {
+                setCanOfferCancelCycle(true);
+            }
         } finally {
             setIsDeleting(false);
         }
@@ -449,7 +471,11 @@ export default function CyclesView({
             <AlertDialog
                 open={Boolean(cycleToDelete)}
                 onOpenChange={(open) => {
-                    if (!open) setCycleToDelete(null);
+                    if (!open && !isDeleting) {
+                        setCycleToDelete(null);
+                        setDeleteModalError(null);
+                        setCanOfferCancelCycle(false);
+                    }
                 }}
             >
                 <AlertDialogContent className="bg-white rounded-2xl border border-gray-100 shadow-2xl p-6 sm:max-w-md">
@@ -458,33 +484,62 @@ export default function CyclesView({
                             <Trash2 className="w-5 h-5" />
                         </div>
                         <AlertDialogTitle className="text-lg font-bold text-gray-900">
-                            Delete Mentorship Cycle?
+                            {canOfferCancelCycle ? "Cancel Mentorship Cycle?" : "Delete Mentorship Cycle?"}
                         </AlertDialogTitle>
                         <AlertDialogDescription className="text-xs text-gray-500 leading-relaxed">
-                            Are you sure you want to delete{" "}
-                            <span className="font-semibold text-gray-800">
-                                &ldquo;{cycleToDelete?.name}&rdquo;
-                            </span>
-                            ? This will cancel and remove the cycle record from the platform.
+                            {canOfferCancelCycle ? (
+                                <>
+                                    <span className="font-semibold text-gray-800">
+                                        &ldquo;{cycleToDelete?.name}&rdquo;
+                                    </span>{" "}
+                                    has linked operational records and cannot be permanently deleted. Cancel this cycle instead?
+                                </>
+                            ) : (
+                                <>
+                                    Are you sure you want to permanently delete{" "}
+                                    <span className="font-semibold text-gray-800">
+                                        &ldquo;{cycleToDelete?.name}&rdquo;
+                                    </span>
+                                    ? Cycles without assignments, assessments, or exams will be permanently removed.
+                                </>
+                            )}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
+                    {deleteModalError && (
+                        <div className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                            {deleteModalError}
+                        </div>
+                    )}
                     <AlertDialogFooter className="mt-5 flex items-center gap-3">
                         <AlertDialogCancel
                             disabled={isDeleting}
                             className="h-10 px-4 text-xs font-medium rounded-xl border-gray-200 text-gray-700 hover:bg-gray-50 cursor-pointer"
                         >
-                            Cancel
+                            Close
                         </AlertDialogCancel>
-                        <AlertDialogAction
-                            disabled={isDeleting}
-                            onClick={(e) => {
-                                e.preventDefault();
-                                void handleConfirmDelete();
-                            }}
-                            className="h-10 px-4 text-xs font-semibold rounded-xl bg-red-600 hover:bg-red-700 text-white shadow-xs cursor-pointer"
-                        >
-                            {isDeleting ? "Deleting..." : "Delete Cycle"}
-                        </AlertDialogAction>
+                        {canOfferCancelCycle ? (
+                            <AlertDialogAction
+                                disabled={isDeleting}
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    void handleConfirmDelete("cancel");
+                                }}
+                                className="h-10 px-4 text-xs font-semibold rounded-xl bg-amber-600 hover:bg-amber-700 text-white shadow-xs cursor-pointer"
+                            >
+                                {isDeleting ? "Cancelling..." : "Cancel Cycle Instead"}
+                            </AlertDialogAction>
+                        ) : (
+                            <AlertDialogAction
+                                disabled={isDeleting}
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    void handleConfirmDelete("delete");
+                                }}
+                                className="h-10 px-4 text-xs font-semibold rounded-xl bg-red-600 hover:bg-red-700 text-white shadow-xs cursor-pointer"
+                            >
+                                {isDeleting ? "Deleting..." : "Delete Cycle"}
+                            </AlertDialogAction>
+                        )}
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>

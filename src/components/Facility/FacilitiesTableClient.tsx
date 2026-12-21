@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
 import {
   Building2,
@@ -8,17 +9,28 @@ import {
   Edit2,
   MapPin,
   Users,
-  Phone,
-  Mail,
+  Trash2,
   CheckCircle2,
   AlertCircle,
   Clock,
   X,
 } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
+import { deleteFacility } from "@/services/facilities.service";
 import { DataTable } from "@/components/common/DataTable";
 import { ActionMenu, ActionMenuItem } from "@/components/common/ActionMenu";
 import { FacilityFormDialog } from "@/components/Facility/FacilityFormDialog";
-import type { Facility, FacilityStatus } from "@/types/facility";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import type { Facility } from "@/types/facility";
 import { cn } from "@/lib/utils";
 
 interface FacilitiesTableClientProps {
@@ -28,9 +40,13 @@ interface FacilitiesTableClientProps {
 export function FacilitiesTableClient({
   initialFacilities,
 }: FacilitiesTableClientProps) {
+  const router = useRouter();
+  const { isSuperAdmin } = useAuth();
   const [facilities, setFacilities] = useState<Facility[]>(initialFacilities);
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [selectedFacilityForEdit, setSelectedFacilityForEdit] = useState<Facility | null>(null);
+  const [facilityToDelete, setFacilityToDelete] = useState<Facility | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [toastMessage, setToastMessage] = useState<{
     type: "success" | "error";
@@ -62,6 +78,31 @@ export function FacilitiesTableClient({
       type: "success",
       text: `Facility "${updatedFacility.name}" was successfully updated (Status: ${updatedFacility.status}).`,
     });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!facilityToDelete) return;
+    setIsDeleting(true);
+    try {
+      await deleteFacility(facilityToDelete.id);
+      setFacilities((prev) => prev.filter((f) => f.id !== facilityToDelete.id));
+      setToastMessage({
+        type: "success",
+        text: `Facility "${facilityToDelete.name}" was permanently deleted.`,
+      });
+      setFacilityToDelete(null);
+      router.refresh();
+    } catch (err: unknown) {
+      setToastMessage({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Unable to delete facility. Remove linked users, cycles, or assignments first.",
+      });
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   // Filter by status if selected
@@ -176,13 +217,23 @@ export function FacilitiesTableClient({
               icon: <Edit2 className="h-3.5 w-3.5" />,
               onClick: () => setSelectedFacilityForEdit(facility),
             },
+            ...(isSuperAdmin
+              ? [
+                  {
+                    label: "Delete Facility",
+                    icon: <Trash2 className="h-3.5 w-3.5 text-red-500" />,
+                    variant: "destructive" as const,
+                    onClick: () => setFacilityToDelete(facility),
+                  },
+                ]
+              : []),
           ];
 
           return <ActionMenu items={menuItems} align="right" />;
         },
       },
     ],
-    []
+    [isSuperAdmin]
   );
 
   return (
@@ -237,6 +288,40 @@ export function FacilitiesTableClient({
           onSuccess={handleUpdated}
         />
       )}
+
+      {/* Delete Facility Confirmation Dialog */}
+      <AlertDialog
+        open={Boolean(facilityToDelete)}
+        onOpenChange={(open) => {
+          if (!open && !isDeleting) setFacilityToDelete(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Facility</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to permanently delete{" "}
+              <span className="font-semibold text-gray-900">
+                {facilityToDelete?.name}
+              </span>
+              ? Facilities referenced by users, mentorship cycles, or assignments cannot be deleted until those links are removed.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={isDeleting}
+              onClick={(e) => {
+                e.preventDefault();
+                void handleConfirmDelete();
+              }}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              {isDeleting ? "Deleting..." : "Delete Facility"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Toast Notification */}
       {toastMessage && (

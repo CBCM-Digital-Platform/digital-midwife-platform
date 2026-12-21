@@ -8,7 +8,7 @@ import {
     getPaginationRowModel,
     useReactTable,
 } from "@tanstack/react-table";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, Trash2 } from "lucide-react";
 import type { Assignment, AssignmentStatus } from "@/types/assignment";
 import Avatar from "./Avatar";
 
@@ -16,6 +16,7 @@ interface AssignmentTableProps {
     data: Assignment[];
     compact?: boolean;
     onRowClick?: (assignment: Assignment) => void;
+    onDeleteClick?: (assignment: Assignment) => void;
 }
 
 const STATUS_STYLES: Record<AssignmentStatus, { label: string; className: string }> = {
@@ -32,7 +33,7 @@ function formatAssignedDate(iso: string) {
     });
 }
 
-export default function AssignmentTable({ data, compact = false, onRowClick }: AssignmentTableProps) {
+export default function AssignmentTable({ data, compact = false, onRowClick, onDeleteClick }: AssignmentTableProps) {
     const columns = useMemo<ColumnDef<Assignment>[]>(
         () => [
             {
@@ -154,8 +155,47 @@ export default function AssignmentTable({ data, compact = false, onRowClick }: A
                     );
                 },
             },
+            ...(onDeleteClick
+                ? [
+                      {
+                          id: "actions",
+                          header: () => <div className="text-right">Actions</div>,
+                          cell: ({ row }: { row: { original: Assignment } }) => {
+                              const a = row.original;
+                              const isGrouped = (a.mentees?.length ?? 0) > 1;
+                              return (
+                                  <div
+                                      className="flex items-center justify-end gap-1.5"
+                                      onClick={(e) => e.stopPropagation()}
+                                  >
+                                      {isGrouped ? (
+                                          <button
+                                              type="button"
+                                              onClick={() => onRowClick?.(a)}
+                                              className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:border-[#194611] hover:text-[#194611] transition cursor-pointer"
+                                          >
+                                              <Eye className="size-3.5" />
+                                              Manage
+                                          </button>
+                                      ) : (
+                                          <button
+                                              type="button"
+                                              onClick={() => onDeleteClick(a)}
+                                              className="inline-flex items-center justify-center rounded-lg border border-gray-200 bg-white p-1.5 text-gray-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600 transition cursor-pointer"
+                                              title="Delete assignment"
+                                              aria-label={`Delete assignment #${a.id}`}
+                                          >
+                                              <Trash2 className="size-3.5" />
+                                          </button>
+                                      )}
+                                  </div>
+                              );
+                          },
+                      } satisfies ColumnDef<Assignment>,
+                  ]
+                : []),
         ],
-        [compact],
+        [compact, onDeleteClick, onRowClick],
     );
 
     const table = useReactTable({

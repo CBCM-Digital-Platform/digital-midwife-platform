@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { PlayCircle, Clock, CheckCircle2, Trash2, AlertTriangle } from "lucide-react";
 import type { CycleStatus } from "@/types/cycle";
-import { deleteCycle, transitionCycleStatus } from "@/services/cycle-data.service";
+import { cancelCycle, deleteCycle, transitionCycleStatus } from "@/services/cycle-data.service";
 
 interface Props {
     cycleId: string;
@@ -18,6 +18,7 @@ export default function CycleDetailActions({ cycleId, cycleName, currentStatus }
     const [isUpdating, setIsUpdating] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
+    const [canOfferCancel, setCanOfferCancel] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
     const handleStatusTransition = async (nextStatus: CycleStatus) => {
@@ -39,16 +40,38 @@ export default function CycleDetailActions({ cycleId, cycleName, currentStatus }
         }
     };
 
-    const handleDelete = async () => {
+    const handleDelete = async (mode: "delete" | "cancel" = "delete") => {
         setIsDeleting(true);
         setError(null);
         try {
+            if (mode === "cancel") {
+                await cancelCycle(cycleId);
+                setStatus("CANCELLED");
+                setConfirmDelete(false);
+                setCanOfferCancel(false);
+                router.refresh();
+                return;
+            }
             await deleteCycle(cycleId);
             setConfirmDelete(false);
             router.push("/cycles");
             router.refresh();
         } catch (err: unknown) {
-            setError(err instanceof Error ? err.message : "Failed to delete cycle");
+            const msg = err instanceof Error ? err.message : "Failed to delete cycle";
+            setError(msg);
+            const httpStatus = (err as { status?: number })?.status;
+            if (
+                mode === "delete" &&
+                (httpStatus === 409 ||
+                    httpStatus === 400 ||
+                    msg.toLowerCase().includes("cancel") ||
+                    msg.toLowerCase().includes("assignment") ||
+                    msg.toLowerCase().includes("assessment") ||
+                    msg.toLowerCase().includes("exam"))
+            ) {
+                setCanOfferCancel(true);
+            }
+        } finally {
             setIsDeleting(false);
         }
     };
@@ -129,26 +152,58 @@ export default function CycleDetailActions({ cycleId, cycleName, currentStatus }
                         </div>
 
                         <p className="mt-3 text-sm text-gray-600">
-                            Are you sure you want to delete <span className="font-semibold text-gray-900">&ldquo;{cycleName}&rdquo;</span>? This will cancel and decommission this cycle in the backend.
+                            {canOfferCancel ? (
+                                <>
+                                    <span className="font-semibold text-gray-900">&ldquo;{cycleName}&rdquo;</span>{" "}
+                                    has linked operational records and cannot be permanently deleted. Would you like to cancel this cycle instead?
+                                </>
+                            ) : (
+                                <>
+                                    Are you sure you want to permanently delete{" "}
+                                    <span className="font-semibold text-gray-900">&ldquo;{cycleName}&rdquo;</span>?
+                                    Only cycles without assignments, assessments, or exams can be deleted.
+                                </>
+                            )}
                         </p>
+
+                        {error && (
+                            <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                                {error}
+                            </p>
+                        )}
 
                         <div className="mt-6 flex justify-end gap-3">
                             <button
                                 type="button"
-                                onClick={() => setConfirmDelete(false)}
+                                onClick={() => {
+                                    setConfirmDelete(false);
+                                    setCanOfferCancel(false);
+                                    setError(null);
+                                }}
                                 disabled={isDeleting}
                                 className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
                             >
-                                Cancel
+                                Close
                             </button>
-                            <button
-                                type="button"
-                                onClick={handleDelete}
-                                disabled={isDeleting}
-                                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-                            >
-                                {isDeleting ? "Deleting..." : "Yes, Delete"}
-                            </button>
+                            {canOfferCancel ? (
+                                <button
+                                    type="button"
+                                    onClick={() => void handleDelete("cancel")}
+                                    disabled={isDeleting}
+                                    className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                                >
+                                    {isDeleting ? "Cancelling..." : "Cancel Cycle Instead"}
+                                </button>
+                            ) : (
+                                <button
+                                    type="button"
+                                    onClick={() => void handleDelete("delete")}
+                                    disabled={isDeleting}
+                                    className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                                >
+                                    {isDeleting ? "Deleting..." : "Yes, Delete"}
+                                </button>
+                            )}
                         </div>
                     </div>
                 </div>

@@ -666,7 +666,18 @@ async function extractAssessmentAndEligibilityDetails(params: {
         asNumber(preComp.score ?? preResObj.percentage ?? preResObj.score) ?? pretestScore;
       postTestScore =
         asNumber(postComp.score ?? postResObj.percentage ?? postResObj.score) ?? postTestScore;
-      practicalScore = asNumber(pracComp.score) ?? practicalScore;
+      const resolvedPracPct = asNumber(
+        pracComp.practical_percentage ??
+          pracComp.practicalPercentage ??
+          matched.practical_percentage ??
+          matched.practicalPercentage
+      );
+      const legacyPracScore = asNumber(pracComp.score) ?? practicalScore;
+      practicalScore =
+        resolvedPracPct ??
+        (legacyPracScore !== null && legacyPracScore <= 5
+          ? legacyPracScore * 20
+          : legacyPracScore);
       assessmentLifecycle = asString(eligData.lifecycle_state) ?? assessmentLifecycle;
 
       if (

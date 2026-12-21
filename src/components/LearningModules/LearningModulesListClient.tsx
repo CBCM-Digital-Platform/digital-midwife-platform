@@ -830,7 +830,8 @@ export function LearningModulesListClient({
     }
   };
 
-  // Filtered modules inside selected Thematic Area (for Mentees, place incomplete/current modules first)
+  // Filtered modules inside selected Thematic Area: keep curriculum order (orderNumber / ID ascending),
+  // and for Mentees in Stage 2+, place incomplete/current modules ahead of completed modules.
   const areaFilteredModules = useMemo(() => {
     if (!selectedArea) return [];
     const q = search.trim().toLowerCase();
@@ -842,15 +843,25 @@ export function LearningModulesListClient({
         )
       : selectedArea.modules;
 
-    if (isMentee && courseFlow && courseFlow.stage >= 2) {
-      return [...baseList].sort((a, b) => {
+    const compareOrder = (a: LearningModule, b: LearningModule) => {
+      const orderDiff = Number(a.order ?? 0) - Number(b.order ?? 0);
+      if (orderDiff !== 0) return orderDiff;
+      const idA = Number(a.id);
+      const idB = Number(b.id);
+      if (Number.isFinite(idA) && Number.isFinite(idB) && idA !== idB) {
+        return idA - idB;
+      }
+      return a.title.localeCompare(b.title, undefined, { numeric: true });
+    };
+
+    return [...baseList].sort((a, b) => {
+      if (isMentee && courseFlow && courseFlow.stage >= 2) {
         const aDone = Boolean(courseFlow.moduleProgressMap?.[String(a.id)]?.completed);
         const bDone = Boolean(courseFlow.moduleProgressMap?.[String(b.id)]?.completed);
         if (aDone !== bDone) return aDone ? 1 : -1;
-        return Number(a.order ?? 0) - Number(b.order ?? 0);
-      });
-    }
-    return baseList;
+      }
+      return compareOrder(a, b);
+    });
   }, [selectedArea, search, isMentee, courseFlow]);
 
   if (isFacilityAdmin) {
@@ -1510,10 +1521,6 @@ export function LearningModulesListClient({
                         },
                       ]
                     : []),
-                  {
-                    id: "certificates",
-                    label: "Certificates",
-                  },
                 ] as Array<{ id: AreaHierarchyTab; label: string }>)
             ).map((tab) => (
               <button
@@ -2182,15 +2189,13 @@ export function LearningModulesListClient({
             </div>
           )}
 
-          {/* 4. CERTIFICATES (Course-Wide per Thematic Area) */}
-          {(activeTab === "all" || activeTab === "certificates") &&
+          {/* 4. CERTIFICATES (Mentee-only per Thematic Area) */}
+          {isMentee &&
+            (activeTab === "all" || activeTab === "certificates") &&
             Number(selectedArea.id) > 0 && (
               <ThematicAreaCertificatesSection
                 thematicAreaId={Number(selectedArea.id)}
                 thematicAreaName={selectedArea.name}
-                isMentee={isMentee}
-                isSuperAdmin={isSuperAdmin}
-                isMentor={isMentor}
                 menteeId={courseFlow?.menteeId ?? null}
                 cycleId={courseFlow?.cycleId ?? null}
               />

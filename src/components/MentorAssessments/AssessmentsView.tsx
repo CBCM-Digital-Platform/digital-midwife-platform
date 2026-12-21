@@ -15,6 +15,7 @@ import type { ClinicalSession } from "@/types/clinical-session";
 import type { MentorAssessment } from "@/types/mentor-assessment";
 import {
     deleteAssessment,
+    isAssessmentEvaluatedOrSubmitted,
     parseAssessmentSummary,
 } from "@/services/mentor-assessments.service";
 import { AssessmentsTable, type SortKey, type SortState } from "./AssessmentsTable";
@@ -24,11 +25,8 @@ import { TheoreticalExamsPanel } from "./TheoreticalExamsPanel";
 import { PracticalAssessmentFlow } from "./PracticalAssessmentFlow";
 
 type Tab = "ALL" | "PENDING" | "COMPLETED";
-const PENDING_STATUSES = new Set(["PENDING", "DRAFT", "IN_REVIEW", "NEEDS_REVIEW"]);
-
 function isAssessmentEvaluatedOrFinalized(a: MentorAssessment): boolean {
-    if (!PENDING_STATUSES.has(a.status)) return true;
-    return a.practicalScore !== null && a.practicalScore !== undefined && Number(a.practicalScore) > 0;
+    return isAssessmentEvaluatedOrSubmitted(a);
 }
 
 function findLinkedSession(
@@ -228,6 +226,7 @@ export function AssessmentsView({
                     initialThematicAreaId={initialThematicAreaId}
                     initialModuleId={initialModuleId}
                     initialMenteeId={initialMenteeId}
+                    existingAssessments={assessments}
                     onBack={() => setActiveSection("overview")}
                     onAssessmentCreated={handleAssessmentCreated}
                 />

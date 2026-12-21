@@ -26,6 +26,7 @@ import type { MyMentee } from "@/types/my-mentee";
 import { MenteeAvatar, formatSessionDate } from "@/components/MyMentees/MenteeParts";
 import {
     getAssessmentTheoreticalResults,
+    isAssessmentEvaluatedOrSubmitted,
     parseAssessmentSummary,
     type AssessmentTheoreticalResults,
 } from "@/services/mentor-assessments.service";
@@ -102,7 +103,7 @@ export function AssessmentDetailDialog({
         assessment.practicalScore !== undefined &&
         Number(assessment.practicalScore) > 0;
     const isFinalizedOrPassed = ["PASS", "FINALIZED", "REVIEWED"].includes(assessment.status);
-    const isAlreadyEvaluated = hasPracticalResult || isFinalizedOrPassed;
+    const isAlreadyEvaluated = isAssessmentEvaluatedOrSubmitted(assessment);
 
     const { scoped: scopedChecklists } = selectPracticalChecklistsForAssessment(
         practicalChecklists,
@@ -124,11 +125,24 @@ export function AssessmentDetailDialog({
         hasPracticalResult
             ? Number(assessment.practicalScore)
             : theoreticalResults?.practicalScore ?? null;
+    const practicalPercentage =
+        theoreticalResults?.practicalPercentage ??
+        assessment.practicalPercentage ??
+        (practicalRating !== null && practicalRating >= 1 && practicalRating <= 5
+            ? Math.round(practicalRating * 20)
+            : null);
+    const practicalStatusLabel =
+        theoreticalResults?.practicalStatus &&
+        theoreticalResults.practicalStatus.toLowerCase() !== "pending"
+            ? theoreticalResults.practicalStatus
+            : practicalPercentage !== null
+              ? "Submitted"
+              : "Pending";
 
     const cleanTags = (text: string) =>
         text
-            .replace(/\s*\|\s*\[Checklist\s*#\d+\]/gi, "")
-            .replace(/\[Checklist\s*#\d+\]/gi, "")
+            .replace(/\s*\|\s*\[(?:Checklist|Module)\s*#\d+\]/gi, "")
+            .replace(/\[(?:Checklist|Module)\s*#\d+\]/gi, "")
             .trim();
     const realNotes = cleanTags(assessment.instructions || "") || summary.notes || null;
     const rawFeedback = cleanTags(assessment.feedback || "");
@@ -322,16 +336,50 @@ export function AssessmentDetailDialog({
                                 <p className="text-[10px] font-semibold uppercase text-gray-500">Practical</p>
                                 <p className="mt-0.5 text-sm font-bold text-gray-900 flex items-center gap-1">
                                     <Award className="h-3.5 w-3.5 text-[#194611]" />
-                                    {practicalRating !== null ? `${practicalRating} / 5` : "Pending"}
+                                    {practicalPercentage !== null
+                                        ? `${Math.round(practicalPercentage)}%`
+                                        : practicalRating !== null
+                                          ? `${practicalRating} / 5`
+                                          : "Pending"}
                                 </p>
+                                {practicalStatusLabel !== "Pending" && (
+                                    <p className="text-[10px] capitalize text-gray-500 mt-0.5">
+                                        {practicalStatusLabel}
+                                    </p>
+                                )}
                             </div>
                             <div className="rounded-lg bg-white border border-gray-200/80 p-2.5">
-                                <p className="text-[10px] font-semibold uppercase text-gray-500">Overall</p>
-                                <p className="mt-0.5 text-sm font-bold text-gray-900">
-                                    {assessment.scorePct !== null && assessment.scorePct !== undefined
-                                        ? `${Math.round(assessment.scorePct)}%`
-                                        : "Pending"}
+                                <p className="text-[10px] font-semibold uppercase text-gray-500">
+                                    {theoreticalResults?.practicalRequiredModules &&
+                                    theoreticalResults.practicalRequiredModules > 0
+                                        ? "Modules Evaluated"
+                                        : "Course Outcome"}
                                 </p>
+                                {theoreticalResults?.practicalRequiredModules &&
+                                theoreticalResults.practicalRequiredModules > 0 ? (
+                                    <>
+                                        <p className="mt-0.5 text-sm font-bold text-gray-900">
+                                            {theoreticalResults.practicalCompletedModules ?? 0} /{" "}
+                                            {theoreticalResults.practicalRequiredModules}
+                                        </p>
+                                        <p className="text-[10px] text-gray-500 mt-0.5">
+                                            {(theoreticalResults.practicalPendingModules ?? 0) === 0
+                                                ? "All modules complete"
+                                                : `${theoreticalResults.practicalPendingModules} remaining`}
+                                        </p>
+                                    </>
+                                ) : (
+                                    <p className="mt-0.5 text-sm font-bold text-gray-900 capitalize">
+                                        {theoreticalResults?.eligibleForCertificate
+                                            ? "Passed"
+                                            : theoreticalResults?.eligibilityStatus === "not_eligible"
+                                              ? "Not Passed"
+                                              : assessment.status === "FINALIZED" ||
+                                                  assessment.status === "PASS"
+                                                ? "Finalized"
+                                                : "In Progress"}
+                                    </p>
+                                )}
                             </div>
                         </div>
 
@@ -372,7 +420,7 @@ export function AssessmentDetailDialog({
                                             ? " · "
                                             : ""}
                                         {theoreticalResults.practicalMinimum !== null
-                                            ? `Practical ≥ ${theoreticalResults.practicalMinimum}/5`
+                                            ? `Practical ≥ ${theoreticalResults.practicalMinimum * 20}% (${theoreticalResults.practicalMinimum}/5)`
                                             : ""}
                                     </span>
                                 )}
@@ -405,13 +453,13 @@ export function AssessmentDetailDialog({
                                 <ClipboardCheck className="h-3.5 w-3.5" />
                                 Practical Checklist
                             </h4>
-                            {!isAlreadyEvaluated && (
+                            {(!isFinalizedOrPassed || assessment.status === "NEEDS_REVIEW") && (
                                 <Link
                                     href={`/my-assessments/${assessment.id}`}
                                     onClick={onClose}
                                     className="text-xs font-semibold text-[#194611] hover:underline"
                                 >
-                                    Evaluate Checklist →
+                                    {isAlreadyEvaluated ? "Review & Finalize →" : "Evaluate Checklist →"}
                                 </Link>
                             )}
                         </div>
@@ -560,7 +608,7 @@ export function AssessmentDetailDialog({
                 {/* Footer Actions */}
                 <div className="flex items-center justify-between border-t border-gray-200 bg-gray-50 px-6 py-3.5">
                     <div className="flex items-center gap-4">
-                        {(!isAlreadyEvaluated || assessment.status === "NEEDS_REVIEW") && (
+                        {(!isFinalizedOrPassed || assessment.status === "NEEDS_REVIEW") && (
                             <Link
                                 href={`/my-assessments/${assessment.id}`}
                                 onClick={onClose}
@@ -568,7 +616,9 @@ export function AssessmentDetailDialog({
                             >
                                 {assessment.status === "NEEDS_REVIEW"
                                     ? "Re-Evaluate Assessment →"
-                                    : "Evaluate Assessment →"}
+                                    : isAlreadyEvaluated
+                                      ? "Continue / Finalize Assessment →"
+                                      : "Evaluate Assessment →"}
                             </Link>
                         )}
                     </div>

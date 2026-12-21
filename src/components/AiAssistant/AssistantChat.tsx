@@ -7,6 +7,7 @@ import type { AssistantConversation, AssistantData, AssistantStatus, ChatMessage
 import {
     askClinicalAssistant,
     createAssistantConversation,
+    deleteAssistantConversation,
     getAssistantMessages,
     getAssistantStatus,
     listAssistantConversations,
@@ -142,12 +143,31 @@ export function AssistantChat({ data }: { data: AssistantData }) {
         setError(null);
     };
 
+    const deleteConversation = async (conversationId: number) => {
+        if (busy || !accessToken) return;
+        setPending(true);
+        setError(null);
+        try {
+            await deleteAssistantConversation(conversationId, accessToken);
+            setConversations((prev) => prev.filter((c) => c.id !== conversationId));
+            if (activeConversationId === conversationId) {
+                setActiveConversationId(null);
+                setMessages([]);
+            }
+        } catch (deleteError) {
+            setError(messageFromError(deleteError));
+        } finally {
+            setPending(false);
+        }
+    };
+
     return (
         <div className="mx-auto grid h-[calc(100vh-9rem)] min-h-[560px] max-w-7xl gap-6 lg:grid-cols-[300px_1fr]">
             <AssistantSidebar
                 conversations={conversations}
                 activeConversationId={activeConversationId}
                 onSelect={(conversationId) => void selectConversation(conversationId)}
+                onDelete={(conversationId) => void deleteConversation(conversationId)}
                 disabled={busy || !accessToken}
             />
 

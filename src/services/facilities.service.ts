@@ -248,3 +248,18 @@ export async function updateFacility(
 
   return updated;
 }
+
+/**
+ * DELETE /api/v1/facilities/{id}
+ * Permanently deletes a facility (System Admin only).
+ */
+export async function deleteFacility(id: string | number): Promise<void> {
+  const numericId = Number(id);
+  if (!Number.isInteger(numericId) || numericId < 1) {
+    throw new Error("Facility ID must be a positive integer.");
+  }
+  await apiClient.delete(ENDPOINTS.FACILITIES.DETAIL(numericId));
+  if (typeof window !== "undefined") {
+    localStorage.removeItem(`cbcm_facility_status_${id}`);
+  }
+}

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import Avatar from "@/components/Assignment/Avatar";
+import AssignmentActionsClient from "@/components/Assignment/AssignmentActionsClient";
 import { getAssignmentById } from "@/services/assignments.service";
 import { isAdminRole } from "@/types/navigation";
 
@@ -273,36 +274,10 @@ export default async function AssignmentDetailPage({
                             </span>
                         </div>
 
-                        <div className="mt-5 space-y-3">
-                            {mentees.map((mentee) => (
-                                <div
-                                    key={mentee.id}
-                                    className="flex items-center justify-between rounded-xl border border-gray-100 bg-gray-50/60 p-3.5 transition hover:bg-gray-50"
-                                >
-                                    <div className="flex items-center gap-3 min-w-0">
-                                        <Avatar
-                                            person={mentee}
-                                            className="size-11 text-xs shrink-0 ring-2 ring-emerald-500/10"
-                                        />
-                                        <div className="min-w-0">
-                                            <p className="font-semibold text-sm text-gray-900 truncate">
-                                                {mentee.name}
-                                            </p>
-                                            <p className="text-xs text-gray-500 truncate mt-0.5">
-                                                {mentee.subtitle || "Resident Midwife"}
-                                            </p>
-                                        </div>
-                                    </div>
-
-                                    <div className="shrink-0 text-right">
-                                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 border border-emerald-200">
-                                            <GraduationCap className="size-3" />
-                                            In Training
-                                        </span>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
+                        <AssignmentActionsClient
+                            fallbackAssignmentId={assignment.id}
+                            mentees={mentees}
+                        />
                     </div>
 
                     <div className="mt-6 rounded-xl border border-gray-100 bg-gray-50/70 p-4">

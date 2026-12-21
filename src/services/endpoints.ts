@@ -39,6 +39,8 @@ export const ENDPOINTS = {
     SYNC_CRITERIA: (id: string | number) => `/api/v1/assessments/${id}/sync-criteria`,
     PRACTICAL_CHECKLIST: (id: string | number) => `/api/v1/assessments/${id}/practical-checklist`,
     PRACTICAL_EVALUATION: (id: string | number) => `/api/v1/assessments/${id}/practical-evaluation`,
+    PRACTICAL_RESULT_DETAIL: (id: string | number, resultId: string | number) =>
+      `/api/v1/assessments/${id}/practical-results/${resultId}`,
     CERTIFICATE_ELIGIBILITY: (id: string | number) => `/api/v1/assessments/${id}/certificate-eligibility`,
     PASSING_RULES: "/api/v1/assessment-passing-rules",
     PASSING_RULE: (id: string | number) => `/api/v1/assessment-passing-rules/${id}`,

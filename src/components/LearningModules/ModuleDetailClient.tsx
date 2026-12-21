@@ -40,6 +40,7 @@ import {
 import {
   archivePracticalChecklist,
   createPracticalChecklist,
+  deletePracticalChecklist,
   getPracticalChecklistById,
   getPracticalChecklists,
   publishPracticalChecklist,
@@ -2217,7 +2218,36 @@ export function ModuleDetailClient({
                               {publishingChecklistId === chk.id ? "Publishing..." : "Publish for Mentors"}
                             </Button>
                           )}
-                          {!isArchived && (
+                          {isDraft ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                deletePracticalChecklist(chk.id)
+                                  .then(() => {
+                                    setFeedbackMessage({
+                                      type: "success",
+                                      text: `Draft checklist "${chk.title}" deleted.`,
+                                    });
+                                    refreshModuleChecklists();
+                                  })
+                                  .catch((err: unknown) => {
+                                    setFeedbackMessage({
+                                      type: "error",
+                                      text:
+                                        err instanceof Error
+                                          ? err.message
+                                          : "Failed to delete draft checklist.",
+                                    });
+                                  });
+                              }}
+                              className="h-7 text-[11px] text-red-600 border-red-200 hover:bg-red-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3 mr-1" />
+                              Delete Draft
+                            </Button>
+                          ) : !isArchived ? (
                             <Button
                               type="button"
                               variant="outline"
@@ -2231,7 +2261,7 @@ export function ModuleDetailClient({
                             >
                               Archive
                             </Button>
-                          )}
+                          ) : null}
                         </div>
                       </div>
                     );
@@ -2250,6 +2280,8 @@ export function ModuleDetailClient({
                 <div className="space-y-3">
                   {assignedPracticalAssessments.map(({ assessment, summary, linkedSession }) => {
                     const isEvaluated =
+                      Boolean(assessment.hasSubmittedPractical) ||
+                      assessment.practicalPercentage !== null ||
                       assessment.practicalScore !== null ||
                       assessment.status === "FINALIZED" ||
                       assessment.status === "REVIEWED" ||
@@ -2325,10 +2357,13 @@ export function ModuleDetailClient({
                               <Badge className="bg-emerald-100 text-[#194611] border border-emerald-200 text-xs">
                                 <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
                                 Evaluated
-                                {assessment.practicalScore !== null &&
-                                assessment.practicalScore !== undefined
-                                  ? ` (${Math.round(assessment.practicalScore)}%)`
-                                  : ""}
+                                {assessment.practicalPercentage !== null &&
+                                assessment.practicalPercentage !== undefined
+                                  ? ` (${Math.round(assessment.practicalPercentage)}%)`
+                                  : assessment.practicalScore !== null &&
+                                      assessment.practicalScore !== undefined
+                                    ? ` (${assessment.practicalScore}/5)`
+                                    : ""}
                               </Badge>
                             ) : linkedSession ? (
                               <Badge className="bg-blue-50 text-blue-800 border border-blue-200 text-xs">
@@ -2599,18 +2634,18 @@ export function ModuleDetailClient({
       {/* ---------------------------------------------------- */}
       {isMentor && (
         <Dialog open={isModuleAccessModalOpen} onOpenChange={setIsModuleAccessModalOpen}>
-          <DialogContent className="max-w-lg bg-white p-6 rounded-2xl shadow-xl">
-            <DialogHeader className="pb-3 border-b border-gray-100">
-              <DialogTitle className="text-lg font-bold text-[#194611] flex items-center gap-2">
-                <UserPlus className="w-5 h-5 text-[#194611]" />
-                Assign Module to Mentee
+          <DialogContent className="w-[95vw] max-w-lg sm:max-w-lg bg-white p-0 rounded-2xl shadow-xl overflow-hidden gap-0">
+            <DialogHeader className="px-6 pt-5 pb-4 border-b border-gray-100">
+              <DialogTitle className="text-lg font-bold text-[#194611] flex items-center gap-2 pr-6">
+                <UserPlus className="w-5 h-5 text-[#194611] shrink-0" />
+                <span>Assign Module to Mentee</span>
               </DialogTitle>
-              <DialogDescription className="text-xs text-gray-500">
-                Assign &ldquo;{currentModule.title}&rdquo; to your mentees. They will see the module Pre-Exam first and unlock materials upon submission.
+              <DialogDescription className="text-xs text-gray-500 leading-relaxed">
+                Assign &ldquo;{currentModule.title}&rdquo; to your mentees so they can access its lessons and materials.
               </DialogDescription>
             </DialogHeader>
 
-            <div className="space-y-4 py-2">
+            <div className="px-6 py-4 space-y-3">
               {isLoadingMentees || isLoadingModuleAccess ? (
                 <div className="py-8 text-center text-xs text-gray-500 flex items-center justify-center gap-2">
                   <Loader2 className="w-4 h-4 animate-spin text-[#194611]" />
@@ -2638,7 +2673,7 @@ export function ModuleDetailClient({
                           if (!alreadyGranted) handleToggleAccessMentee(mentee.id);
                         }}
                         className={cn(
-                          "p-3 flex items-center justify-between gap-3 transition select-none",
+                          "px-3.5 py-3 flex items-center justify-between gap-3 transition select-none",
                           alreadyGranted
                             ? "bg-emerald-50/40"
                             : isSelected
@@ -2646,7 +2681,7 @@ export function ModuleDetailClient({
                               : "hover:bg-gray-50 cursor-pointer"
                         )}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex items-center gap-3 min-w-0">
                           <div className="w-8 h-8 rounded-full bg-emerald-100 text-[#194611] flex items-center justify-center text-xs font-bold shrink-0">
                             {mentee.name ? mentee.name.charAt(0).toUpperCase() : "M"}
                           </div>
@@ -2662,7 +2697,7 @@ export function ModuleDetailClient({
                         </div>
 
                         {alreadyGranted ? (
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex items-center gap-1.5 shrink-0">
                             <Badge className="bg-emerald-100 text-[#194611] border-emerald-200 text-[10px] font-semibold">
                               Access Granted
                             </Badge>
@@ -2675,7 +2710,7 @@ export function ModuleDetailClient({
                                 e.stopPropagation();
                                 void handleRevokeModuleAccess(mentee.id);
                               }}
-                              className="h-7 px-2 text-[11px] text-red-600 hover:bg-red-50 hover:text-red-700"
+                              className="h-7 px-2 text-[11px] text-red-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
                             >
                               {isRevoking ? (
                                 <Loader2 className="w-3 h-3 animate-spin" />
@@ -2689,7 +2724,7 @@ export function ModuleDetailClient({
                             type="checkbox"
                             checked={isSelected}
                             onChange={() => {}}
-                            className="size-4 rounded text-[#194611] focus:ring-[#194611] border-gray-300"
+                            className="size-4 shrink-0 rounded text-[#194611] focus:ring-[#194611] border-gray-300 cursor-pointer"
                           />
                         )}
                       </div>
@@ -2699,14 +2734,14 @@ export function ModuleDetailClient({
               )}
             </div>
 
-            <DialogFooter className="pt-3 border-t border-gray-100 flex items-center justify-between">
+            <DialogFooter className="mx-0 mb-0 px-6 py-3.5 border-t border-gray-100 bg-gray-50/70 flex flex-row items-center justify-between sm:justify-between">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => setIsModuleAccessModalOpen(false)}
                 disabled={isSavingModuleAccess}
-                className="text-xs text-gray-600 hover:text-gray-900"
+                className="text-xs text-gray-600 hover:text-gray-900 bg-white cursor-pointer"
               >
                 Close
               </Button>
@@ -2715,7 +2750,7 @@ export function ModuleDetailClient({
                 size="sm"
                 onClick={() => void handleGrantModuleAccess()}
                 disabled={isSavingModuleAccess || selectedAccessMenteeIds.length === 0}
-                className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold gap-1.5 shadow-2xs"
+                className="bg-[#194611] hover:bg-[#13360d] text-white text-xs font-semibold gap-1.5 shadow-2xs cursor-pointer"
               >
                 {isSavingModuleAccess ? (
                   <>
@@ -3622,6 +3657,8 @@ export function ModuleDetailClient({
             {menteeDetailEntry && (() => {
               const { assessment, summary, linkedSession } = menteeDetailEntry;
               const isEvaluated =
+                Boolean(assessment.hasSubmittedPractical) ||
+                assessment.practicalPercentage !== null ||
                 assessment.practicalScore !== null ||
                 assessment.status === "FINALIZED" ||
                 assessment.status === "REVIEWED" ||
@@ -3691,10 +3728,13 @@ export function ModuleDetailClient({
                       {isEvaluated ? (
                         <Badge className="bg-emerald-100 text-[#194611] border border-emerald-200 text-[10px]">
                           Evaluated
-                          {assessment.practicalScore !== null &&
-                          assessment.practicalScore !== undefined
-                            ? ` (${Math.round(assessment.practicalScore)}%)`
-                            : ""}
+                          {assessment.practicalPercentage !== null &&
+                          assessment.practicalPercentage !== undefined
+                            ? ` (${Math.round(assessment.practicalPercentage)}%)`
+                            : assessment.practicalScore !== null &&
+                                assessment.practicalScore !== undefined
+                              ? ` (${assessment.practicalScore}/5)`
+                              : ""}
                         </Badge>
                       ) : linkedSession ? (
                         <Badge className="bg-blue-50 text-blue-800 border border-blue-200 text-[10px]">
@@ -3816,6 +3856,7 @@ export function ModuleDetailClient({
 
                     {/* Scores & Mentor Feedback (shown when evaluated) */}
                     {(isEvaluated ||
+                      assessment.practicalPercentage !== null ||
                       assessment.practicalScore !== null ||
                       assessment.scorePct !== null ||
                       (rawFeedback && !feedbackIsOnlyStructuredTag)) && (
@@ -3825,12 +3866,19 @@ export function ModuleDetailClient({
                           Evaluation Score &amp; Feedback
                         </h4>
                         <div className="flex flex-wrap gap-2">
-                          {assessment.practicalScore !== null &&
+                          {assessment.practicalPercentage !== null &&
+                          assessment.practicalPercentage !== undefined ? (
+                            <Badge className="bg-[#194611] text-white">
+                              Practical Score: {Math.round(assessment.practicalPercentage)}%
+                            </Badge>
+                          ) : (
+                            assessment.practicalScore !== null &&
                             assessment.practicalScore !== undefined && (
                               <Badge className="bg-[#194611] text-white">
                                 Practical Score: {assessment.practicalScore} / 5
                               </Badge>
-                            )}
+                            )
+                          )}
                           {assessment.scorePct !== null &&
                             assessment.scorePct !== undefined && (
                               <Badge variant="outline" className="bg-white text-[#194611] border-emerald-300 font-bold">

@@ -145,6 +145,8 @@ function unwrapList(res: unknown): RawRecord[] {
     asRecord(data).facilities,
     asRecord(data).cycles,
     asRecord(data).contacts,
+    asRecord(data).thematic_areas,
+    asRecord(data).thematicAreas,
     root.items,
     root.assignments,
     root.users,
@@ -153,6 +155,8 @@ function unwrapList(res: unknown): RawRecord[] {
     root.facilities,
     root.cycles,
     root.contacts,
+    root.thematic_areas,
+    root.thematicAreas,
   ];
 
   for (const candidate of candidates) {
@@ -326,6 +330,7 @@ export async function getMyMentorData(): Promise<MyMentorPageData> {
     contactsResult,
     facilitiesResult,
     cyclesResult,
+    thematicAreasResult,
   ] = await Promise.allSettled([
     apiClient.get<unknown>(ENDPOINTS.ASSIGNMENTS.MENTEE_ASSIGNMENTS(menteeId)),
     apiClient.get<unknown>(`${ENDPOINTS.ASSIGNMENTS.BASE}?limit=100`),
@@ -335,6 +340,7 @@ export async function getMyMentorData(): Promise<MyMentorPageData> {
     apiClient.get<unknown>(ENDPOINTS.MESSAGES.CONTACTS),
     apiClient.get<unknown>(`${ENDPOINTS.FACILITIES.BASE}?limit=100`),
     apiClient.get<unknown>(`${ENDPOINTS.CYCLES.BASE}?limit=50`),
+    apiClient.get<unknown>(`${ENDPOINTS.THEMATIC_AREAS.BASE}?limit=100`),
   ]);
 
   // Build mentor directory lookup (many roles allow GET /users?role=mentor even if /users/:id is restricted)
@@ -360,6 +366,17 @@ export async function getMyMentorData(): Promise<MyMentorPageData> {
     for (const c of unwrapList(cyclesResult.value)) {
       const cId = asString(c.id);
       if (cId) cycleLookup.set(cId, c);
+    }
+  }
+
+  const thematicAreaLookup = new Map<string, string>();
+  if (thematicAreasResult.status === "fulfilled") {
+    for (const ta of unwrapList(thematicAreasResult.value)) {
+      const taId = asString(ta.id);
+      const taCode = asString(ta.code);
+      const taName = firstNonEmpty(asString(ta.name), asString(ta.title));
+      if (taId && taName) thematicAreaLookup.set(taId, taName);
+      if (taCode && taName) thematicAreaLookup.set(taCode.toLowerCase(), taName);
     }
   }
 
@@ -613,6 +630,39 @@ export async function getMyMentorData(): Promise<MyMentorPageData> {
       facility: facilityInfo,
     };
 
+    const assignmentThematicAreaObj = asRecord(a.thematic_area ?? a.thematicArea);
+    const cycleThematicAreaObj = asRecord(mergedCycle.thematic_area ?? mergedCycle.thematicArea);
+    const thematicAreaId = firstNonEmpty(
+      asString(a.thematic_area_id ?? a.thematicAreaId),
+      asString(assignmentThematicAreaObj.id),
+      asString(mergedCycle.thematic_area_id ?? mergedCycle.thematicAreaId),
+      asString(cycleThematicAreaObj.id),
+    );
+    const cycleThematicAreasArr = Array.isArray(mergedCycle.thematic_areas)
+      ? mergedCycle.thematic_areas
+          .map((item) => {
+            const rec = asRecord(item);
+            return firstNonEmpty(
+              asString(rec.name),
+              asString(rec.title),
+              asString(rec.id) ? thematicAreaLookup.get(asString(rec.id)!) ?? null : null,
+            );
+          })
+          .filter((val): val is string => Boolean(val))
+      : [];
+
+    const resolvedThematicDomain = firstNonEmpty(
+      asString(a.thematic_area_name ?? a.thematicAreaName),
+      asString(a.thematic_area_title ?? a.thematicAreaTitle),
+      asString(a.thematic_domain ?? a.thematicDomain),
+      asString(assignmentThematicAreaObj.name ?? assignmentThematicAreaObj.title),
+      asString(a.thematic_area ?? a.thematicArea),
+      thematicAreaId ? thematicAreaLookup.get(thematicAreaId) ?? null : null,
+      asString(cycleThematicAreaObj.name ?? cycleThematicAreaObj.title),
+      cycleThematicAreasArr.length > 0 ? cycleThematicAreasArr.join(", ") : null,
+      mentorProfile.specialty,
+    );
+
     return {
       id: asString(a.id) || `assignment-${mentorId}`,
       status: (asString(a.status) || "active").toLowerCase(),
@@ -624,12 +674,7 @@ export async function getMyMentorData(): Promise<MyMentorPageData> {
         asString(a.matching_reason ?? a.matchingReason),
         asString(a.notes),
       ),
-      thematicDomain: firstNonEmpty(
-        asString(a.thematic_domain ?? a.thematicDomain),
-        asString(asRecord(a.thematic_area ?? a.thematicArea).name),
-        asString(a.thematic_area ?? a.thematicArea),
-        mentorProfile.specialty,
-      ),
+      thematicDomain: resolvedThematicDomain,
       cycle,
       mentor: mentorProfile,
     };

@@ -9,7 +9,6 @@ export const superAdminNavLinks: NavItem[] = [
   { name: "Thematic Areas", href: "/thematic-areas", icon: "thematic" },
   { name: "Learning Materials", href: "/learning/modules", icon: "learning" },
   { name: "Passing Rules", href: "/assessment-passing-rules", icon: "passing-rules" },
-  { name: "Certificates", href: "/certificates", icon: "certificates" },
   { name: "Reports", href: "/reports", icon: "reports" },
   { name: "Settings", href: "/settings", icon: "settings" },
 ];
@@ -20,7 +19,6 @@ export const adminNavLinks: NavItem[] = [
   { name: "Mentees", href: "/mentees", icon: "mentee" },
   { name: "Assignments", href: "/assignments", icon: "assignments" },
   { name: "Cycles", href: "/cycles", icon: "cycles" },
-  { name: "Certificates", href: "/certificates", icon: "certificates" },
   { name: "Reports", href: "/reports", icon: "reports" },
   { name: "Settings", href: "/settings", icon: "settings" },
 ];
@@ -30,7 +28,6 @@ export const mentorNavLinks: NavItem[] = [
   { name: "Mentees", href: "/my-mentees", icon: "mentee" },
   { name: "Learning Materials", href: "/learning/modules", icon: "learning" },
   { name: "Assessments", href: "/my-assessments", icon: "assessments" },
-  { name: "Certificates", href: "/certificates", icon: "certificates" },
   { name: "Clinical Assistant", href: "/ai-assistant", icon: "assistant" },
   { name: "Sessions", href: "/sessions", icon: "sessions" },
   { name: "Settings", href: "/settings", icon: "settings" },
@@ -38,7 +35,7 @@ export const mentorNavLinks: NavItem[] = [
 
 export const menteeNavLinks: NavItem[] = [
   { name: "Dashboard", href: "/dashboard", icon: "dashboard" },
-  { name: "My Mentor", href: "/my-mentor", icon: "mentor" },
+  { name: "Mentors", href: "/my-mentor", icon: "mentor" },
   { name: "Progress", href: "/progress", icon: "progress" },
   { name: "Learning Materials", href: "/learning/modules", icon: "learning" },
   { name: "Certificates", href: "/certificates", icon: "certificates" },

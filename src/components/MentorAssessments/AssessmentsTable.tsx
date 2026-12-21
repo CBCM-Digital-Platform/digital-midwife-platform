@@ -15,7 +15,10 @@ import {
 import { cn } from "@/lib/utils";
 import type { ClinicalSession } from "@/types/clinical-session";
 import type { MentorAssessment } from "@/types/mentor-assessment";
-import { parseAssessmentSummary } from "@/services/mentor-assessments.service";
+import {
+    isAssessmentEvaluatedOrSubmitted,
+    parseAssessmentSummary,
+} from "@/services/mentor-assessments.service";
 import { MenteeAvatar } from "@/components/MyMentees/MenteeParts";
 
 export type SortKey = "name" | "date" | "type";
@@ -32,17 +35,26 @@ function formatShortDate(iso?: string): string {
 }
 
 function StatusBadge({ a }: { a: MentorAssessment }) {
-    const hasPracticalResult =
+    const hasPracticalScore =
         a.practicalScore !== null &&
         a.practicalScore !== undefined &&
         Number(a.practicalScore) > 0;
+    const hasPracticalPct =
+        a.practicalPercentage !== null && a.practicalPercentage !== undefined;
+    const hasPracticalResult =
+        Boolean(a.hasSubmittedPractical) || hasPracticalScore || hasPracticalPct;
 
     if (["PENDING", "DRAFT", "IN_REVIEW"].includes(a.status)) {
         if (hasPracticalResult) {
+            const labelSuffix = hasPracticalPct
+                ? ` (${Math.round(Number(a.practicalPercentage))}%)`
+                : hasPracticalScore
+                  ? ` (${a.practicalScore}/5)`
+                  : "";
             return (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-semibold text-[#194611]">
-                    <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                    Evaluated ({a.practicalScore}/5)
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
+                    <Clock className="h-3 w-3 text-amber-600" />
+                    Draft · Checklist Saved{labelSuffix}
                 </span>
             );
         }
@@ -216,12 +228,7 @@ export function AssessmentsTable({
                         rows.map((a) => {
                             const summary = parseAssessmentSummary(a);
                             const linkedSession = sessionByAssessmentId[a.id] ?? null;
-                            const hasPracticalResult =
-                                a.practicalScore !== null &&
-                                a.practicalScore !== undefined &&
-                                Number(a.practicalScore) > 0;
-                            const isFinalizedOrPassed = ["PASS", "FINALIZED", "REVIEWED"].includes(a.status);
-                            const isEvaluated = hasPracticalResult || isFinalizedOrPassed;
+                            const isEvaluated = isAssessmentEvaluatedOrSubmitted(a);
                             const isNeedsReview = a.status === "NEEDS_REVIEW";
                             const canScheduleSession =
                                 !linkedSession && !isEvaluated && !isNeedsReview;

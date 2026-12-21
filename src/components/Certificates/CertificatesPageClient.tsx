@@ -1,68 +1,85 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Award, CheckCircle2, Layers, Plus, Search, ShieldCheck, X, XCircle } from "lucide-react";
+import Link from "next/link";
+import {
+  Award,
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  Layers,
+  Search,
+  ShieldCheck,
+  X,
+  XCircle,
+} from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import {
-  revokeCertificate,
-  type CertificateRecord,
-} from "@/services/certificates.service";
+import type { CertificateRecord } from "@/services/certificates.service";
 import { CertificateCard } from "./CertificateCard";
-import { CertificateTable } from "./CertificateTable";
-import { IssueCertificateForm, type CertificateSelectOption } from "./IssueCertificateForm";
+import type { CertificateSelectOption } from "./IssueCertificateForm";
+
+export interface MenteeCourseCertificateStatus {
+  thematicAreaId: number;
+  thematicAreaName: string;
+  assessmentId: number;
+  assessmentStatus: string;
+  eligibleForCertificate: boolean;
+  eligibilityStatus: string;
+  noActivePassingRule: boolean;
+  reason: string | null;
+  unmetRequirements: string[];
+  postTestScore: number | null;
+  postTestMinimum: number | null;
+  postTestStatus: string;
+  practicalPercentage: number | null;
+  practicalMinimum: number | null;
+  practicalStatus: string;
+}
 
 interface CertificatesPageClientProps {
   initialCertificates: CertificateRecord[];
-  role: string;
-  mentees: CertificateSelectOption[];
-  cycles: CertificateSelectOption[];
+  courseStatuses: MenteeCourseCertificateStatus[];
   thematicAreas: CertificateSelectOption[];
   initialThematicAreaId?: string;
-  initialMenteeId?: string;
   loadError?: string | null;
 }
 
 export function CertificatesPageClient({
   initialCertificates,
-  role,
-  mentees,
-  cycles,
+  courseStatuses,
   thematicAreas,
   initialThematicAreaId,
-  initialMenteeId,
   loadError = null,
 }: CertificatesPageClientProps) {
-  const normalizedRole = role.toLowerCase().replace(/[-_\s]/g, "");
-  const isMentee = normalizedRole === "mentee";
-  const isAdminScope = normalizedRole.includes("admin");
-
-  const [certificates, setCertificates] =
-    useState<CertificateRecord[]>(initialCertificates);
   const [selectedAreaId, setSelectedAreaId] = useState<string>(
     initialThematicAreaId || "ALL"
   );
   const [statusFilter, setStatusFilter] = useState<"all" | "issued" | "revoked">("all");
   const [search, setSearch] = useState("");
-  const [showIssueModal, setShowIssueModal] = useState(
-    Boolean(initialMenteeId && !isMentee)
-  );
-  const [revokingId, setRevokingId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(loadError);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const areaNameMap = useMemo(
     () => new Map(thematicAreas.map((a) => [a.id, a.label])),
     [thematicAreas]
   );
 
+  const issuedAreaIds = useMemo(
+    () =>
+      new Set(
+        initialCertificates
+          .filter((c) => c.status === "issued")
+          .map((c) => c.thematic_area_id)
+      ),
+    [initialCertificates]
+  );
+
   const filteredCertificates = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return certificates.filter((c) => {
+    return initialCertificates.filter((c) => {
       if (selectedAreaId !== "ALL" && String(c.thematic_area_id) !== selectedAreaId) {
         return false;
       }
@@ -78,19 +95,46 @@ export function CertificatesPageClient({
         (c.cycle?.name ?? "").toLowerCase().includes(q)
       );
     });
-  }, [certificates, selectedAreaId, statusFilter, search, areaNameMap]);
+  }, [initialCertificates, selectedAreaId, statusFilter, search, areaNameMap]);
+
+  const pendingCourses = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return courseStatuses.filter((cs) => {
+      if (issuedAreaIds.has(cs.thematicAreaId)) return false;
+      if (selectedAreaId !== "ALL" && String(cs.thematicAreaId) !== selectedAreaId) {
+        return false;
+      }
+      if (statusFilter === "issued" || statusFilter === "revoked") return false;
+      if (!q) return true;
+      return cs.thematicAreaName.toLowerCase().includes(q);
+    });
+  }, [courseStatuses, issuedAreaIds, selectedAreaId, statusFilter, search]);
 
   const counts = useMemo(() => {
-    const issued = certificates.filter((c) => c.status === "issued").length;
-    const revoked = certificates.filter((c) => c.status === "revoked").length;
+    const issued = initialCertificates.filter((c) => c.status === "issued").length;
+    const revoked = initialCertificates.filter((c) => c.status === "revoked").length;
     const coveredAreas = new Set(
-      certificates.filter((c) => c.status === "issued").map((c) => c.thematic_area_id)
+      initialCertificates
+        .filter((c) => c.status === "issued")
+        .map((c) => c.thematic_area_id)
     ).size;
-    return { total: certificates.length, issued, revoked, coveredAreas };
-  }, [certificates]);
+    const inProgress = courseStatuses.filter(
+      (cs) => !issuedAreaIds.has(cs.thematicAreaId)
+    ).length;
+    return {
+      total: initialCertificates.length,
+      issued,
+      revoked,
+      coveredAreas,
+      inProgress,
+    };
+  }, [initialCertificates, courseStatuses, issuedAreaIds]);
 
   const groupedByThematicArea = useMemo(() => {
-    const map = new Map<number, { areaId: number; areaName: string; items: CertificateRecord[] }>();
+    const map = new Map<
+      number,
+      { areaId: number; areaName: string; items: CertificateRecord[] }
+    >();
     for (const cert of filteredCertificates) {
       const aId = cert.thematic_area_id;
       const name =
@@ -107,47 +151,12 @@ export function CertificatesPageClient({
     return Array.from(map.values());
   }, [filteredCertificates, areaNameMap]);
 
-  const handleRevoke = async (cert: CertificateRecord) => {
-    setRevokingId(cert.id);
-    setActionError(null);
-    try {
-      await revokeCertificate(cert.id);
-      setCertificates((prev) =>
-        prev.map((c) => (c.id === cert.id ? { ...c, status: "revoked" } : c))
-      );
-      setToastMsg(`Certificate #${cert.id} revoked.`);
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Failed to revoke certificate."
-      );
-    } finally {
-      setRevokingId(null);
-    }
-  };
-
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <PageHeader
-          title="Certificates"
-          description={
-            isMentee
-              ? "View and download your earned competency certificates across each thematic area."
-              : "Check certificate eligibility, issue thematic-area completion certificates, and manage issued credentials."
-          }
-        />
-
-        {!isMentee && (
-          <Button
-            type="button"
-            onClick={() => setShowIssueModal((v) => !v)}
-            className="bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold h-10 px-4 rounded-xl cursor-pointer shrink-0"
-          >
-            <Plus className="w-4 h-4 mr-1.5" />
-            {showIssueModal ? "Close Issue Panel" : "Check Eligibility & Issue"}
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        title="My Certificates"
+        description="View your course completion certificates and live eligibility status across your thematic areas."
+      />
 
       {actionError && (
         <div
@@ -165,36 +174,12 @@ export function CertificatesPageClient({
         </div>
       )}
 
-      {toastMsg && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-[#194611] flex items-center justify-between gap-2">
-          <span className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            {toastMsg}
-          </span>
-          <button
-            type="button"
-            onClick={() => setToastMsg(null)}
-            className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
       {/* Summary Metric Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-        <div className="p-4 rounded-xl border border-gray-200 bg-white shadow-2xs">
-          <div className="flex items-center gap-2 text-xs font-semibold text-gray-500">
-            <Award className="h-4 w-4 text-[#194611]" />
-            <span>Total Certificates</span>
-          </div>
-          <p className="mt-2 text-2xl font-bold text-gray-900">{counts.total}</p>
-        </div>
-
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         <div className="p-4 rounded-xl border border-gray-200 bg-white shadow-2xs">
           <div className="flex items-center gap-2 text-xs font-semibold text-gray-500">
             <ShieldCheck className="h-4 w-4 text-emerald-600" />
-            <span>Active Issued</span>
+            <span>Earned Certificates</span>
           </div>
           <p className="mt-2 text-2xl font-bold text-[#194611]">{counts.issued}</p>
         </div>
@@ -202,54 +187,19 @@ export function CertificatesPageClient({
         <div className="p-4 rounded-xl border border-gray-200 bg-white shadow-2xs">
           <div className="flex items-center gap-2 text-xs font-semibold text-gray-500">
             <Layers className="h-4 w-4 text-blue-600" />
-            <span>Thematic Areas</span>
+            <span>Courses Certified</span>
           </div>
           <p className="mt-2 text-2xl font-bold text-gray-900">{counts.coveredAreas}</p>
         </div>
 
         <div className="p-4 rounded-xl border border-gray-200 bg-white shadow-2xs">
           <div className="flex items-center gap-2 text-xs font-semibold text-gray-500">
-            <XCircle className="h-4 w-4 text-rose-500" />
-            <span>Revoked</span>
+            <Clock className="h-4 w-4 text-amber-600" />
+            <span>Courses In Progress</span>
           </div>
-          <p className="mt-2 text-2xl font-bold text-rose-700">{counts.revoked}</p>
+          <p className="mt-2 text-2xl font-bold text-gray-900">{counts.inProgress}</p>
         </div>
       </div>
-
-      {/* Issue & Eligibility Panel */}
-      {showIssueModal && !isMentee && (
-        <Card className="border-emerald-200 bg-white rounded-2xl shadow-xs">
-          <CardHeader className="px-5 py-4 border-b border-gray-100">
-            <CardTitle className="text-base font-bold text-[#194611]">
-              Verify Eligibility &amp; Issue Certificate
-            </CardTitle>
-            <CardDescription className="text-xs text-gray-600">
-              Select a mentee, cycle, and thematic area to check passing rule eligibility and issue a PDF certificate.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="p-5">
-            <IssueCertificateForm
-              mentees={mentees}
-              cycles={cycles}
-              thematicAreas={thematicAreas}
-              initialThematicAreaId={
-                initialThematicAreaId ? Number(initialThematicAreaId) : undefined
-              }
-              fixedThematicAreaId={undefined}
-              initialMenteeId={initialMenteeId ? Number(initialMenteeId) : undefined}
-              onIssued={(created) => {
-                setCertificates((prev) => [
-                  created,
-                  ...prev.filter((c) => c.id !== created.id),
-                ]);
-                setToastMsg(
-                  `Issued certificate #${created.id} for ${created.mentee_name_snapshot}.`
-                );
-              }}
-            />
-          </CardContent>
-        </Card>
-      )}
 
       {/* Filter Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -268,18 +218,20 @@ export function CertificatesPageClient({
             ))}
           </select>
 
-          <select
-            value={statusFilter}
-            onChange={(e) =>
-              setStatusFilter(e.target.value as "all" | "issued" | "revoked")
-            }
-            aria-label="Filter by status"
-            className="h-9 rounded-lg border border-gray-200 bg-white px-3 text-xs font-medium text-gray-700"
-          >
-            <option value="all">All Statuses</option>
-            <option value="issued">Issued</option>
-            <option value="revoked">Revoked</option>
-          </select>
+          {counts.revoked > 0 && (
+            <select
+              value={statusFilter}
+              onChange={(e) =>
+                setStatusFilter(e.target.value as "all" | "issued" | "revoked")
+              }
+              aria-label="Filter by status"
+              className="h-9 rounded-lg border border-gray-200 bg-white px-3 text-xs font-medium text-gray-700"
+            >
+              <option value="all">All Statuses</option>
+              <option value="issued">Issued</option>
+              <option value="revoked">Revoked</option>
+            </select>
+          )}
         </div>
 
         <div className="relative w-full sm:w-64">
@@ -287,34 +239,14 @@ export function CertificatesPageClient({
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search mentee, course, cycle..."
+            placeholder="Search course or cycle..."
             className="pl-8 h-9 text-xs bg-white border-gray-200"
           />
         </div>
       </div>
 
-      {/* Thematic-Area Grouped Certificates */}
-      {groupedByThematicArea.length === 0 ? (
-        <Card className="border-dashed border-gray-300 bg-white rounded-2xl">
-          <CardContent className="py-14 text-center space-y-2">
-            <Award className="w-10 h-10 text-gray-300 mx-auto" />
-            <p className="text-sm font-semibold text-gray-800">
-              {certificates.length === 0
-                ? isMentee
-                  ? "No Certificates Earned Yet"
-                  : "No Certificates Issued Yet"
-                : "No Certificates Match Your Filters"}
-            </p>
-            <p className="text-xs text-gray-500 max-w-md mx-auto">
-              {certificates.length === 0
-                ? isMentee
-                  ? "Complete your course Post-Exams and Practical Assessments to become eligible for your thematic-area certificates."
-                  : "Once mentees pass both Post-Test and Practical requirements, check eligibility and issue certificates above or inside each Thematic Area."
-                : "Try selecting another thematic area or clearing the search filter."}
-            </p>
-          </CardContent>
-        </Card>
-      ) : isMentee ? (
+      {/* Issued Certificates Grouped by Thematic Area */}
+      {groupedByThematicArea.length > 0 && (
         <div className="space-y-5">
           {groupedByThematicArea.map((group) => (
             <div key={group.areaId} className="space-y-3">
@@ -338,38 +270,132 @@ export function CertificatesPageClient({
             </div>
           ))}
         </div>
-      ) : (
-        <div className="space-y-5">
-          {groupedByThematicArea.map((group) => (
-            <Card
-              key={group.areaId}
-              className="border-gray-200 bg-white rounded-2xl shadow-2xs overflow-hidden"
-            >
-              <CardHeader className="px-5 py-3.5 border-b border-gray-100 bg-gray-50/60 flex flex-row items-center justify-between gap-2 space-y-0">
-                <div className="flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-[#194611]" />
-                  <CardTitle className="text-sm font-bold text-gray-900">
-                    {group.areaName}
-                  </CardTitle>
-                </div>
-                <Badge
-                  variant="outline"
-                  className={cn("bg-white text-[10px] font-semibold")}
+      )}
+
+      {/* Live Course Eligibility & Completion Status for Pending Courses */}
+      {pendingCourses.length > 0 && (
+        <div className="space-y-3">
+          <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2">
+            <BookOpen className="w-4 h-4 text-[#194611]" />
+            Course Certificate Status
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {pendingCourses.map((cs) => {
+              const isEligible = cs.eligibleForCertificate;
+              const isNotEligible =
+                !isEligible &&
+                (cs.eligibilityStatus === "not_eligible" || cs.noActivePassingRule);
+              return (
+                <Card
+                  key={cs.thematicAreaId}
+                  className="border-gray-200 bg-white rounded-2xl shadow-2xs"
                 >
-                  {group.items.length} certificate{group.items.length === 1 ? "" : "s"}
-                </Badge>
-              </CardHeader>
-              <CertificateTable
-                certificates={group.items}
-                hideThematicAreaColumn
-                canRevoke={isAdminScope}
-                revokingId={revokingId}
-                onRevoke={(cert) => void handleRevoke(cert)}
-                onError={(msg) => setActionError(msg)}
-              />
-            </Card>
-          ))}
+                  <CardHeader className="px-5 py-3.5 border-b border-gray-100 flex flex-row items-center justify-between gap-2 space-y-0">
+                    <CardTitle className="text-sm font-bold text-gray-900 truncate">
+                      {cs.thematicAreaName}
+                    </CardTitle>
+                    <Badge
+                      className={cn(
+                        "text-[10px] font-semibold shrink-0",
+                        isEligible
+                          ? "bg-emerald-100 text-[#194611] border border-emerald-200"
+                          : isNotEligible
+                            ? "bg-rose-100 text-rose-800 border border-rose-200"
+                            : "bg-amber-50 text-amber-800 border border-amber-200"
+                      )}
+                    >
+                      {isEligible ? (
+                        <>
+                          <CheckCircle2 className="w-3 h-3 mr-1" />
+                          Eligible
+                        </>
+                      ) : isNotEligible ? (
+                        <>
+                          <XCircle className="w-3 h-3 mr-1" />
+                          {cs.noActivePassingRule ? "No Passing Rule" : "Not Eligible"}
+                        </>
+                      ) : (
+                        <>
+                          <Clock className="w-3 h-3 mr-1" />
+                          In Progress
+                        </>
+                      )}
+                    </Badge>
+                  </CardHeader>
+                  <CardContent className="p-4 space-y-3 text-xs">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="rounded-lg border border-gray-100 bg-gray-50/70 p-2.5">
+                        <p className="text-[10px] font-semibold uppercase text-gray-500">
+                          Post-Test
+                        </p>
+                        <p className="mt-0.5 text-sm font-bold text-gray-900">
+                          {cs.postTestScore !== null
+                            ? `${Math.round(cs.postTestScore)}%`
+                            : "Pending"}
+                        </p>
+                        {cs.postTestMinimum !== null && (
+                          <p className="text-[10px] text-gray-500">
+                            Pass ≥ {cs.postTestMinimum}% · {cs.postTestStatus}
+                          </p>
+                        )}
+                      </div>
+                      <div className="rounded-lg border border-gray-100 bg-gray-50/70 p-2.5">
+                        <p className="text-[10px] font-semibold uppercase text-gray-500">
+                          Practical
+                        </p>
+                        <p className="mt-0.5 text-sm font-bold text-gray-900">
+                          {cs.practicalPercentage !== null
+                            ? `${Math.round(cs.practicalPercentage)}%`
+                            : "Pending"}
+                        </p>
+                        {cs.practicalMinimum !== null && (
+                          <p className="text-[10px] text-gray-500">
+                            Pass ≥ {cs.practicalMinimum * 20}% · {cs.practicalStatus}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {(cs.unmetRequirements.length > 0 || cs.reason) && (
+                      <p className="text-[11px] text-gray-600 leading-relaxed">
+                        {cs.unmetRequirements.length > 0
+                          ? cs.unmetRequirements.join(" · ")
+                          : cs.reason}
+                      </p>
+                    )}
+
+                    <div className="pt-1 flex justify-end">
+                      <Link
+                        href="/learning/modules"
+                        className="text-[11px] font-semibold text-[#194611] hover:underline"
+                      >
+                        Go to Course Materials →
+                      </Link>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
         </div>
+      )}
+
+      {groupedByThematicArea.length === 0 && pendingCourses.length === 0 && (
+        <Card className="border-dashed border-gray-300 bg-white rounded-2xl">
+          <CardContent className="py-14 text-center space-y-2">
+            <Award className="w-10 h-10 text-gray-300 mx-auto" />
+            <p className="text-sm font-semibold text-gray-800">
+              {initialCertificates.length === 0 && courseStatuses.length === 0
+                ? "No Certificates Earned Yet"
+                : "No Certificates Match Your Filters"}
+            </p>
+            <p className="text-xs text-gray-500 max-w-md mx-auto">
+              {initialCertificates.length === 0 && courseStatuses.length === 0
+                ? "Complete your course modules, Post-Exam, and Practical Assessments. Once your mentor finalizes a passing assessment, your certificate will appear here automatically."
+                : "Try selecting another thematic area or clearing the search filter."}
+            </p>
+          </CardContent>
+        </Card>
       )}
     </div>
   );

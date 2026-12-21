@@ -477,6 +477,18 @@ export async function updatePracticalChecklist(
 }
 
 /**
+ * DELETE /api/v1/practical-checklists/{id}
+ * Permanently deletes a draft practical checklist and its items (System Admin only).
+ */
+export async function deletePracticalChecklist(id: string | number): Promise<void> {
+  const numericId = Number(id);
+  if (!Number.isInteger(numericId) || numericId < 1) {
+    throw new Error("A valid practical checklist ID is required.");
+  }
+  await apiClient.delete(ENDPOINTS.PRACTICAL_CHECKLISTS.DETAIL(numericId));
+}
+
+/**
  * GET /api/v1/practical-checklists
  * Lists practical checklists filtered optionally by thematic area, module, procedure, or status.
  */
@@ -581,6 +593,7 @@ export async function getAssessmentPracticalChecklists(
       mergedMap.set(chk.id, {
         ...existing,
         ...chk,
+        module_id: chk.module_id ?? existing.module_id ?? null,
         items: chk.items.length > 0 ? chk.items : existing.items,
         evaluation: chk.evaluation ?? existing.evaluation ?? null,
       });
@@ -593,12 +606,14 @@ export async function getAssessmentPracticalChecklists(
 
   const enriched = await Promise.all(
     checklists.map(async (chk) => {
-      if (chk.items.length > 0) return chk;
+      if (chk.items.length > 0 && chk.module_id) return chk;
       try {
         const detailed = await getPracticalChecklistById(chk.id);
         return {
           ...chk,
           ...detailed,
+          module_id: detailed.module_id ?? chk.module_id ?? null,
+          items: chk.items.length > 0 ? chk.items : detailed.items,
           evaluation: chk.evaluation ?? detailed.evaluation ?? null,
         };
       } catch {
@@ -679,7 +694,7 @@ export function selectPracticalChecklistsForAssessment(
     return { scoped: [withEval[0]], preferred: withEval[0] };
   }
 
-  // 4. Procedure / topic fallback (keep all matching so mentor can switch if multiple share topic)
+  // 4. Procedure / topic fallback
   const byProc = list.filter(
     (c) =>
       c.procedure &&
@@ -696,7 +711,7 @@ export function selectPracticalChecklistsForAssessment(
   }
 
   const preferred =
-    withEval[0] ?? list[0];
+    list.find((c) => !c.evaluation?.submitted_at) ?? withEval[0] ?? list[0];
   return { scoped: list, preferred };
 }
 

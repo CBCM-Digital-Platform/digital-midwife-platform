@@ -189,10 +189,15 @@ export function normalizeLearningModule(
       raw.orderIndex ??
       raw.order_index ??
       raw.orderNumber ??
+      raw.order_number ??
       raw.sort_order ??
       raw.moduleNumber ??
       raw.module_number ??
+      module.orderNumber ??
       module.order_number ??
+      module.order ??
+      module.orderIndex ??
+      module.order_index ??
       1,
     contentsCount: raw.contents_count ?? (contents ? contents.length : undefined),
     contents,
@@ -640,11 +645,27 @@ async function hydrateMissingModuleThematicAreas(
   );
 
   const seenIds = new Set<string>();
-  return hydrated.filter((m) => {
+  const deduped = hydrated.filter((m) => {
     const key = String(m.id ?? "");
     if (!key || seenIds.has(key)) return false;
     seenIds.add(key);
     return true;
+  });
+
+  return deduped.sort((a, b) => {
+    const orderDiff = Number(a.order ?? 0) - Number(b.order ?? 0);
+    if (orderDiff !== 0) return orderDiff;
+    const idA = Number(a.id);
+    const idB = Number(b.id);
+    if (Number.isFinite(idA) && Number.isFinite(idB) && idA !== idB) {
+      return idA - idB;
+    }
+    const timeA = new Date(a.createdAt || 0).getTime();
+    const timeB = new Date(b.createdAt || 0).getTime();
+    if (Number.isFinite(timeA) && Number.isFinite(timeB) && timeA !== timeB) {
+      return timeA - timeB;
+    }
+    return a.title.localeCompare(b.title, undefined, { numeric: true });
   });
 }
 

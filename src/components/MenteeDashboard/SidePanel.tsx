@@ -136,7 +136,7 @@ export function SidePanel({
             href="/my-mentor"
             className="mt-2 inline-block text-xs font-semibold text-[#194611] hover:underline"
           >
-            View My Mentor ›
+            View Mentors ›
           </Link>
         </div>
       </section>

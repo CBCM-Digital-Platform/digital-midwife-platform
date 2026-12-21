@@ -123,7 +123,7 @@ export function CertificateCard({
           </div>
 
           <div className="flex items-center gap-1.5">
-            {certificate.pdf_url && !isRevoked && (
+            {!isRevoked && (
               <Button
                 type="button"
                 size="sm"
