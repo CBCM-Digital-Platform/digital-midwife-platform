@@ -16,11 +16,7 @@ import {
     MoveRight,
     X,
     Phone,
-    Mail,
-    UserCheck,
     CheckCircle2,
-    SlidersHorizontal,
-    Plus,
 } from "lucide-react";
 import type { FacilityCardItem, FacilityOverviewStats, AvailableMenteeOption } from "@/types/facility-overview";
 import { assignMenteeToFacility } from "@/services/facility-overview.service";
@@ -43,21 +39,14 @@ export function FacilitiesOverviewView({
     const [selectedFacility, setSelectedFacility] = useState<FacilityCardItem | null>(null);
     const [assignTargetFacility, setAssignTargetFacility] = useState<FacilityCardItem | null>(null);
     const [selectedMenteeId, setSelectedMenteeId] = useState<string>(
-        availableMentees[0]?.id || "101"
+        availableMentees[0]?.id || ""
     );
     const [selectedDepartment, setSelectedDepartment] = useState("Labor & Delivery");
     const [feedback, setFeedback] = useState<string | null>(null);
     const [isAssigning, setIsAssigning] = useState(false);
 
     const menteeOptions = useMemo(() => {
-        if (availableMentees.length > 0) return availableMentees;
-        return [
-            { id: "101", name: "Bilen Alemu", title: "Year 2 Resident", code: "M-8492" },
-            { id: "102", name: "Sara Abebe", title: "Year 1 Resident", code: "M-9103" },
-            { id: "103", name: "Maritu Taye", title: "Year 3 Resident", code: "M-7321" },
-            { id: "104", name: "Hanan Kedir", title: "Staff Midwife", code: "M-2337" },
-            { id: "105", name: "Eden Bekele", title: "Year 2 Resident", code: "M-2674" },
-        ];
+        return availableMentees;
     }, [availableMentees]);
 
     const filteredFacilities = useMemo(() => {
@@ -289,16 +278,17 @@ export function FacilitiesOverviewView({
 
                                 {/* CARD BODY */}
                                 <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
-                                    {/* DISTRICT & DISTANCE */}
-                                    <div className="flex items-center justify-between text-xs text-gray-600 font-medium">
-                                        <div className="flex items-center gap-1.5">
+                                    {/* LOCATION & LEVEL */}
+                                    <div className="flex items-center justify-between gap-2 text-xs text-gray-600 font-medium">
+                                        <div className="flex items-center gap-1.5 min-w-0">
                                             <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                                            <span>{facility.district}</span>
+                                            <span className="truncate">{facility.district}</span>
                                         </div>
-                                        <div className="flex items-center gap-1.5 font-bold text-gray-800">
-                                            <Car className="h-3.5 w-3.5 text-gray-500 shrink-0" />
-                                            <span>{facility.distance}</span>
-                                        </div>
+                                        {facility.level && (
+                                            <span className="shrink-0 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#194611] capitalize">
+                                                {facility.level}
+                                            </span>
+                                        )}
                                     </div>
 
                                     {/* MENTEES & COMPLIANCE METRICS */}
@@ -374,10 +364,10 @@ export function FacilitiesOverviewView({
                             <thead className="border-b border-gray-200 bg-gray-50/75 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
                                 <tr>
                                     <th className="px-6 py-3.5">Facility Name</th>
-                                    <th className="px-6 py-3.5">District & Travel</th>
-                                    <th className="px-6 py-3.5">Status</th>
+                                    <th className="px-6 py-3.5">Location</th>
+                                    <th className="px-6 py-3.5">Level</th>
+                                    <th className="px-6 py-3.5">Contact Info</th>
                                     <th className="px-6 py-3.5 text-center">Mentees</th>
-                                    <th className="px-6 py-3.5 text-center">Compliance</th>
                                     <th className="px-6 py-3.5 text-right">Actions</th>
                                 </tr>
                             </thead>
@@ -396,51 +386,37 @@ export function FacilitiesOverviewView({
                                                 </div>
                                                 <div>
                                                     <p className="font-bold text-gray-900">{f.name}</p>
-                                                    <p className="text-xs text-gray-400">{f.type || "Hospital"}</p>
+                                                    <p className="text-xs text-gray-400 capitalize">
+                                                        {(f.type || "health_center").replace(/_/g, " ")}
+                                                    </p>
                                                 </div>
                                             </div>
                                         </td>
                                         <td className="px-6 py-4 text-xs text-gray-600">
                                             <div className="flex items-center gap-1.5 font-medium">
-                                                <MapPin className="h-3.5 w-3.5 text-gray-400" />
+                                                <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
                                                 <span>{f.district}</span>
                                             </div>
-                                            <div className="flex items-center gap-1.5 mt-0.5 text-gray-400">
-                                                <Car className="h-3 w-3" />
-                                                <span>{f.distance} away</span>
-                                            </div>
+                                            {f.address && (
+                                                <p className="mt-0.5 text-gray-400 truncate max-w-[200px]">
+                                                    {f.address}
+                                                </p>
+                                            )}
                                         </td>
-                                        <td className="px-6 py-4">
-                                            <span
-                                                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                                                    f.status === "ACTIVE"
-                                                        ? "bg-green-50 text-green-800 border border-green-200"
-                                                        : f.status === "UNDER_REVIEW"
-                                                        ? "bg-amber-50 text-amber-800 border border-amber-200"
-                                                        : "bg-gray-100 text-gray-600"
-                                                }`}
-                                            >
-                                                <span
-                                                    className={`h-1.5 w-1.5 rounded-full ${
-                                                        f.status === "ACTIVE"
-                                                            ? "bg-green-600"
-                                                            : f.status === "UNDER_REVIEW"
-                                                            ? "bg-amber-600"
-                                                            : "bg-gray-400"
-                                                    }`}
-                                                />
-                                                {f.status === "ACTIVE"
-                                                    ? "Active"
-                                                    : f.status === "UNDER_REVIEW"
-                                                    ? "Under Review"
-                                                    : "Inactive"}
-                                            </span>
+                                        <td className="px-6 py-4 text-xs">
+                                            {f.level ? (
+                                                <span className="inline-flex rounded-md bg-emerald-50 px-2 py-0.5 font-semibold text-[#194611] capitalize">
+                                                    {f.level}
+                                                </span>
+                                            ) : (
+                                                <span className="text-gray-400">—</span>
+                                            )}
+                                        </td>
+                                        <td className="px-6 py-4 text-xs text-gray-600">
+                                            {f.contactInfo || <span className="text-gray-400">—</span>}
                                         </td>
                                         <td className="px-6 py-4 text-center font-bold text-gray-900">
                                             {f.menteesCount}
-                                        </td>
-                                        <td className="px-6 py-4 text-center">
-                                            <span className="font-bold text-gray-900">{f.complianceScore}%</span>
                                         </td>
                                         <td className="px-6 py-4 text-right space-x-2">
                                             <button
@@ -494,12 +470,14 @@ export function FacilitiesOverviewView({
                             </button>
                             <div className="absolute bottom-4 left-5 right-5 text-white">
                                 <span className="inline-block rounded-full bg-white/20 backdrop-blur-xs px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide">
-                                    {selectedFacility.type || "General Hospital"}
+                                    {(selectedFacility.type || "health_center").replace(/_/g, " ")}
+                                    {selectedFacility.level ? ` • ${selectedFacility.level}` : ""}
                                 </span>
                                 <h3 className="text-2xl font-bold mt-1">{selectedFacility.name}</h3>
                                 <p className="text-xs text-gray-200 mt-0.5 flex items-center gap-1.5">
                                     <MapPin className="h-3.5 w-3.5" />
-                                    {selectedFacility.district} &bull; {selectedFacility.distance} travel
+                                    {selectedFacility.district}
+                                    {selectedFacility.kebele ? ` • Kebele ${selectedFacility.kebele}` : ""}
                                 </p>
                             </div>
                         </div>
@@ -507,7 +485,7 @@ export function FacilitiesOverviewView({
                         {/* CONTENT DETAILS */}
                         <div className="p-6 space-y-5">
                             {/* METRIC TILES */}
-                            <div className="grid grid-cols-3 gap-3">
+                            <div className="grid grid-cols-2 gap-3">
                                 <div className="rounded-xl border border-gray-200 bg-gray-50/80 p-3 text-center">
                                     <p className="text-[11px] font-semibold text-gray-400 uppercase">Mentees</p>
                                     <p className="text-2xl font-bold text-gray-900 mt-0.5">
@@ -517,57 +495,24 @@ export function FacilitiesOverviewView({
                                 <div className="rounded-xl border border-gray-200 bg-gray-50/80 p-3 text-center">
                                     <p className="text-[11px] font-semibold text-gray-400 uppercase">Preceptors</p>
                                     <p className="text-2xl font-bold text-gray-900 mt-0.5">
-                                        {selectedFacility.activeMentorsCount || 4}
-                                    </p>
-                                </div>
-                                <div className="rounded-xl border border-gray-200 bg-gray-50/80 p-3 text-center">
-                                    <p className="text-[11px] font-semibold text-gray-400 uppercase">Compliance</p>
-                                    <p className="text-2xl font-bold text-[#1D4E33] mt-0.5">
-                                        {selectedFacility.complianceScore}%
+                                        {selectedFacility.activeMentorsCount ?? 0}
                                     </p>
                                 </div>
                             </div>
 
-                            {/* DEPARTMENTS */}
-                            <div>
-                                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">
-                                    Accredited Midwifery Units
-                                </p>
-                                <div className="flex flex-wrap gap-2">
-                                    {(selectedFacility.departments || [
-                                        "Labor & Delivery",
-                                        "Antenatal Clinic",
-                                        "Neonatal Care",
-                                    ]).map((dept) => (
-                                        <span
-                                            key={dept}
-                                            className="rounded-lg bg-green-50 px-2.5 py-1 text-xs font-semibold text-[#194611] border border-green-200"
-                                        >
-                                            {dept}
-                                        </span>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {/* CONTACT INFO */}
+                            {/* LOCATION & CONTACT INFO */}
                             <div className="border-t border-gray-100 pt-4 space-y-2 text-xs text-gray-600">
-                                <p className="font-semibold text-gray-800 text-sm">Site Administration</p>
+                                <p className="font-semibold text-gray-800 text-sm">Facility Details</p>
+                                {selectedFacility.address && (
+                                    <p className="flex items-center gap-2">
+                                        <MapPin className="h-4 w-4 text-gray-400 shrink-0" />
+                                        <span>{selectedFacility.address}</span>
+                                    </p>
+                                )}
                                 <p className="flex items-center gap-2">
-                                    <UserCheck className="h-4 w-4 text-gray-400" />
-                                    <span>Focal Lead: {selectedFacility.contactPerson || "Dr. Clinical Director"}</span>
+                                    <Phone className="h-4 w-4 text-gray-400 shrink-0" />
+                                    <span>{selectedFacility.contactInfo || "No contact info recorded"}</span>
                                 </p>
-                                {selectedFacility.contactPhone && (
-                                    <p className="flex items-center gap-2">
-                                        <Phone className="h-4 w-4 text-gray-400" />
-                                        <span>{selectedFacility.contactPhone}</span>
-                                    </p>
-                                )}
-                                {selectedFacility.contactEmail && (
-                                    <p className="flex items-center gap-2">
-                                        <Mail className="h-4 w-4 text-gray-400" />
-                                        <span>{selectedFacility.contactEmail}</span>
-                                    </p>
-                                )}
                             </div>
 
                             <div className="flex justify-end gap-3 pt-2">

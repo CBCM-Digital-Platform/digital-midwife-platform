@@ -11,11 +11,13 @@ export interface FacilityCardItem {
     complianceScore: number; // 0 - 100
     imageUrl: string;
     type?: string;
+    level?: string;
     region?: string;
+    zone?: string;
+    woreda?: string;
+    kebele?: string;
     address?: string;
-    contactPerson?: string;
-    contactPhone?: string;
-    contactEmail?: string;
+    contactInfo?: string;
     activeMentorsCount?: number;
     departments?: string[];
     accreditationDate?: string;

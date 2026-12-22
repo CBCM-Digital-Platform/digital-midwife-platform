@@ -393,15 +393,7 @@ export function MenteeLearningHubClient({
       {/* Page Header */}
       <PageHeader
         title="Clinical Resources & Mentee Hub"
-        description="Comprehensive clinical curriculum, preceptor mentoring sessions, and practical competency assessments."
-        badge={
-          <Badge
-            variant="outline"
-            className="bg-[#194611]/10 text-[#194611] border-[#194611]/20 font-semibold px-2.5 py-0.5"
-          >
-            Clinical Cohort 2026
-          </Badge>
-        }
+        description="Clinical curriculum, preceptor mentoring sessions, and competency assessments."
         actions={
           <Link href="/learning">
             <Button className="bg-[#194611] hover:bg-[#14370d] text-white text-xs font-bold h-10 px-5 rounded-xl flex items-center gap-2 shadow-md shadow-[#194611]/20 cursor-pointer transition">

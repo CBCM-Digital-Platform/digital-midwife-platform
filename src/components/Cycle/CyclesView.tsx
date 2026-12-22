@@ -324,16 +324,10 @@ export default function CyclesView({
             {/* Page Header matching Super Admin / Facility Admin tables */}
             <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-gray-100">
                 <div>
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#194611]">
-                            Mentorship Cycles
-                        </h1>
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#194611]/10 text-[#194611] border border-[#194611]/20">
-                            <Calendar className="w-3 h-3 text-[#FDD028]" />
-                            {isFacilityAdmin ? "Facility Admin" : "Super Admin"}
-                        </span>
-                    </div>
-                    <p className="mt-1 text-sm text-gray-600 max-w-2xl">
+                    <h1 className="text-2xl font-bold tracking-tight text-gray-900">
+                        Mentorship Cycles
+                    </h1>
+                    <p className="mt-1 text-sm text-gray-500 max-w-2xl">
                         Plan, launch, and monitor mentorship cohorts, thematic focus areas, and assigned clinical teams.
                     </p>
                 </div>

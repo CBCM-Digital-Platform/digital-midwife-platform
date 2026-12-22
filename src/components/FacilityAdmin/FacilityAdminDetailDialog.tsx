@@ -116,7 +116,7 @@ export function FacilityAdminDetailDialog({
               Qualification / Role
             </div>
             <div className="font-semibold text-gray-900">
-              {admin.highestQualification || "Facility Administrator"}
+              {admin.highestQualification || "—"}
             </div>
           </div>
 

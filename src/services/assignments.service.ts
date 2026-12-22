@@ -156,7 +156,7 @@ function mapAssignment(
         },
         facility:
             String(facility.name ?? raw.facility_name ?? lookups.facilities.get(String(facilityId)) ?? "") ||
-            (facilityId ? `Facility #${String(facilityId)}` : "Facility unavailable"),
+            (facilityId ? "Assigned Facility" : "Facility unavailable"),
         thematicDomain: thematicDomainName,
         assignedDate,
         dateNote: String(raw.date_note ?? raw.dateNote ?? ""),
@@ -344,16 +344,32 @@ export async function getAssignmentStats(facilityId?: number | string): Promise<
 
     try {
         const [mentorsRes, menteesRes, assignmentsList] = await Promise.all([
-            apiClient<any>("/api/v1/users?role=mentor").catch(() => null),
-            apiClient<any>("/api/v1/users?role=mentee").catch(() => null),
+            apiClient<any>("/api/v1/users?role=mentor&limit=100").catch(() => null),
+            apiClient<any>("/api/v1/users?role=mentee&limit=100").catch(() => null),
             getAssignments(activeFacilityId).catch(() => []),
         ]);
 
         const storedAssignments = typeof window !== "undefined" ? getStoredCreatedAssignments() : [];
         const allAssignments = [...assignmentsList, ...storedAssignments];
 
-        const rawMentors = Array.isArray(mentorsRes?.data) ? mentorsRes.data : Array.isArray(mentorsRes) ? mentorsRes : [];
-        const rawMentees = Array.isArray(menteesRes?.data) ? menteesRes.data : Array.isArray(menteesRes) ? menteesRes : [];
+        const rawMentors = Array.isArray(mentorsRes?.data?.users)
+            ? mentorsRes.data.users
+            : Array.isArray(mentorsRes?.data)
+            ? mentorsRes.data
+            : Array.isArray(mentorsRes?.users)
+            ? mentorsRes.users
+            : Array.isArray(mentorsRes)
+            ? mentorsRes
+            : [];
+        const rawMentees = Array.isArray(menteesRes?.data?.users)
+            ? menteesRes.data.users
+            : Array.isArray(menteesRes?.data)
+            ? menteesRes.data
+            : Array.isArray(menteesRes?.users)
+            ? menteesRes.users
+            : Array.isArray(menteesRes)
+            ? menteesRes
+            : [];
 
         // Scope to facility if provided
         const mentors = activeFacilityId !== undefined && activeFacilityId !== null && String(activeFacilityId).trim() !== ""

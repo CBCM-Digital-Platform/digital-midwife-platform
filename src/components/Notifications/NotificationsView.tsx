@@ -94,29 +94,13 @@ export function NotificationsView({
       {/* 1. HEADER SECTION */}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-gray-200">
         <div>
-          <div className="flex flex-wrap items-center gap-2 mb-1.5">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-[#194611] border border-emerald-200">
-              {isSuperAdmin ? (
-                <>
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  National Governance Notifications
-                </>
-              ) : (
-                <>
-                  <Building2 className="w-3.5 h-3.5" />
-                  Facility Mentorship Operations
-                </>
-              )}
-            </span>
-            <span className="text-xs text-gray-400">• Real-Time Operational Alerts</span>
-          </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-[#194611] tracking-tight">
             Notifications
           </h1>
           <p className="text-xs sm:text-sm text-gray-500 mt-1 max-w-2xl">
             {isSuperAdmin
-              ? "Review cross-facility accreditation requests, national reporting deadlines, thematic curriculum updates, and administrative alerts."
-              : "Review clinical competency assessments, preceptor pairing updates, mentorship cycle terms, and facility milestone notifications."}
+              ? "Review facility updates, curriculum changes, and administrative alerts."
+              : "Review assessments, pairing updates, cycle terms, and facility alerts."}
           </p>
         </div>
 

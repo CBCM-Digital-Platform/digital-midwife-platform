@@ -413,7 +413,8 @@ export function MyMentorView({ initialData }: MyMentorViewProps) {
                     <tr className="border-b border-gray-200 bg-gray-50/80 text-xs font-semibold tracking-wide text-gray-500 uppercase">
                       <th className="px-5 py-3.5">Mentor</th>
                       <th className="px-4 py-3.5">Thematic Area</th>
-                      <th className="px-4 py-3.5">Cycle &amp; Status</th>
+                      <th className="px-4 py-3.5">Cycle</th>
+                      <th className="px-4 py-3.5">Status</th>
                       <th className="px-4 py-3.5">Session</th>
                       <th className="px-5 py-3.5 text-right">Actions</th>
                     </tr>
@@ -464,19 +465,20 @@ export function MyMentorView({ initialData }: MyMentorViewProps) {
                           </td>
 
                           <td className="px-4 py-3.5">
-                            <div className="flex flex-col items-start gap-1">
-                              <span className="text-xs font-medium text-gray-700">
-                                {assignment.cycle?.name || "Mentorship Cycle"}
-                              </span>
-                              <Badge
-                                variant="outline"
-                                className={`text-[11px] font-medium ${getStatusBadgeClass(
-                                  assignment.status
-                                )}`}
-                              >
-                                {formatStatusLabel(assignment.status)}
-                              </Badge>
-                            </div>
+                            <span className="text-xs font-medium text-gray-700">
+                              {assignment.cycle?.name || "Mentorship Cycle"}
+                            </span>
+                          </td>
+
+                          <td className="px-4 py-3.5">
+                            <Badge
+                              variant="outline"
+                              className={`text-[11px] font-medium ${getStatusBadgeClass(
+                                assignment.status
+                              )}`}
+                            >
+                              {formatStatusLabel(assignment.status)}
+                            </Badge>
                           </td>
 
                           <td className="px-4 py-3.5">

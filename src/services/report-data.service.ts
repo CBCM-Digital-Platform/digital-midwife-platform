@@ -1,15 +1,16 @@
 import { apiClient } from "@/lib/api-client";
-import { INITIAL_THEMATIC_AREAS } from "@/services/thematic-areas.service";
+import { ENDPOINTS } from "@/services/endpoints";
 import type { ReportsData, CohortRecord, DomainBreakdown, MonthlyTrend } from "@/types/report";
-import { FACILITY_ID_MAP } from "@/services/users.service";
 
 /**
  * Builds the standard reports view from backend API data.
  */
 export async function getReportsData(): Promise<ReportsData> {
     try {
-        const [mentorsRes, menteesRes, assignmentsRes, cyclesRes, facilitiesRes, areasRes, assessmentsRes] =
+        const [analyticsRes, progressRes, mentorsRes, menteesRes, assignmentsRes, cyclesRes, facilitiesRes, areasRes, assessmentsRes] =
             await Promise.all([
+                apiClient<any>(ENDPOINTS.ANALYTICS.DASHBOARD).catch(() => null),
+                apiClient<any>(ENDPOINTS.PROGRESS.SUMMARY).catch(() => null),
                 apiClient<any>("/api/v1/users?role=mentor&limit=100").catch(() => null),
                 apiClient<any>("/api/v1/users?role=mentee&limit=100").catch(() => null),
                 apiClient<any>("/api/v1/assignments?limit=100").catch(() => null),
@@ -18,6 +19,9 @@ export async function getReportsData(): Promise<ReportsData> {
                 apiClient<any>("/api/v1/thematic-areas?limit=100").catch(() => null),
                 apiClient<any>("/api/v1/assessments?limit=100").catch(() => null),
             ]);
+
+        const analytics = analyticsRes?.data ?? analyticsRes;
+        const progressSummary = progressRes?.data ?? progressRes;
 
         const mentorsList = Array.isArray(mentorsRes?.data?.users)
             ? mentorsRes.data.users
@@ -61,9 +65,9 @@ export async function getReportsData(): Promise<ReportsData> {
             ? areasRes.data
             : Array.isArray(areasRes?.items)
             ? areasRes.items
-            : Array.isArray(areasRes) && areasRes.length > 0
+            : Array.isArray(areasRes)
             ? areasRes
-            : INITIAL_THEMATIC_AREAS);
+            : []);
         const _areasListLegacy = Array.isArray(areasRes?.data)
             ? areasRes.data
             : Array.isArray(areasRes)
@@ -76,9 +80,9 @@ export async function getReportsData(): Promise<ReportsData> {
             ? assessmentsRes
             : [];
 
-        const totalMentors = mentorsList.length;
-        const totalMentees = menteesList.length;
-        const activeAssignments = assignmentsList.length;
+        const totalMentors = Number(analytics?.mentors?.total ?? mentorsList.length);
+        const totalMentees = Number(analytics?.mentees?.total ?? menteesList.length);
+        const activeAssignments = Number(analytics?.assignments?.active ?? assignmentsList.length);
         const pairingCapacity = totalMentors > 0
             ? Math.min(100, Number(((activeAssignments / (totalMentors * 3)) * 100).toFixed(1)))
             : 0;
@@ -88,9 +92,12 @@ export async function getReportsData(): Promise<ReportsData> {
             (c: any) => String(c.status).toLowerCase() === "completed"
         ).length;
 
-        // Calculate average score from real assessments if available
-        let avgScore = 0;
-        if (assessmentsList.length > 0) {
+        // Calculate average score from backend progress summary or real assessments
+        let avgScore =
+            typeof progressSummary?.average_score === "number"
+                ? Number(progressSummary.average_score.toFixed(1))
+                : 0;
+        if (avgScore === 0 && assessmentsList.length > 0) {
             const scores = assessmentsList
                 .map((a: any) => Number(a.score || a.total_score || a.criteria_score))
                 .filter((s: number) => !isNaN(s) && s > 0);
@@ -101,8 +108,11 @@ export async function getReportsData(): Promise<ReportsData> {
 
         // Build facility lookup map
         const facilityMap = new Map<number | string, string>();
-        facilitiesList.forEach((f: any) => facilityMap.set(String(f.id), f.name));
-        Object.entries(FACILITY_ID_MAP).forEach(([k, v]) => facilityMap.set(String(k), v));
+        facilitiesList.forEach((f: any) => {
+            if (f?.id !== undefined && f?.name) {
+                facilityMap.set(String(f.id), String(f.name));
+            }
+        });
 
         // Build thematic area names
         const thematicNames = areasList.length > 0
@@ -131,7 +141,8 @@ export async function getReportsData(): Promise<ReportsData> {
                 const facilityName =
                     (facId && facilityMap.get(String(facId))) ||
                     a.facility?.name ||
-                    `Facility #${facId || index + 1}`;
+                    a.facility_name ||
+                    "Assigned Facility";
 
                 const mentor = mentorMap.get(String(a.mentor_id || a.mentorId));
                 const leadMentor = mentor?.full_name || mentor?.name || "Lead Preceptor";

@@ -1,6 +1,5 @@
 import { apiClient } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
-import { FACILITY_ID_MAP } from "@/services/users.service";
 import type { CompetencyLevel, MyMentee } from "@/types/my-mentee";
 import type { AssessmentStatus, MentorAssessment } from "@/types/mentor-assessment";
 
@@ -181,7 +180,6 @@ export async function getMyMentees(mentorIdOverride?: string | number): Promise<
 
         // Build facilities lookup map
         const facilityMap = new Map<string, string>();
-        Object.entries(FACILITY_ID_MAP).forEach(([k, v]) => facilityMap.set(String(k), v));
         for (const facility of getApiList(facilitiesRes, ["facilities"])) {
             if (facility.id && facility.name) {
                 facilityMap.set(String(facility.id), String(facility.name));
@@ -470,8 +468,13 @@ export async function getFacilityRoster(): Promise<{ asOf: string; mentees: MyMe
         }
 
         const facilityMap = new Map<string, string>();
-        Object.entries(FACILITY_ID_MAP).forEach(([k, v]) => facilityMap.set(String(k), v));
-        const rawFacilities = Array.isArray(facilitiesRes?.data) ? facilitiesRes.data : [];
+        const rawFacilities = Array.isArray(facilitiesRes?.data)
+            ? facilitiesRes.data
+            : Array.isArray(facilitiesRes?.items)
+            ? facilitiesRes.items
+            : Array.isArray(facilitiesRes)
+            ? facilitiesRes
+            : [];
         rawFacilities.forEach((f: any) => {
             if (f.id && f.name) facilityMap.set(String(f.id), f.name);
         });

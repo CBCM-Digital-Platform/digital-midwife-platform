@@ -43,7 +43,7 @@ function downloadCsv(rows: CohortRecord[]) {
     const header = [
         "Record ID",
         "Facility",
-        "Thematic Domain",
+        "Thematic Area",
         "Lead Mentor",
         "Mentees",
         "Sessions",
@@ -148,9 +148,9 @@ export default function CohortTable({ records }: { records: CohortRecord[] }) {
                 <table className="w-full min-w-[960px] text-left text-sm">
                     <thead className="bg-green-50 text-[11px] font-semibold tracking-wide text-gray-600">
                         <tr>
-                            <th className="px-4 py-3">COHORT / RECORD ID</th>
+                            <th className="px-4 py-3">COHORT ID</th>
                             <th className="px-4 py-3">FACILITY NAME</th>
-                            <th className="px-4 py-3">THEMATIC DOMAIN</th>
+                            <th className="px-4 py-3">THEMATIC AREA</th>
                             <th className="px-4 py-3">LEAD MENTOR</th>
                             <th className="px-4 py-3">MENTEES</th>
                             <th className="px-4 py-3">SESSIONS</th>

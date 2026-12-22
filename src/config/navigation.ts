@@ -3,13 +3,13 @@ import newsManagement from "@/lib/news-management";
 
 export const superAdminNavLinks: NavItem[] = [
   { name: "Dashboard", href: "/dashboard", icon: "dashboard" },
-  { name: "Landing Page", href: "/super-admin/landing-page", icon: "landing-page" },
   { name: "Facilities", href: "/facilities", icon: "facilities" },
   { name: "Facility Admins", href: "/facility-admins", icon: "users" },
   { name: "Thematic Areas", href: "/thematic-areas", icon: "thematic" },
   { name: "Learning Materials", href: "/learning/modules", icon: "learning" },
   { name: "Passing Rules", href: "/assessment-passing-rules", icon: "passing-rules" },
   { name: "Reports", href: "/reports", icon: "reports" },
+  { name: "Landing Page", href: "/super-admin/landing-page", icon: "landing-page" },
   { name: "Settings", href: "/settings", icon: "settings" },
 ];
 

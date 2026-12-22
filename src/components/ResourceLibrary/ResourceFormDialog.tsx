@@ -919,7 +919,6 @@ export function ResourceFormDialog({
                 <option value="">Select a thematic area...</option>
                 {availableThematicAreas.map((area) => (
                   <option key={area.id} value={area.id}>
-                    {area.code ? `[${area.code}] ` : ""}
                     {area.name}
                   </option>
                 ))}

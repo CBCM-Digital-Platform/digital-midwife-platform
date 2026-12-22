@@ -46,6 +46,15 @@ export function SuperAdminReportsView({
   const [logError, setLogError] = useState<string | null>(null);
   const thematicAreas = initialThematicAreas;
 
+  // Map of facilityId -> facility name
+  const facilityNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    initialFacilities.forEach((f) => {
+      if (f.id && f.name) map.set(String(f.id), f.name);
+    });
+    return map;
+  }, [initialFacilities]);
+
   // Map of facilityId -> facilityAdmin
   const adminByFacility = useMemo(() => {
     const map = new Map<string, FacilityAdmin>();
@@ -168,13 +177,11 @@ export function SuperAdminReportsView({
 
   // Export Thematic Area Summary CSV
   const handleExportThematicCsv = () => {
-    const headers = ["Domain Code", "Thematic Area Name", "Modules Count", "Competencies Count", "Status"];
+    const headers = ["Thematic Area Name", "Modules Count", "Competencies Count"];
     const rows = thematicAreas.map((t) => [
-      t.code,
       `"${t.name}"`,
       t.modulesCount ?? "",
       t.competenciesCount ?? "",
-      t.status,
     ]);
     const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
@@ -188,108 +195,79 @@ export function SuperAdminReportsView({
   };
 
   return (
-    <div className="max-w-7xl mx-auto space-y-8">
+    <div className="max-w-7xl mx-auto space-y-6">
       {/* 1. SUPER ADMIN REPORTS HEADER */}
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-gray-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
         <div>
-          <div className="flex flex-wrap items-center gap-2 mb-2">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-[#194611] border border-emerald-200">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              National Healthcare Governance & Audit Tier
-            </span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#194611] tracking-tight">
-            National System & Facility Reports
+          <h1 className="text-2xl font-bold tracking-tight text-gray-900">
+            System & Facility Reports
           </h1>
-          <p className="text-xs sm:text-sm text-gray-500 mt-1 max-w-2xl">
-            Review live system analytics, facility records, learning progress, and recent activity logs.
+          <p className="text-sm text-gray-500 mt-1 max-w-2xl">
+            System analytics, facility records, learning progress, and activity logs.
           </p>
         </div>
 
         {/* Report exports */}
-        <div className="flex flex-col items-start sm:items-end gap-2 shrink-0">
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-gray-500 bg-white border border-gray-200 px-3 py-1.5 rounded-lg shadow-2xs font-medium">
-              Data Refreshed: <span className="font-semibold text-gray-900">{refreshedAt}</span>
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold shadow-2xs transition cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Export Audit CSV</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportThematicCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FDD028] hover:bg-yellow-400 text-gray-900 text-xs font-semibold shadow-2xs transition cursor-pointer"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5" />
-              <span>Export Domains</span>
-            </button>
-          </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <span className="text-xs text-gray-500 bg-white border border-gray-200 px-3 py-1.5 rounded-lg font-medium">
+            Refreshed: <span className="font-semibold text-gray-900">{refreshedAt}</span>
+          </span>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold transition cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export Audit CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportThematicCsv}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FDD028] hover:bg-yellow-400 text-gray-900 text-xs font-semibold transition cursor-pointer"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            <span>Export Thematic Areas</span>
+          </button>
         </div>
       </div>
 
-      {/* 2. SUPER ADMIN SYSTEM-WIDE REPORT KPIS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+      {/* 2. SUPER ADMIN COMPACT REPORT KPIS */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Facilities"
           value={dashboard.facilities.total}
-          subtext="Registered facilities"
+          subtext={`${dashboard.cycles.active} active cycles · ${facilityAdmins.length} admins`}
           icon={Building2}
-          iconBgColor="bg-emerald-50"
+          iconBgColor="bg-green-50"
           iconColor="text-[#194611]"
         />
 
         <StatCard
-          title="Facility Administrators"
-          value={facilityAdmins.length}
-          subtext="Facility administrator accounts"
+          title="Mentors & Mentees"
+          value={dashboard.mentors.total + dashboard.mentees.total}
+          subtext={`${dashboard.mentors.total} mentors · ${dashboard.mentees.total} mentees`}
           icon={ShieldCheck}
           iconBgColor="bg-blue-50"
-          iconColor="text-blue-700"
+          iconColor="text-blue-600"
+        />
+
+        <StatCard
+          title="Assessments"
+          value={dashboard.assessments.finalized}
+          subtext={`${dashboard.assessments.finalized} finalized of ${dashboard.assessments.total}`}
+          icon={Layers}
+          iconBgColor="bg-amber-50"
+          iconColor="text-amber-600"
         />
 
         <StatCard
           title="Activity Events"
           value={activitySummary.total_events}
-          subtext={
-            <span className="text-xs text-emerald-700 font-semibold flex items-center gap-1">
-              <Activity className="w-3.5 h-3.5" />
-              {activitySummary.success} successful · {activitySummary.failure} failed · {activitySummary.denied} denied
-            </span>
-          }
+          subtext={`${activitySummary.success} successful · ${activitySummary.failure} failed`}
           icon={Activity}
           iconBgColor="bg-emerald-50"
-          iconColor="text-[#194611]"
+          iconColor="text-emerald-600"
         />
-
-        <StatCard
-          title="Learning Progress Records"
-          value={learningProgress.total_progress_records}
-          subtext={
-            <span className="text-xs text-amber-700 font-semibold flex items-center gap-1">
-              <Layers className="w-3.5 h-3.5" />
-              Across {learningProgress.total_modules} modules
-            </span>
-          }
-          icon={Layers}
-          iconBgColor="bg-amber-50"
-          iconColor="text-amber-700"
-        />
-      </div>
-
-      <div className="grid grid-cols-2 gap-3 rounded-xl border border-gray-200 bg-white p-4 text-sm sm:grid-cols-3 lg:grid-cols-5">
-        <p><span className="font-semibold">{dashboard.mentors.total}</span> mentors ({dashboard.mentors.active} active)</p>
-        <p><span className="font-semibold">{dashboard.mentees.total}</span> mentees ({dashboard.mentees.active} active)</p>
-        <p><span className="font-semibold">{dashboard.assignments.active}</span> active assignments of {dashboard.assignments.total}</p>
-        <p><span className="font-semibold">{dashboard.assessments.finalized}</span> finalized assessments of {dashboard.assessments.total}</p>
-        <p><span className="font-semibold">{dashboard.cycles.active}</span> active cycles of {dashboard.cycles.total}</p>
       </div>
 
       {/* 3. REPORT VIEWS TAB NAVIGATION */}
@@ -306,9 +284,6 @@ export function SuperAdminReportsView({
           >
             <Building2 className="w-4 h-4" />
             <span>Facilities</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-100 text-[#194611] font-bold">
-              {filteredFacilities.length}
-            </span>
           </button>
 
           <button
@@ -322,9 +297,6 @@ export function SuperAdminReportsView({
           >
             <Layers className="w-4 h-4" />
             <span>Thematic Areas</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-purple-100 text-purple-800 font-bold">
-              {thematicAreas.length}
-            </span>
           </button>
 
           <button
@@ -338,9 +310,6 @@ export function SuperAdminReportsView({
           >
             <Activity className="w-4 h-4" />
             <span>Activity Logs</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-blue-100 text-blue-800 font-bold">
-              {activityLogTotal}
-            </span>
           </button>
 
           <button
@@ -444,37 +413,33 @@ export function SuperAdminReportsView({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-gray-200 bg-gray-50/50 text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-                    <th className="px-4 py-3">Facility Name & Code</th>
-                    <th className="px-4 py-3">Region & Level</th>
-                    <th className="px-4 py-3">Appointed Administrator</th>
+                    <th className="px-4 py-3">Facility</th>
+                    <th className="px-4 py-3">Region</th>
+                    <th className="px-4 py-3">Type</th>
+                    <th className="px-4 py-3">Administrator</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {filteredFacilities.length > 0 ? (
                     filteredFacilities.map((fac) => (
                       <tr key={fac.id} className="hover:bg-gray-50/80 transition-colors">
-                        {/* Facility Name & Code */}
                         <td className="px-4 py-3">
-                          <div className="flex items-start gap-2.5">
-                            <div className="p-2 rounded-lg bg-emerald-50 text-[#194611] shrink-0 mt-0.5">
+                          <div className="flex items-center gap-2.5">
+                            <div className="p-2 rounded-lg bg-emerald-50 text-[#194611] shrink-0">
                               <Building2 className="w-4 h-4" />
                             </div>
-                            <div>
-                              <p className="font-bold text-gray-900 leading-snug">{fac.name}</p>
-                                <span className="font-mono text-[10px] text-gray-400 font-semibold">{fac.code || "—"}</span>
-                            </div>
+                            <p className="font-bold text-gray-900 leading-snug">{fac.name}</p>
                           </div>
                         </td>
 
-                        {/* Region & Type */}
-                        <td className="px-4 py-3">
-                          <div className="flex flex-col">
-                            <span className="font-semibold text-gray-800">{fac.region || "—"}</span>
-                            <span className="text-[11px] text-gray-500">{fac.type || "—"}</span>
-                          </div>
+                        <td className="px-4 py-3 font-semibold text-gray-800">
+                          {fac.region || "—"}
                         </td>
 
-                        {/* Appointed Administrator */}
+                        <td className="px-4 py-3 text-gray-600">
+                          {fac.type || "—"}
+                        </td>
+
                         <td className="px-4 py-3">
                           <div className="flex flex-col">
                             <span className="font-semibold text-gray-900">{fac.adminName || "Unassigned"}</span>
@@ -486,7 +451,7 @@ export function SuperAdminReportsView({
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={3} className="px-6 py-12 text-center text-gray-400">
+                      <td colSpan={4} className="px-6 py-12 text-center text-gray-400">
                         No facilities match the active filter criteria.
                       </td>
                     </tr>
@@ -517,7 +482,7 @@ export function SuperAdminReportsView({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#194611] border border-emerald-200 text-xs font-semibold transition cursor-pointer self-start sm:self-center"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Export Domain Data</span>
+                <span>Export Thematic Areas</span>
               </button>
             </div>
 
@@ -527,25 +492,9 @@ export function SuperAdminReportsView({
                     key={area.id}
                     className="p-4 rounded-xl border border-gray-200 bg-gray-50/40 hover:bg-white hover:border-[#194611]/30 hover:shadow-sm transition-all"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="p-1.5 rounded-md bg-purple-100 text-purple-800">
-                          <Layers className="w-4 h-4" />
-                        </span>
-                        <div>
-                          <span className="text-[10px] font-mono font-bold text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded">
-                            {area.code}
-                          </span>
-                        </div>
-                      </div>
-                      <span
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                          area.status === "active"
-                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                            : "bg-amber-50 text-amber-700 border-amber-200"
-                        }`}
-                      >
-                        {area.status.replace("_", " ")}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="p-1.5 rounded-md bg-purple-100 text-purple-800">
+                        <Layers className="w-4 h-4" />
                       </span>
                     </div>
 
@@ -599,7 +548,11 @@ export function SuperAdminReportsView({
                       {log.entity_type}{log.entity_id ? ` #${log.entity_id}` : ""}
                     </td>
                     <td className="px-4 py-3 text-gray-600">{log.actor_id ?? "—"}</td>
-                    <td className="px-4 py-3 text-gray-600">{log.facility_id ?? "—"}</td>
+                    <td className="px-4 py-3 text-gray-600">
+                      {log.facility_id !== undefined && log.facility_id !== null
+                        ? facilityNameById.get(String(log.facility_id)) || "Assigned Facility"
+                        : "—"}
+                    </td>
                     <td className="px-4 py-3 text-gray-600">
                       {new Date(log.created_at).toLocaleString()}
                     </td>
@@ -743,7 +696,15 @@ export function SuperAdminReportsView({
               <dl className="space-y-3 text-sm">
                 <div><dt className="font-medium text-gray-500">Action</dt><dd>{selectedLog.action}</dd></div>
                 <div><dt className="font-medium text-gray-500">Entity</dt><dd>{selectedLog.entity_type} {selectedLog.entity_id ?? ""}</dd></div>
-                <div><dt className="font-medium text-gray-500">Actor / Facility</dt><dd>{selectedLog.actor_id ?? "—"} / {selectedLog.facility_id ?? "—"}</dd></div>
+                <div>
+                  <dt className="font-medium text-gray-500">Actor / Facility</dt>
+                  <dd>
+                    {selectedLog.actor_id ?? "—"} /{" "}
+                    {selectedLog.facility_id !== undefined && selectedLog.facility_id !== null
+                      ? facilityNameById.get(String(selectedLog.facility_id)) || "Assigned Facility"
+                      : "—"}
+                  </dd>
+                </div>
                 <div><dt className="font-medium text-gray-500">Created</dt><dd>{new Date(selectedLog.created_at).toLocaleString()}</dd></div>
                 <div>
                   <dt className="font-medium text-gray-500">Details</dt>

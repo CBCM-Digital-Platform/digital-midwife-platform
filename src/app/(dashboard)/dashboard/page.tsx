@@ -1,6 +1,8 @@
+import { redirect } from "next/navigation";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { apiClient } from "@/lib/api-client";
+import { ENDPOINTS } from "@/services/endpoints";
 import { formatWelcomeName } from "@/lib/utils";
 import { getFacilities } from "@/services/facilities.service";
 import { getFacilityAdmins } from "@/services/facility-admins.service";
@@ -32,30 +34,32 @@ export default async function DashboardPage() {
   // =========================================================================
   // 1. SUPER ADMIN (SYSTEM ADMINISTRATOR) DASHBOARD
   // =========================================================================
+  const handleAuthOrNull = (err: unknown) => {
+    if ((err as any)?.status === 401) {
+      redirect("/login?error=SessionExpired");
+    }
+    return null;
+  };
+
   if (isSuperAdmin) {
-    const [facilities, facilityAdmins, thematicAreas, mentorsRes, menteesRes] =
+    const [facilities, facilityAdmins, thematicAreas, analyticsRes] =
       await Promise.all([
-        getFacilities().catch(() => []),
-        getFacilityAdmins().catch(() => []),
-        getThematicAreas().catch(() => []),
-        apiClient<any>("/api/v1/users?role=mentor").catch(() => null),
-        apiClient<any>("/api/v1/users?role=mentee").catch(() => null),
+        getFacilities().catch((err) => {
+          handleAuthOrNull(err);
+          return [];
+        }),
+        getFacilityAdmins().catch((err) => {
+          handleAuthOrNull(err);
+          return [];
+        }),
+        getThematicAreas().catch((err) => {
+          handleAuthOrNull(err);
+          return [];
+        }),
+        apiClient<any>(ENDPOINTS.ANALYTICS.DASHBOARD).catch(handleAuthOrNull),
       ]);
 
-    const mentorsList = Array.isArray(mentorsRes?.data)
-      ? mentorsRes.data
-      : Array.isArray(mentorsRes?.users)
-      ? mentorsRes.users
-      : Array.isArray(mentorsRes)
-      ? mentorsRes
-      : [];
-    const menteesList = Array.isArray(menteesRes?.data)
-      ? menteesRes.data
-      : Array.isArray(menteesRes?.users)
-      ? menteesRes.users
-      : Array.isArray(menteesRes)
-      ? menteesRes
-      : [];
+    const analytics = analyticsRes?.data ?? analyticsRes;
 
     return (
       <SuperAdminDashboardView
@@ -63,8 +67,20 @@ export default async function DashboardPage() {
         facilities={facilities}
         facilityAdmins={facilityAdmins}
         thematicAreas={thematicAreas}
-        totalMentors={mentorsList.length}
-        totalMentees={menteesList.length}
+        totalMentors={Number(analytics?.mentors?.total ?? 0)}
+        totalMentees={Number(analytics?.mentees?.total ?? 0)}
+        activeMentors={Number(analytics?.mentors?.active ?? 0)}
+        activeMentees={Number(analytics?.mentees?.active ?? 0)}
+        facilitiesTotal={
+          analytics?.facilities?.total !== undefined
+            ? Number(analytics.facilities.total)
+            : facilities.length
+        }
+        facilitiesActive={
+          analytics?.facilities?.active !== undefined
+            ? Number(analytics.facilities.active)
+            : undefined
+        }
       />
     );
   }
@@ -77,23 +93,30 @@ export default async function DashboardPage() {
     let mentees: any[] = [];
     let cycles: any[] = [];
     let facilities: any[] = [];
+    let analytics: any = null;
 
     try {
-      const [mentorsRes, menteesRes, cyclesRes, facilitiesRes] = await Promise.all([
-        apiClient<any>("/api/v1/users?role=mentor").catch(() => null),
-        apiClient<any>("/api/v1/users?role=mentee").catch(() => null),
-        apiClient<any>("/api/v1/mentorship-cycles").catch(() => null),
-        apiClient<any>("/api/v1/facilities").catch(() => null),
+      const [analyticsRes, mentorsRes, menteesRes, cyclesRes, facilitiesRes] = await Promise.all([
+        apiClient<any>(ENDPOINTS.ANALYTICS.DASHBOARD).catch(handleAuthOrNull),
+        apiClient<any>("/api/v1/users?role=mentor&limit=100").catch(handleAuthOrNull),
+        apiClient<any>("/api/v1/users?role=mentee&limit=100").catch(handleAuthOrNull),
+        apiClient<any>("/api/v1/mentorship-cycles?limit=100").catch(handleAuthOrNull),
+        apiClient<any>("/api/v1/facilities?limit=100").catch(handleAuthOrNull),
       ]);
 
-      mentors = Array.isArray(mentorsRes?.data)
+      analytics = analyticsRes?.data ?? analyticsRes;
+      mentors = Array.isArray(mentorsRes?.data?.users)
+        ? mentorsRes.data.users
+        : Array.isArray(mentorsRes?.data)
         ? mentorsRes.data
         : Array.isArray(mentorsRes?.users)
         ? mentorsRes.users
         : Array.isArray(mentorsRes)
         ? mentorsRes
         : [];
-      mentees = Array.isArray(menteesRes?.data)
+      mentees = Array.isArray(menteesRes?.data?.users)
+        ? menteesRes.data.users
+        : Array.isArray(menteesRes?.data)
         ? menteesRes.data
         : Array.isArray(menteesRes?.users)
         ? menteesRes.users
@@ -118,12 +141,12 @@ export default async function DashboardPage() {
       console.warn("Failed to fetch live admin dashboard metrics:", err);
     }
 
-    const activeCycle = cycles[0] || {
-      name: "2026 Mentorship Cycle 1",
-      status: "planned",
-      start_date: "2026-11-01",
-      end_date: "2027-04-30",
-    };
+    const cyclesCount =
+      Number(analytics?.cycles?.total) > 0 ? Number(analytics.cycles.total) : cycles.length;
+    const activeCyclesCount =
+      Number(analytics?.cycles?.active) > 0
+        ? Number(analytics.cycles.active)
+        : cycles.filter((c: any) => String(c?.status || "").toLowerCase() === "active").length;
 
     const userFacilityId =
       (session?.user as any)?.facility_id ?? (session?.user as any)?.facilityId;
@@ -132,15 +155,13 @@ export default async function DashboardPage() {
       ? facilities.find((f: any) => String(f.id) === String(userFacilityId))
       : null;
 
-    const primaryFacility = assignedFacility || {
-      name: userFacilityId
-        ? `Facility #${userFacilityId}`
-        : facilities[0]?.name || "Assigned Facility",
-      region: facilities[0]?.region || "Regional Center",
-      type: facilities[0]?.type || "Hospital",
+    const resolvedFacility = assignedFacility || (!userFacilityId ? facilities[0] : null);
+    const primaryFacility = {
+      name: resolvedFacility?.name || (userFacilityId ? "Unassigned Facility" : "No Facility"),
+      region: resolvedFacility?.region || "",
+      type: resolvedFacility?.type || "",
     };
 
-    // Filter clinicians strictly to the logged-in facility admin's facility
     const facilityMentors = userFacilityId
       ? mentors.filter((m: any) => {
           const mFacId = m.facility_id ?? m.facilityId ?? m.facility?.id;
@@ -155,18 +176,38 @@ export default async function DashboardPage() {
         })
       : mentees;
 
-    const totalClinicians = facilityMentors.length + facilityMentees.length;
-    const activeMentors = facilityMentors.filter((m) => m.status === "active").length;
-    const activeMentees = facilityMentees.filter((m) => m.status === "active").length;
+    const listActiveMentors = facilityMentors.filter((m) => m.status === "active").length;
+    const listActiveMentees = facilityMentees.filter((m) => m.status === "active").length;
+
+    const totalMentorsCount =
+      Number(analytics?.mentors?.total) > 0
+        ? Number(analytics.mentors.total)
+        : facilityMentors.length;
+    const activeMentors =
+      Number(analytics?.mentors?.active) > 0
+        ? Number(analytics.mentors.active)
+        : listActiveMentors;
+    const totalMenteesCount =
+      Number(analytics?.mentees?.total) > 0
+        ? Number(analytics.mentees.total)
+        : facilityMentees.length;
+    const activeMentees =
+      Number(analytics?.mentees?.active) > 0
+        ? Number(analytics.mentees.active)
+        : listActiveMentees;
+    const totalClinicians = totalMentorsCount + totalMenteesCount;
 
     return (
       <FacilityAdminDashboardView
         displayName={displayName}
         userRoleLabel={userRoleLabel}
         primaryFacility={primaryFacility}
-        activeCycle={activeCycle}
+        cyclesCount={cyclesCount}
+        activeCyclesCount={activeCyclesCount}
         facilityMentors={facilityMentors}
         facilityMentees={facilityMentees}
+        totalMentorsCount={totalMentorsCount}
+        totalMenteesCount={totalMenteesCount}
         totalClinicians={totalClinicians}
         activeMentors={activeMentors}
         activeMentees={activeMentees}

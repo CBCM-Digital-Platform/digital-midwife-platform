@@ -1,12 +1,45 @@
-import { apiClient } from "@/lib/api-client";
-import { getFacilities } from "@/services/facilities.service";
-import { FACILITY_ID_MAP } from "@/services/users.service";
+import { apiClient, ApiError } from "@/lib/api-client";
+import { getFacilities, getFacility } from "@/services/facilities.service";
+import {
+  getStoredUserMeta,
+  saveUserMeta,
+} from "@/services/users.service";
 import type { Facility } from "@/types/facility";
 import type {
   FacilityAdmin,
   CreateFacilityAdminInput,
+  UpdateFacilityAdminInput,
   FacilityAdminStatus,
 } from "@/types/facility-admin";
+
+function extractField(raw: any, ...keys: string[]): string | undefined {
+  const sources = [
+    raw,
+    raw?.user,
+    raw?.profile,
+    raw?.user_profile,
+    raw?.userProfile,
+    raw?.details,
+    raw?.meta,
+    raw?.metadata,
+  ];
+
+  for (const src of sources) {
+    if (!src || typeof src !== "object") continue;
+    for (const key of keys) {
+      const val = src[key];
+      if (
+        typeof val === "string" &&
+        val.trim() !== "" &&
+        val.trim().toLowerCase() !== "null" &&
+        val.trim().toLowerCase() !== "undefined"
+      ) {
+        return val.trim();
+      }
+    }
+  }
+  return undefined;
+}
 
 /**
  * Normalizes a raw backend user record into a strongly-typed FacilityAdmin object.
@@ -49,12 +82,12 @@ export function normalizeFacilityAdmin(
   if (facilityId !== undefined) {
     if (facilityLookup?.has(facilityId)) {
       facilityName = facilityLookup.get(facilityId)!;
-    } else if (FACILITY_ID_MAP[facilityId]) {
-      facilityName = FACILITY_ID_MAP[facilityId];
     } else if (raw.facility?.name) {
       facilityName = raw.facility.name;
+    } else if (raw.facility_name || raw.facilityName) {
+      facilityName = raw.facility_name || raw.facilityName;
     } else {
-      facilityName = `Facility #${facilityId}`;
+      facilityName = "Assigned Facility";
     }
   }
 
@@ -66,23 +99,44 @@ export function normalizeFacilityAdmin(
     status = "suspended";
   } else if (rawStatus === "pending") {
     status = "pending";
-  } else {
-    status = "active";
   }
+
+  const storedMeta =
+    getStoredUserMeta(id) ||
+    getStoredUserMeta(String(raw.email || "")) ||
+    getStoredUserMeta(name);
+
+  const phone =
+    extractField(
+      raw,
+      "phone",
+      "phone_number",
+      "phoneNumber",
+      "mobile",
+      "contact_phone",
+      "contactPhone"
+    ) || storedMeta?.phone;
+
+  const highestQualification =
+    extractField(
+      raw,
+      "highest_qualification",
+      "highestQualification",
+      "qualification",
+      "qualifications",
+      "degree",
+      "title"
+    ) || storedMeta?.highestQualification;
 
   return {
     id,
     name,
     email: raw.email || "",
-    phone: raw.phone || undefined,
+    phone,
     role: "facility_admin",
     facilityId,
     facilityName,
-    highestQualification:
-      raw.highest_qualification ||
-      raw.highestQualification ||
-      raw.qualification ||
-      undefined,
+    highestQualification,
     trainingStatus: raw.training_status || undefined,
     status,
     avatarInitials: initials,
@@ -105,7 +159,7 @@ export async function getFacilityAdmins(
       apiClient.get<any>("/api/v1/users?role=facility_admin&limit=100"),
       facilityRecords !== undefined
         ? Promise.resolve(facilityRecords)
-        : getFacilities().catch(() => []),
+        : getFacilities(),
     ]);
 
     const facilityLookup = new Map<number, string>();
@@ -126,11 +180,50 @@ export async function getFacilityAdmins(
       ? usersRes
       : [];
 
-    return rawList.map((u: any) => normalizeFacilityAdmin(u, facilityLookup));
+    const admins = rawList.map((u: any) => normalizeFacilityAdmin(u, facilityLookup));
+
+    // Hydrate phone or highest_qualification from user detail endpoint if list response omits them
+    const missingDetail = admins.filter(
+      (a: FacilityAdmin) => /^\d+$/.test(a.id) && (!a.phone || !a.highestQualification)
+    );
+    if (missingDetail.length > 0) {
+      const detailResults = await Promise.allSettled(
+        missingDetail.map((a: FacilityAdmin) =>
+          apiClient.get<any>(`/api/v1/users/${a.id}`).then((res) => ({
+            id: a.id,
+            raw: res?.data?.user || res?.data || res?.user || res,
+          }))
+        )
+      );
+
+      const detailById = new Map<string, FacilityAdmin>();
+      for (const result of detailResults) {
+        if (result.status === "fulfilled" && result.value?.raw) {
+          detailById.set(
+            result.value.id,
+            normalizeFacilityAdmin(result.value.raw, facilityLookup)
+          );
+        }
+      }
+
+      return admins.map((a: FacilityAdmin) => {
+        const detailed = detailById.get(a.id);
+        if (!detailed) return a;
+        return {
+          ...a,
+          phone: a.phone || detailed.phone,
+          highestQualification: a.highestQualification || detailed.highestQualification,
+        };
+      });
+    }
+
+    return admins;
   } catch (error: any) {
-    console.warn("Failed to fetch facility admins from API:", error?.message || error);
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      throw error;
+    }
     if (options.strict) throw error;
-    return [];
+    throw error;
   }
 }
 
@@ -143,8 +236,21 @@ export async function getFacilityAdmin(id: string): Promise<FacilityAdmin | null
     const res = await apiClient.get<any>(`/api/v1/users/${id}`);
     const raw = res?.data?.user || res?.data || res?.user || res;
     if (!raw || (!raw.id && !raw.email)) return null;
-    return normalizeFacilityAdmin(raw);
-  } catch (error) {
+
+    const facilityLookup = new Map<number, string>();
+    const facId = raw.facility_id ?? raw.facilityId;
+    if (facId !== undefined && facId !== null && !raw.facility?.name) {
+      const fac = await getFacility(String(facId)).catch(() => null);
+      if (fac?.name) {
+        facilityLookup.set(Number(facId), fac.name);
+      }
+    }
+
+    return normalizeFacilityAdmin(raw, facilityLookup);
+  } catch (error: any) {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      throw error;
+    }
     console.warn(`Failed to fetch facility admin ${id}:`, error);
     return null;
   }
@@ -181,7 +287,83 @@ export async function createFacilityAdmin(
 
   const res = await apiClient.post<any>("/api/v1/users", payload);
   const raw = res?.data?.user || res?.data || res?.user || res;
-  return normalizeFacilityAdmin(raw);
+  const created = normalizeFacilityAdmin({
+    ...raw,
+    phone: raw?.phone ?? payload.phone,
+    highest_qualification:
+      raw?.highest_qualification ??
+      raw?.highestQualification ??
+      payload.highest_qualification,
+  });
+
+  if (typeof window !== "undefined") {
+    const meta = {
+      phone: created.phone || payload.phone,
+      highestQualification:
+        created.highestQualification || payload.highest_qualification,
+    };
+    if (created.id) saveUserMeta(created.id, meta);
+    if (created.email) saveUserMeta(created.email, meta);
+    if (created.name) saveUserMeta(created.name, meta);
+  }
+
+  return created;
+}
+
+/**
+ * PATCH /api/v1/users/{id}
+ * Updates an existing facility administrator's profile and facility assignment.
+ */
+export async function updateFacilityAdmin(
+  id: string,
+  data: UpdateFacilityAdminInput
+): Promise<FacilityAdmin> {
+  const fullName =
+    data.name?.trim() ||
+    `${data.firstName?.trim() || ""} ${data.lastName?.trim() || ""}`.trim();
+
+  const payload: Record<string, any> = {};
+  if (fullName) payload.full_name = fullName;
+  if (data.email?.trim()) payload.email = data.email.trim().toLowerCase();
+  if (data.facilityId !== undefined && Number.isInteger(Number(data.facilityId)) && Number(data.facilityId) >= 1) {
+    payload.facility_id = Number(data.facilityId);
+  }
+  if (data.phone !== undefined) {
+    payload.phone = data.phone === null ? null : data.phone.trim();
+  }
+  if (data.highestQualification !== undefined) {
+    payload.highest_qualification =
+      data.highestQualification === null ? null : data.highestQualification.trim();
+  }
+  if (data.password?.trim()) {
+    payload.password = data.password.trim();
+  }
+
+  const res = await apiClient.patch<any>(`/api/v1/users/${id}`, payload);
+  const raw = res?.data?.user || res?.data || res?.user || res;
+
+  const facilityLookup = new Map<number, string>();
+  const facId = raw?.facility_id ?? raw?.facilityId ?? payload.facility_id;
+  if (facId !== undefined && facId !== null && !raw?.facility?.name) {
+    const fac = await getFacility(String(facId)).catch(() => null);
+    if (fac?.name) {
+      facilityLookup.set(Number(facId), fac.name);
+    }
+  }
+
+  const updated = normalizeFacilityAdmin(raw, facilityLookup);
+
+  if (typeof window !== "undefined") {
+    const meta = {
+      phone: updated.phone,
+      highestQualification: updated.highestQualification,
+    };
+    if (updated.id) saveUserMeta(updated.id, meta);
+    if (updated.email) saveUserMeta(updated.email, meta);
+    if (updated.name) saveUserMeta(updated.name, meta);
+  }
+
+  return updated;
 }
 
 /**

@@ -12,7 +12,7 @@ import {
   validateName,
   validatePassword,
 } from "@/lib/validators";
-import { createFacilityAdmin } from "@/services/facility-admins.service";
+import { createFacilityAdmin, updateFacilityAdmin } from "@/services/facility-admins.service";
 import type { FacilityAdmin } from "@/types/facility-admin";
 import type { Facility } from "@/types/facility";
 import {
@@ -30,6 +30,7 @@ interface FacilityAdminFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   facilities: Facility[];
+  admin?: FacilityAdmin | null;
   onSuccess: (admin: FacilityAdmin) => void;
 }
 
@@ -66,8 +67,10 @@ export function FacilityAdminFormDialog({
   open,
   onOpenChange,
   facilities,
+  admin,
   onSuccess,
 }: FacilityAdminFormDialogProps) {
+  const isEditing = Boolean(admin);
   const [firstName, setFirstName] = useState("");
   const [firstNameError, setFirstNameError] = useState<string | null>(null);
   const [lastName, setLastName] = useState("");
@@ -89,31 +92,43 @@ export function FacilityAdminFormDialog({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const resetForm = () => {
-    setFirstName("");
+    if (admin) {
+      const parts = (admin.name || "").trim().split(/\s+/).filter(Boolean);
+      setFirstName(parts[0] || "");
+      setLastName(parts.slice(1).join(" ") || "");
+      setEmail(admin.email || "");
+      setPassword("");
+      setFacilityId(admin.facilityId !== undefined ? String(admin.facilityId) : "");
+      setPhone(admin.phone || "");
+      setQualification(admin.highestQualification || "");
+    } else {
+      setFirstName("");
+      setLastName("");
+      setEmail("");
+      setPassword(generateSecurePassword());
+      setFacilityId("");
+      setPhone("");
+      setQualification("");
+    }
     setFirstNameError(null);
-    setLastName("");
     setLastNameError(null);
-    setEmail("");
     setEmailError(null);
     setEmailTouched(false);
-    setPassword(generateSecurePassword());
     setPasswordError(null);
     setShowPassword(false);
     setCopiedPassword(false);
-    setFacilityId("");
     setFacilityError(null);
-    setPhone("");
     setPhoneError(null);
-    setQualification("");
     setErrorMessage(null);
   };
 
-  // Generate fresh clean state every time dialog opens
+  // Populate or reset state every time dialog opens
   useEffect(() => {
     if (open) {
       resetForm();
     }
-  }, [open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, admin]);
 
   const handleOpenChange = (newOpen: boolean) => {
     if (!newOpen) {
@@ -203,7 +218,11 @@ export function FacilityAdminFormDialog({
     const facError = !facilityId ? "Please select an accredited facility to assign." : null;
     setFacilityError(facError);
 
-    const passRes = validatePassword(password, { minLength: 8 });
+    const trimmedPassword = password.trim();
+    const passRes =
+      isEditing && !trimmedPassword
+        ? { valid: true }
+        : validatePassword(trimmedPassword, { minLength: 8 });
     setPasswordError(passRes.error || null);
 
     // Fail if any validation error
@@ -229,23 +248,36 @@ export function FacilityAdminFormDialog({
     try {
       setIsSubmitting(true);
       const fullName = `${firstName.trim()} ${lastName.trim()}`;
-      const created = await createFacilityAdmin({
-        name: fullName,
-        firstName: firstName.trim(),
-        lastName: lastName.trim(),
-        email: email.trim().toLowerCase(),
-        password: password.trim(),
-        facilityId: Number(facilityId),
-        phone: phone.trim() || undefined,
-        highestQualification: qualification.trim() || undefined,
-      });
+      const saved =
+        isEditing && admin
+          ? await updateFacilityAdmin(admin.id, {
+              name: fullName,
+              firstName: firstName.trim(),
+              lastName: lastName.trim(),
+              email: email.trim().toLowerCase(),
+              ...(trimmedPassword ? { password: trimmedPassword } : {}),
+              facilityId: Number(facilityId),
+              phone: phone.trim(),
+              highestQualification: qualification.trim(),
+            })
+          : await createFacilityAdmin({
+              name: fullName,
+              firstName: firstName.trim(),
+              lastName: lastName.trim(),
+              email: email.trim().toLowerCase(),
+              password: trimmedPassword,
+              facilityId: Number(facilityId),
+              phone: phone.trim() || undefined,
+              highestQualification: qualification.trim() || undefined,
+            });
 
       resetForm();
       onOpenChange(false);
-      onSuccess(created);
+      onSuccess(saved);
     } catch (err: any) {
       setErrorMessage(
-        err?.message || "Failed to create facility administrator. Please check inputs and try again."
+        err?.message ||
+          `Failed to ${isEditing ? "update" : "create"} facility administrator. Please check inputs and try again.`
       );
     } finally {
       setIsSubmitting(false);
@@ -256,8 +288,12 @@ export function FacilityAdminFormDialog({
     <ModalWrapper
       open={open}
       onOpenChange={handleOpenChange}
-      title="Add Facility Administrator"
-      description="Create an administrator profile to manage mentorship operations and midwives at a healthcare facility."
+      title={isEditing ? "Edit Facility Administrator" : "Add Facility Administrator"}
+      description={
+        isEditing
+          ? "Update administrator contact details, qualification, or facility assignment."
+          : "Create an administrator profile to manage mentorship operations and midwives at a healthcare facility."
+      }
       maxWidth="sm:max-w-[560px]"
     >
       <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
@@ -411,18 +447,22 @@ export function FacilityAdminFormDialog({
             id="admin-qualification"
             value={qualification}
             onChange={(e) => setQualification(e.target.value)}
+            placeholder="e.g. MD, MPH, BSc Midwifery"
             autoComplete="off"
             className="h-9 text-sm"
           />
         </div>
 
-        {/* Generated Temporary Password */}
+        {/* Temporary Password / Optional Password Reset */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <Label htmlFor="admin-password" className="text-xs font-semibold text-gray-700">
-              Temporary Password <span className="text-red-500">*</span>
+              {isEditing ? "Reset Password (Optional)" : "Temporary Password"}{" "}
+              {!isEditing && <span className="text-red-500">*</span>}
             </Label>
-            <span className="text-[11px] text-emerald-700 font-medium">Auto-generated</span>
+            <span className="text-[11px] text-emerald-700 font-medium">
+              {isEditing ? "Leave blank to keep current" : "Auto-generated"}
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -435,7 +475,8 @@ export function FacilityAdminFormDialog({
                   setPassword(e.target.value);
                   if (passwordError) setPasswordError(null);
                 }}
-                required
+                required={!isEditing}
+                placeholder={isEditing ? "Leave empty to keep unchanged..." : undefined}
                 autoComplete="new-password"
                 className={cn(
                   "h-9 font-mono text-xs font-medium text-gray-800 pr-9 bg-gray-50/50",
@@ -513,8 +554,10 @@ export function FacilityAdminFormDialog({
             {isSubmitting ? (
               <>
                 <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                Registering Admin...
+                {isEditing ? "Saving Changes..." : "Registering Admin..."}
               </>
+            ) : isEditing ? (
+              "Save Changes"
             ) : (
               "Create Facility Admin"
             )}

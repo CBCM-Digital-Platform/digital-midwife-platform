@@ -84,6 +84,7 @@ export const ENDPOINTS = {
       `/api/v1/exams/${examId}/mentees/${menteeId}/grant-post-test-access`,
   },
   PROGRESS: {
+    SUMMARY: "/api/v1/progress/summary",
     MENTEE_COMPETENCIES: (menteeId: string | number) =>
       `/api/v1/progress/mentees/${menteeId}/competencies`,
   },

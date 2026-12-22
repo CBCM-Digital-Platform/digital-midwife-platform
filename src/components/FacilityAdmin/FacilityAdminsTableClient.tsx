@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
 import {
   Users,
@@ -12,6 +13,7 @@ import {
   ShieldAlert,
   Clock,
   Eye,
+  Edit2,
   CheckCircle2,
   X,
   AlertCircle,
@@ -35,8 +37,10 @@ export function FacilityAdminsTableClient({
   initialAdmins,
   facilities,
 }: FacilityAdminsTableClientProps) {
+  const router = useRouter();
   const [admins, setAdmins] = useState<FacilityAdmin[]>(initialAdmins);
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [selectedAdminForEdit, setSelectedAdminForEdit] = useState<FacilityAdmin | null>(null);
   const [selectedAdminForDetail, setSelectedAdminForDetail] = useState<FacilityAdmin | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [facilityFilter, setFacilityFilter] = useState<string>("all");
@@ -55,11 +59,38 @@ export function FacilityAdminsTableClient({
   }, [toastMessage]);
 
   const handleCreated = (newAdmin: FacilityAdmin) => {
-    setAdmins((prev) => [newAdmin, ...prev]);
+    const matchedFacility =
+      newAdmin.facilityId !== undefined
+        ? facilities.find((f) => String(f.id) === String(newAdmin.facilityId))
+        : undefined;
+    const enrichedAdmin: FacilityAdmin = matchedFacility?.name
+      ? { ...newAdmin, facilityName: matchedFacility.name }
+      : newAdmin;
+    setAdmins((prev) => [enrichedAdmin, ...prev]);
     setToastMessage({
       type: "success",
-      text: `Facility administrator "${newAdmin.name}" was successfully registered.`,
+      text: `Facility administrator "${enrichedAdmin.name}" was successfully registered.`,
     });
+    router.refresh();
+  };
+
+  const handleUpdated = (updatedAdmin: FacilityAdmin) => {
+    const matchedFacility =
+      updatedAdmin.facilityId !== undefined
+        ? facilities.find((f) => String(f.id) === String(updatedAdmin.facilityId))
+        : undefined;
+    const enrichedAdmin: FacilityAdmin = matchedFacility?.name
+      ? { ...updatedAdmin, facilityName: matchedFacility.name }
+      : updatedAdmin;
+    setAdmins((prev) =>
+      prev.map((a) => (a.id === enrichedAdmin.id ? enrichedAdmin : a))
+    );
+    setSelectedAdminForEdit(null);
+    setToastMessage({
+      type: "success",
+      text: `Facility administrator "${enrichedAdmin.name}" was updated.`,
+    });
+    router.refresh();
   };
 
   const handleStatusChange = async (adminId: string, newStatus: FacilityAdminStatus) => {
@@ -103,12 +134,10 @@ export function FacilityAdminsTableClient({
   // Stat metrics
   const totalCount = admins.length;
   const activeCount = admins.filter((a) => a.status === "active").length;
+  const pendingCount = admins.filter((a) => a.status === "pending").length;
   const inactiveOrSuspended = admins.filter(
     (a) => a.status === "inactive" || a.status === "suspended"
   ).length;
-  const uniqueFacilitiesCount = new Set(
-    admins.map((a) => a.facilityId).filter(Boolean)
-  ).size;
 
   // TanStack Column Definitions
   const columns = useMemo<ColumnDef<FacilityAdmin>[]>(
@@ -144,30 +173,25 @@ export function FacilityAdminsTableClient({
           return (
             <div className="flex items-center gap-2">
               <Building2 className="h-4 w-4 text-[#194611] shrink-0" />
-              <div className="flex flex-col min-w-0">
-                <span className="font-medium text-gray-900 truncate">
-                  {admin.facilityName}
-                </span>
-                {admin.facilityId && (
-                  <span className="text-[11px] text-gray-400 font-mono">
-                    ID: #{admin.facilityId}
-                  </span>
-                )}
-              </div>
+              <span className="font-medium text-gray-900 truncate">
+                {admin.facilityName}
+              </span>
             </div>
           );
         },
       },
       {
         accessorKey: "highestQualification",
-        header: "Qualification / Title",
+        header: "Qualification",
         cell: ({ row }) => {
           const val = row.original.highestQualification;
-          return (
+          return val ? (
             <div className="flex items-center gap-1.5 text-xs text-gray-700">
               <Briefcase className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-              <span>{val || "Facility Lead"}</span>
+              <span>{val}</span>
             </div>
+          ) : (
+            <span className="text-xs text-gray-400">—</span>
           );
         },
       },
@@ -242,6 +266,11 @@ export function FacilityAdminsTableClient({
               icon: <Eye className="h-3.5 w-3.5" />,
               onClick: () => setSelectedAdminForDetail(admin),
             },
+            {
+              label: "Edit Profile",
+              icon: <Edit2 className="h-3.5 w-3.5" />,
+              onClick: () => setSelectedAdminForEdit(admin),
+            },
             ...(admin.status !== "active"
               ? [
                   {
@@ -311,63 +340,61 @@ export function FacilityAdminsTableClient({
 
       {/* Summary KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+        <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">
               Total Facility Admins
             </p>
             <p className="text-2xl font-bold text-gray-900 mt-1">{totalCount}</p>
-            <p className="text-xs text-gray-400 mt-0.5">Accredited hospital leads</p>
+            <p className="text-xs text-gray-400 mt-0.5 truncate">Registered administrators</p>
           </div>
-          <div className="h-10 w-10 rounded-lg bg-green-50 text-[#194611] flex items-center justify-center">
+          <div className="h-10 w-10 rounded-lg bg-green-50 text-[#194611] flex items-center justify-center shrink-0">
             <Users className="h-5 w-5" />
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-              Active In System
+        <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">
+              Active Admins
             </p>
             <p className="text-2xl font-bold text-emerald-600 mt-1">{activeCount}</p>
-            <p className="text-xs text-gray-400 mt-0.5">
+            <p className="text-xs text-gray-400 mt-0.5 truncate">
               {totalCount > 0
                 ? `${Math.round((activeCount / totalCount) * 100)}% operational`
                 : "0% operational"}
             </p>
           </div>
-          <div className="h-10 w-10 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+          <div className="h-10 w-10 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
             <ShieldCheck className="h-5 w-5" />
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-              Managed Facilities
+        <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">
+              Pending Review
             </p>
-            <p className="text-2xl font-bold text-gray-900 mt-1">
-              {uniqueFacilitiesCount}
-            </p>
-            <p className="text-xs text-gray-400 mt-0.5">Assigned healthcare centers</p>
+            <p className="text-2xl font-bold text-blue-700 mt-1">{pendingCount}</p>
+            <p className="text-xs text-gray-400 mt-0.5 truncate">Awaiting activation</p>
           </div>
-          <div className="h-10 w-10 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-            <Building2 className="h-5 w-5" />
+          <div className="h-10 w-10 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+            <Clock className="h-5 w-5" />
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+        <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">
               Inactive / Suspended
             </p>
             <p className="text-2xl font-bold text-amber-600 mt-1">
               {inactiveOrSuspended}
             </p>
-            <p className="text-xs text-gray-400 mt-0.5">Requires audit or action</p>
+            <p className="text-xs text-gray-400 mt-0.5 truncate">Restricted accounts</p>
           </div>
-          <div className="h-10 w-10 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
-            <Clock className="h-5 w-5" />
+          <div className="h-10 w-10 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+            <ShieldAlert className="h-5 w-5" />
           </div>
         </div>
       </div>
@@ -426,6 +453,15 @@ export function FacilityAdminsTableClient({
         onOpenChange={setIsAddOpen}
         facilities={facilities}
         onSuccess={handleCreated}
+      />
+
+      {/* Edit Facility Admin Dialog */}
+      <FacilityAdminFormDialog
+        open={Boolean(selectedAdminForEdit)}
+        onOpenChange={(open) => !open && setSelectedAdminForEdit(null)}
+        facilities={facilities}
+        admin={selectedAdminForEdit}
+        onSuccess={handleUpdated}
       />
 
       {/* Detail & Status Management Dialog */}

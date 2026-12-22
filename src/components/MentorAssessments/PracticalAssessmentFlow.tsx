@@ -752,14 +752,6 @@ export function PracticalAssessmentFlow({
                   <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-[#194611]">
                     <ClipboardCheck className="h-5 w-5" />
                   </span>
-                  {area.code && (
-                    <Badge
-                      variant="outline"
-                      className="text-[10px] font-semibold text-[#194611] border-emerald-200 bg-emerald-50/40"
-                    >
-                      {area.code}
-                    </Badge>
-                  )}
                 </div>
                 <h3 className="text-base font-bold text-gray-900 group-hover:text-[#194611] leading-snug">
                   {area.name}

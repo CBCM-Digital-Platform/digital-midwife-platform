@@ -331,7 +331,7 @@ export async function getCycleById(id: string | number): Promise<Cycle | null> {
         const rawFacList = extractList(facRes, ["items", "facilities"]);
         const facilityList: CycleFacility[] = rawFacList.map((f: any) => ({
             id: Number(f.id),
-            name: f.name || `Facility #${f.id}`,
+            name: f.name || "Unnamed Facility",
             type: f.type || "Health Facility",
             region: f.region || "",
         }));
@@ -521,7 +521,7 @@ export async function getFacilities(): Promise<Facility[]> {
         if (list.length > 0) {
             return list.map((f: any) => ({
                 id: String(f.id),
-                name: f.name || `Facility #${f.id}`,
+                name: f.name || "Unnamed Facility",
             }));
         }
 

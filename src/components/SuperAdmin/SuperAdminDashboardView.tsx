@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React from "react";
 import Link from "next/link";
 import {
   Building2,
@@ -24,7 +24,6 @@ import type { Facility } from "@/types/facility";
 import type { FacilityAdmin } from "@/types/facility-admin";
 import type { ThematicArea } from "@/types/thematic-area";
 import { cn, formatWelcomeName } from "@/lib/utils";
-import { getStoredAreas } from "@/services/thematic-areas.service";
 import { StatCard } from "@/components/common/StatCard";
 
 interface SuperAdminDashboardViewProps {
@@ -34,6 +33,10 @@ interface SuperAdminDashboardViewProps {
   thematicAreas: ThematicArea[];
   totalMentors: number;
   totalMentees: number;
+  activeMentors?: number;
+  activeMentees?: number;
+  facilitiesTotal?: number;
+  facilitiesActive?: number;
 }
 
 export function SuperAdminDashboardView({
@@ -43,34 +46,28 @@ export function SuperAdminDashboardView({
   thematicAreas,
   totalMentors,
   totalMentees,
+  facilitiesTotal,
+  facilitiesActive,
 }: SuperAdminDashboardViewProps) {
   const firstName = formatWelcomeName(userName);
+  const areas = thematicAreas;
 
-  // Synchronize thematic areas with client-side storage so count and cards match the table exactly
-  const [areas, setAreas] = useState<ThematicArea[]>(thematicAreas);
-
-  useEffect(() => {
-    const stored = getStoredAreas();
-    if (stored && stored.length > 0) {
-      setAreas(stored);
-    }
-  }, []);
-
-  // Calculated metrics
-  const activeFacilitiesCount = facilities.filter(
-    (f) => f.status === "active"
-  ).length;
+  // Calculated metrics backed by live API counts
+  const totalFacilitiesCount = facilitiesTotal ?? facilities.length;
+  const activeFacilitiesCount =
+    facilitiesActive ?? facilities.filter((f) => f.status === "active").length;
 
   const activeAdminsCount = facilityAdmins.filter(
     (a) => a.status === "active"
   ).length;
 
-  const activeAreasCount = areas.filter(
-    (a) => a.status === "active"
-  ).length;
-
   const totalCompetencies = areas.reduce(
-    (acc, curr) => acc + (curr.competenciesCount || 12),
+    (acc, curr) => acc + (curr.competenciesCount ?? 0),
+    0
+  );
+
+  const totalModules = areas.reduce(
+    (acc, curr) => acc + (curr.modulesCount ?? 0),
     0
   );
 
@@ -90,18 +87,11 @@ export function SuperAdminDashboardView({
       {/* 1. HEADER SECTION */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-200">
         <div>
-          <div className="flex flex-wrap items-center gap-2 mb-1.5">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-[#194611] border border-emerald-200">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              Super Administrator
-            </span>
-            <span className="text-xs text-gray-400">• National Mentorship Governance</span>
-          </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-[#194611] tracking-tight">
             Welcome back, {firstName}!
           </h1>
           <p className="text-xs sm:text-sm text-gray-500 mt-1 max-w-2xl">
-            National clinical mentorship & healthcare facility network oversight. Oversee accredited health facilities, appointed administrators, and clinical curriculum domains.
+            Manage health facilities, facility administrators, and clinical thematic areas.
           </p>
         </div>
 
@@ -135,7 +125,7 @@ export function SuperAdminDashboardView({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <StatCard
           title="Health Facilities"
-          value={facilities.length}
+          value={totalFacilitiesCount}
           subtext={
             <span className="text-xs text-emerald-700 font-semibold">
               {activeFacilitiesCount} Active Network
@@ -168,11 +158,11 @@ export function SuperAdminDashboardView({
         />
 
         <StatCard
-          title="Thematic Domains"
+          title="Thematic Areas"
           value={areas.length}
           subtext={
             <span className="text-xs text-purple-700 font-semibold">
-              {activeAreasCount} Active • {totalCompetencies} Skills
+              {totalModules} Modules • {totalCompetencies} Checklists
             </span>
           }
           icon={Layers}
@@ -186,10 +176,10 @@ export function SuperAdminDashboardView({
 
         <StatCard
           title="Clinicians Network"
-          value={totalClinicians > 0 ? totalClinicians : "48+"}
+          value={totalClinicians}
           subtext={
             <span className="text-xs text-amber-700 font-semibold">
-              {totalMentors > 0 ? totalMentors : 18} Mentors • {totalMentees > 0 ? totalMentees : 30} Mentees
+              {totalMentors} Mentors • {totalMentees} Mentees
             </span>
           }
           icon={Users}
@@ -393,7 +383,7 @@ export function SuperAdminDashboardView({
           </div>
         </div>
 
-        {/* RIGHT COLUMN: THEMATIC DOMAINS & PLATFORM TOOLS */}
+        {/* RIGHT COLUMN: THEMATIC AREAS & PLATFORM TOOLS */}
         <div className="space-y-6">
           {/* Card D: Clinical Thematic Areas Preview */}
           <div className="bg-white rounded-xl border border-gray-200 shadow-xs p-6">
@@ -401,7 +391,7 @@ export function SuperAdminDashboardView({
               <div className="flex items-center gap-2">
                 <Layers className="w-4 h-4 text-[#194611]" />
                 <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider">
-                  Thematic Domains
+                  Thematic Areas
                 </h3>
               </div>
               <Link
@@ -418,25 +408,17 @@ export function SuperAdminDashboardView({
                   key={area.id}
                   className="p-3 rounded-lg border border-gray-100 hover:border-emerald-200 hover:bg-emerald-50/30 transition flex flex-col gap-1.5"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-gray-100 text-gray-800">
-                      {area.code}
-                    </span>
-                    <span className="text-[11px] font-medium text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100 capitalize">
-                      {area.status.replace("_", " ")}
-                    </span>
-                  </div>
                   <p className="text-xs font-semibold text-gray-900 line-clamp-1">
                     {area.name}
                   </p>
                   <div className="flex items-center justify-between text-[11px] text-gray-500 pt-1">
                     <span className="inline-flex items-center gap-1">
                       <Award className="w-3 h-3 text-gray-400" />
-                      {area.competenciesCount || 12} Skills
+                      {area.competenciesCount ?? 0} Checklists
                     </span>
                     <span className="inline-flex items-center gap-1">
                       <BookOpen className="w-3 h-3 text-gray-400" />
-                      {area.modulesCount || 3} Modules
+                      {area.modulesCount ?? 0} Modules
                     </span>
                   </div>
                 </div>

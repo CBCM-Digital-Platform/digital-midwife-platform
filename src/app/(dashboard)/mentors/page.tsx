@@ -10,7 +10,10 @@ import {
 import { UsersTable } from "@/components/User/UsersTable";
 import { AddUserDialog } from "@/components/User/AddUserDialog";
 import { UserStatsCards, StatCardProps } from "@/components/User/UserStatsCards";
+import { apiClient } from "@/lib/api-client";
+import { ENDPOINTS } from "@/services/endpoints";
 import { getMentors } from "@/services/users.service";
+import { getFacility } from "@/services/facilities.service";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 
@@ -28,10 +31,23 @@ export default async function MentorsPage() {
   }
 
   const facilityId = sessionUser?.facility_id ?? sessionUser?.facilityId;
-  const mentors = await getMentors(facilityId);
+  const [mentors, analyticsRes] = await Promise.all([
+    getMentors(facilityId),
+    apiClient<any>(ENDPOINTS.ANALYTICS.DASHBOARD).catch(() => null),
+  ]);
+  const analytics = analyticsRes?.data ?? analyticsRes;
+  const facilityName =
+    facilityId !== undefined && facilityId !== null
+      ? mentors[0]?.facility && mentors[0].facility !== "Assigned Facility"
+        ? mentors[0].facility
+        : (await getFacility(String(facilityId)))?.name
+      : undefined;
 
-  const totalMentors = mentors.length;
-  const activeCount = mentors.filter((m) => m.status === "active").length;
+  const listActiveCount = mentors.filter((m) => m.status === "active").length;
+  const totalMentors =
+    Number(analytics?.mentors?.total) > 0 ? Number(analytics.mentors.total) : mentors.length;
+  const activeCount =
+    Number(analytics?.mentors?.active) > 0 ? Number(analytics.mentors.active) : listActiveCount;
   const pendingCount = mentors.filter((m) => m.status === "pending").length;
   const operationalPercentage =
     totalMentors > 0
@@ -74,7 +90,7 @@ export default async function MentorsPage() {
     {
       title: "Thematic Areas Covered",
       value: uniqueThematicAreasCount,
-      subtext: `${uniqueThematicAreasCount} distinct clinical domains`,
+      subtext: `${uniqueThematicAreasCount} thematic areas`,
       icon: CheckCircle2,
       iconColor: "bg-purple-50 text-purple-600",
       accentBarColor: "bg-purple-600",
@@ -99,7 +115,7 @@ export default async function MentorsPage() {
             <span>Batch Import</span>
           </button>
 
-          <AddUserDialog role="mentor" facilityId={facilityId} />
+          <AddUserDialog role="mentor" facilityId={facilityId} facilityName={facilityName} />
         </div>
       </div>
 

@@ -1,20 +1,10 @@
 import { apiClient } from "@/lib/api-client";
+import { ENDPOINTS } from "@/services/endpoints";
+import { getFacility, getFacilityNameMap } from "@/services/facilities.service";
 import { THEMATIC_AREA_ID_MAP, resolveThematicAreaName } from "@/services/thematic-areas.service";
 import type { MentorUser, MenteeUser, ClinicalUser, MentorSummaryStats, MenteeSummaryStats } from "@/types/user";
 
 export { THEMATIC_AREA_ID_MAP, resolveThematicAreaName };
-
-/**
- * Facility ID mapping for resolving backend facility_id numbers into human-readable facility names.
- */
-export const FACILITY_ID_MAP: Record<number | string, string> = {
-  1: "Tirunesh Beijing General Hospital",
-  2: "Oda Bultu Hospital",
-  3: "St. Paul's Hospital (SPHMMC)",
-  4: "Tikur Anbessa Specialized Hospital (TASH)",
-  5: "Zewditu Memorial Hospital",
-  6: "Yekatit 12 Hospital Medical College",
-};
 
 export const USER_META_STORAGE_KEY = "cbcm_user_meta_store";
 
@@ -56,7 +46,11 @@ export function saveUserMeta(key: string, meta: StoredUserMeta): void {
  * Normalizes raw backend user models (snake_case full_name, facility_id, highest_qualification, etc.)
  * into strongly-typed frontend ClinicalUser (MentorUser | MenteeUser) domain models.
  */
-export function normalizeUser(raw: any, defaultRole: "mentor" | "mentee"): ClinicalUser {
+export function normalizeUser(
+  raw: any,
+  defaultRole: "mentor" | "mentee",
+  facilityLookup?: Map<string, string>
+): ClinicalUser {
   if (!raw) return {} as ClinicalUser;
 
   const id = String(raw.id ?? raw._id ?? `user-${Date.now()}`);
@@ -98,11 +92,15 @@ export function normalizeUser(raw: any, defaultRole: "mentor" | "mentee"): Clini
       ? Number(raw.facilityId)
       : undefined;
 
+  const lookedUpFacility =
+    facilityId !== undefined ? facilityLookup?.get(String(facilityId)) : undefined;
+
   const facility =
     (typeof raw.facility === "object" ? raw.facility?.name : raw.facility) ||
     raw.facility_name ||
-    (facilityId !== undefined && FACILITY_ID_MAP[facilityId]) ||
-    (facilityId !== undefined ? `Facility #${facilityId}` : "Unassigned Facility");
+    raw.facilityName ||
+    lookedUpFacility ||
+    (facilityId !== undefined ? "Assigned Facility" : "Unassigned Facility");
 
   // Deep extractor searching raw root and nested objects (user, profile, mentor, details, etc.)
   const extractValue = (...keys: string[]): string | undefined => {
@@ -341,10 +339,11 @@ export async function getMentors(facilityId?: number | string): Promise<MentorUs
   try {
     const { getAssignments, getStoredCreatedAssignments, groupAssignmentsByMentor } = await import("@/services/assignments.service");
     const { getThematicAreas } = await import("@/services/thematic-areas.service");
-    const [res, assignmentsList, thematicAreasList] = await Promise.all([
+    const [res, assignmentsList, thematicAreasList, facilityLookup] = await Promise.all([
       apiClient<any>(`/api/v1/users?${query.toString()}`),
       getAssignments(activeFacilityId).catch(() => []),
       getThematicAreas().catch(() => []),
+      getFacilityNameMap().catch(() => new Map<string, string>()),
     ]);
 
     const thematicAreaLookup = new Map<string, string>();
@@ -377,7 +376,7 @@ export async function getMentors(facilityId?: number | string): Promise<MentorUs
 
     const rawList = Array.isArray(res) ? res : res?.data?.users || res?.data || res?.users || [];
     let list = (rawList || []).map((u: any) => {
-      const mentor = normalizeUser(u, "mentor") as MentorUser;
+      const mentor = normalizeUser(u, "mentor", facilityLookup) as MentorUser;
       const countById = mentorMenteesCountMap.get(String(mentor.id).trim());
       const countByName = mentorMenteesCountMap.get(String(mentor.name).trim().toLowerCase());
       const count = countById !== undefined ? countById : countByName;
@@ -428,9 +427,10 @@ export async function getMentees(facilityId?: number | string): Promise<MenteeUs
 
   try {
     const { getAssignments, getStoredCreatedAssignments, groupAssignmentsByMentor } = await import("@/services/assignments.service");
-    const [res, assignmentsList] = await Promise.all([
+    const [res, assignmentsList, facilityLookup] = await Promise.all([
       apiClient<any>(`/api/v1/users?${query.toString()}`),
       getAssignments(activeFacilityId).catch(() => []),
+      getFacilityNameMap().catch(() => new Map<string, string>()),
     ]);
 
     const storedAssignments = typeof window !== "undefined" ? getStoredCreatedAssignments() : [];
@@ -478,7 +478,7 @@ export async function getMentees(facilityId?: number | string): Promise<MenteeUs
 
     const rawList = Array.isArray(res) ? res : res?.data?.users || res?.data || res?.users || [];
     let list = (rawList || []).map((u: any) => {
-      const mentee = normalizeUser(u, "mentee") as MenteeUser;
+      const mentee = normalizeUser(u, "mentee", facilityLookup) as MenteeUser;
       const assignedById = assignmentMap.get(String(mentee.id).trim());
       const assignedByName = assignmentMap.get(String(mentee.name).trim().toLowerCase());
       const assigned = assignedById || assignedByName;
@@ -501,24 +501,16 @@ export async function getMentees(facilityId?: number | string): Promise<MenteeUs
 }
 
 export async function getMentorStats(facilityId?: number | string): Promise<MentorSummaryStats> {
-  const query = new URLSearchParams({ role: "mentor" });
-  if (facilityId !== undefined && facilityId !== null && String(facilityId).trim() !== "") {
-    query.set("facility_id", String(facilityId));
-  }
   try {
-    const res = await apiClient<any>(`/api/v1/users/stats?${query.toString()}`);
-    if (res?.data || res?.stats) {
-      return (res?.data || res?.stats) as MentorSummaryStats;
-    }
-  } catch (error: any) {
-    console.warn("Could not fetch mentor stats from /api/v1/users/stats, deriving from mentors list:", error?.message || error);
-  }
-
-  // Derive real statistics from mentors list
-  try {
-    const mentors = await getMentors(facilityId);
-    const totalMentors = mentors.length;
-    const activeCount = mentors.filter((m) => m.status === "active").length;
+    const [analyticsRes, mentors] = await Promise.all([
+      apiClient<any>(ENDPOINTS.ANALYTICS.DASHBOARD).catch(() => null),
+      getMentors(facilityId),
+    ]);
+    const analytics = analyticsRes?.data ?? analyticsRes;
+    const totalMentors = Number(analytics?.mentors?.total ?? mentors.length);
+    const activeCount = Number(
+      analytics?.mentors?.active ?? mentors.filter((m) => m.status === "active").length
+    );
     const pendingCount = mentors.filter((m) => m.status === "pending").length;
     const inactiveCount = mentors.filter((m) => m.status === "inactive" || m.status === "suspended").length;
 
@@ -547,26 +539,27 @@ export async function getMentorStats(facilityId?: number | string): Promise<Ment
 }
 
 export async function getMenteeStats(facilityId?: number | string): Promise<MenteeSummaryStats> {
-  const query = new URLSearchParams({ role: "mentee" });
-  if (facilityId !== undefined && facilityId !== null && String(facilityId).trim() !== "") {
-    query.set("facility_id", String(facilityId));
-  }
   try {
-    const res = await apiClient<any>(`/api/v1/users/stats?${query.toString()}`);
-    if (res?.data || res?.stats) {
-      return (res?.data || res?.stats) as MenteeSummaryStats;
-    }
-  } catch (error: any) {
-    console.warn("Could not fetch mentee stats from /api/v1/users/stats, deriving from mentees list:", error?.message || error);
-  }
-
-  // Derive real statistics from mentees list
-  try {
-    const mentees = await getMentees(facilityId);
-    const totalMentees = mentees.length;
-    const activeInRotation = mentees.filter((m) => m.status === "active").length;
+    const [analyticsRes, progressRes, mentees] = await Promise.all([
+      apiClient<any>(ENDPOINTS.ANALYTICS.DASHBOARD).catch(() => null),
+      apiClient<any>(
+        ENDPOINTS.PROGRESS.SUMMARY,
+        facilityId !== undefined && facilityId !== null && String(facilityId).trim() !== ""
+          ? { params: { facility_id: facilityId } }
+          : undefined
+      ).catch(() => null),
+      getMentees(facilityId),
+    ]);
+    const analytics = analyticsRes?.data ?? analyticsRes;
+    const progress = progressRes?.data ?? progressRes;
+    const totalMentees = Number(analytics?.mentees?.total ?? mentees.length);
+    const activeInRotation = Number(
+      analytics?.mentees?.active ?? mentees.filter((m) => m.status === "active").length
+    );
     const pendingOrientation = mentees.filter((m) => m.status === "pending").length;
     const operationalPercentage = totalMentees > 0 ? `${Math.round((activeInRotation / totalMentees) * 100)}%` : "0%";
+    const avgKnowledgeMastery =
+      typeof progress?.average_score === "number" ? Math.round(progress.average_score) : 0;
 
     return {
       totalMentees,
@@ -575,7 +568,7 @@ export async function getMenteeStats(facilityId?: number | string): Promise<Ment
       operationalPercentage,
       pendingOrientation,
       pendingStage: pendingOrientation > 0 ? "Orientation Pending" : "None",
-      avgKnowledgeMastery: 0,
+      avgKnowledgeMastery,
       cohortTrend: "+0%",
     };
   } catch {
@@ -602,10 +595,22 @@ export async function createUser(data: Partial<ClinicalUser>): Promise<ClinicalU
  */
 export async function getUserById(id: string, facilityId?: number | string): Promise<ClinicalUser> {
   const { getAssignments, getStoredCreatedAssignments, groupAssignmentsByMentor } = await import("@/services/assignments.service");
-  const res = await apiClient.get<any>(`/api/v1/users/${id}`).catch(() => null);
+  const [res, facilityLookup] = await Promise.all([
+    apiClient.get<any>(`/api/v1/users/${id}`).catch(() => null),
+    getFacilityNameMap().catch(() => new Map<string, string>()),
+  ]);
   const rawData = res?.data?.user || res?.data?.users?.[0] || res?.data || res?.user || res;
   const raw = Array.isArray(rawData) ? rawData[0] : rawData;
-  const user = raw ? normalizeUser(raw, raw?.role || "mentee") : ({ id, role: "mentor" } as any);
+  if (raw) {
+    const rawFacId = raw.facility_id ?? raw.facilityId;
+    if (rawFacId !== undefined && rawFacId !== null && !facilityLookup.has(String(rawFacId))) {
+      const fac = await getFacility(String(rawFacId)).catch(() => null);
+      if (fac?.name) facilityLookup.set(String(rawFacId), fac.name);
+    }
+  }
+  const user = raw
+    ? normalizeUser(raw, raw?.role || "mentee", facilityLookup)
+    : ({ id, role: "mentor" } as any);
 
   const storedMeta =
     getStoredUserMeta(String(id)) ||
@@ -714,6 +719,76 @@ export interface ChangeUserStatusResult {
   status: string;
 }
 
+export interface UpdateClinicalUserInput {
+  fullName?: string;
+  email?: string;
+  phone?: string | null;
+  highestQualification?: string | null;
+  thematicAreaId?: number | null;
+  facilityId?: number | null;
+  password?: string;
+}
+
+/**
+ * Updates a mentor or mentee account via PATCH /api/v1/users/{id}.
+ */
+export async function updateUser(
+  id: string,
+  data: UpdateClinicalUserInput
+): Promise<ClinicalUser> {
+  const payload: Record<string, any> = {};
+  if (data.fullName !== undefined && data.fullName.trim()) {
+    payload.full_name = data.fullName.trim();
+  }
+  if (data.email !== undefined && data.email.trim()) {
+    payload.email = data.email.trim().toLowerCase();
+  }
+  if (data.phone !== undefined) {
+    payload.phone = data.phone === null ? null : data.phone.trim();
+  }
+  if (data.highestQualification !== undefined) {
+    payload.highest_qualification =
+      data.highestQualification === null ? null : data.highestQualification.trim();
+  }
+  if (data.thematicAreaId !== undefined) {
+    payload.thematic_area_id = data.thematicAreaId;
+  }
+  if (data.facilityId !== undefined) {
+    payload.facility_id = data.facilityId;
+  }
+  if (data.password?.trim()) {
+    payload.password = data.password.trim();
+  }
+
+  const res = await apiClient.patch<any>(`/api/v1/users/${id}`, payload);
+  const raw = res?.data?.user || res?.data || res?.user || res;
+
+  let facilityLookup: Map<string, string> | undefined;
+  const rawFacId = raw?.facility_id ?? raw?.facilityId ?? payload.facility_id;
+  if (rawFacId !== undefined && rawFacId !== null && !raw?.facility?.name && !raw?.facility_name) {
+    const fac = await getFacility(String(rawFacId)).catch(() => null);
+    if (fac?.name) {
+      facilityLookup = new Map([[String(rawFacId), fac.name]]);
+    }
+  }
+
+  const updated = normalizeUser(raw, raw?.role || "mentee", facilityLookup);
+
+  if (typeof window !== "undefined") {
+    const meta: StoredUserMeta = {
+      phone: updated.phone,
+      highestQualification: updated.highestQualification,
+      thematicArea: updated.thematicArea,
+      thematicAreaId: updated.thematicAreaId,
+    };
+    if (updated.id) saveUserMeta(String(updated.id), meta);
+    if (updated.email) saveUserMeta(String(updated.email).toLowerCase(), meta);
+    if (updated.name) saveUserMeta(updated.name.toLowerCase(), meta);
+  }
+
+  return updated;
+}
+
 /**
  * Updates a user's status via PATCH /api/v1/users/{id}/status.
  */
@@ -723,11 +798,19 @@ export async function changeUserStatus(
 ): Promise<ChangeUserStatusResult> {
   const res = await apiClient.patch<any>(`/api/v1/users/${id}/status`, { status });
   const raw = res?.data?.user || res?.data || res?.user;
+  let facilityLookup: Map<string, string> | undefined;
+  const rawFacId = raw?.facility_id ?? raw?.facilityId;
+  if (rawFacId !== undefined && rawFacId !== null && !raw?.facility?.name && !raw?.facility_name) {
+    const fac = await getFacility(String(rawFacId)).catch(() => null);
+    if (fac?.name) {
+      facilityLookup = new Map([[String(rawFacId), fac.name]]);
+    }
+  }
 
   return {
     success: res?.success ?? true,
     message: res?.message,
-    user: raw ? normalizeUser(raw, raw?.role || "mentee") : undefined,
+    user: raw ? normalizeUser(raw, raw?.role || "mentee", facilityLookup) : undefined,
     status,
   };
 }

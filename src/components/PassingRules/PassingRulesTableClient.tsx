@@ -148,18 +148,13 @@ export function PassingRulesTableClient({
       },
       {
         accessorKey: "thematicAreaName",
-        header: "Clinical Domain",
+        header: "Thematic Area",
         cell: ({ row }) => {
           const rule = row.original;
           return (
             <div className="flex items-center gap-2 max-w-[240px]">
-              {rule.thematicAreaCode && (
-                <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-[#194611] border border-emerald-200 shrink-0">
-                  {rule.thematicAreaCode}
-                </span>
-              )}
-              <span className="text-xs font-medium text-gray-800 truncate" title={rule.thematicAreaName || `Domain #${rule.thematic_area_id}`}>
-                {rule.thematicAreaName || (rule.thematic_area_id ? `Domain #${rule.thematic_area_id}` : "All Domains")}
+              <span className="text-xs font-medium text-gray-800 truncate" title={rule.thematicAreaName || "Thematic Area"}>
+                {rule.thematicAreaName || "All Thematic Areas"}
               </span>
             </div>
           );
@@ -313,7 +308,7 @@ export function PassingRulesTableClient({
       <DataTable
         columns={columns}
         data={filteredData}
-        searchPlaceholder="Search passing rules by cycle or clinical domain..."
+        searchPlaceholder="Search passing rules by cycle or thematic area..."
         emptyMessage={
           rules.length === 0
             ? "No assessment passing rules have been configured yet. Click 'New Passing Rule' to define score thresholds."
@@ -366,12 +361,12 @@ export function PassingRulesTableClient({
                 value={thematicFilter}
                 onChange={(e) => setThematicFilter(e.target.value)}
                 className="h-9 px-3 py-1 bg-white border border-gray-200 rounded-lg text-xs font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#194611] cursor-pointer max-w-[180px] truncate"
-                aria-label="Filter by clinical domain"
+                aria-label="Filter by thematic area"
               >
-                <option value="all">All Domains</option>
+                <option value="all">All Thematic Areas</option>
                 {thematicAreas.map((ta) => (
                   <option key={ta.id} value={ta.id}>
-                    [{ta.code}] {ta.name}
+                    {ta.name}
                   </option>
                 ))}
               </select>

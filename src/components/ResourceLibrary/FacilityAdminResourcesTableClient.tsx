@@ -307,13 +307,7 @@ export function FacilityAdminResourcesTableClient({
       {/* Page Header */}
       <PageHeader
         title="Resource Library"
-        description="Browse accredited clinical guidelines, reference manuals, and instructional videos to assign to facility preceptors."
-        badge={
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#194611]/10 text-[#194611] border border-[#194611]/20">
-            <Building2 className="w-3 h-3 text-[#FDD028]" />
-            Facility Admin
-          </span>
-        }
+        description="Browse clinical guidelines, reference manuals, and instructional videos."
       />
 
       {/* Summary Stat Cards */}

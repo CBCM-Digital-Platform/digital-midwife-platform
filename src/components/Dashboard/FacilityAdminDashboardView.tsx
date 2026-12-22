@@ -8,8 +8,6 @@ import {
   Calendar,
   ArrowRight,
   Plus,
-  ShieldCheck,
-  Award,
   ChevronRight,
 } from "lucide-react";
 import { StatCard } from "@/components/common/StatCard";
@@ -22,14 +20,12 @@ export interface FacilityAdminDashboardViewProps {
     region?: string;
     type?: string;
   };
-  activeCycle?: {
-    name: string;
-    status: string;
-    start_date?: string;
-    end_date?: string;
-  } | null;
+  cyclesCount?: number;
+  activeCyclesCount?: number;
   facilityMentors: any[];
   facilityMentees: any[];
+  totalMentorsCount?: number;
+  totalMenteesCount?: number;
   totalClinicians: number;
   activeMentors: number;
   activeMentees: number;
@@ -39,34 +35,34 @@ export interface FacilityAdminDashboardViewProps {
 
 export function FacilityAdminDashboardView({
   displayName,
-  userRoleLabel,
   primaryFacility,
-  activeCycle,
+  cyclesCount = 0,
+  activeCyclesCount = 0,
   facilityMentors,
   facilityMentees,
+  totalMentorsCount,
+  totalMenteesCount,
   totalClinicians,
   activeMentors,
   activeMentees,
   facilities,
   userFacilityId,
 }: FacilityAdminDashboardViewProps) {
+  const totalCycles = cyclesCount;
+  const activeCycles = activeCyclesCount;
+  const mentorsTotal = totalMentorsCount ?? facilityMentors.length;
+  const menteesTotal = totalMenteesCount ?? facilityMentees.length;
+
   return (
     <div className="max-w-7xl mx-auto space-y-8">
       {/* HEADER SECTION */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-gray-200">
         <div>
-          <div className="flex flex-wrap items-center gap-2 mb-1">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              {userRoleLabel}
-            </span>
-            <span className="text-xs text-gray-500">• {primaryFacility.name}</span>
-          </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-[#194611] tracking-tight">
             Welcome back, {displayName}!
           </h1>
           <p className="text-xs sm:text-sm text-gray-500 mt-1">
-            Live facility management, clinical mentorship cohorts, and regional health operations.
+            Manage facility mentors, mentees, assignments, and mentorship cycles.
           </p>
         </div>
 
@@ -91,11 +87,36 @@ export function FacilityAdminDashboardView({
       {/* METRICS ROW */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <StatCard
+          title={userFacilityId ? "Assigned Facility" : "Facilities"}
+          value={userFacilityId ? primaryFacility.name : (facilities.length || 0)}
+          valueClassName={
+            userFacilityId
+              ? "text-sm sm:text-base font-bold leading-snug whitespace-normal line-clamp-2"
+              : undefined
+          }
+          subtext={
+            <span className="text-xs text-purple-700 font-medium truncate capitalize">
+              {userFacilityId
+                ? [
+                    primaryFacility.type ? primaryFacility.type.replace(/_/g, " ") : "",
+                    primaryFacility.region,
+                  ]
+                    .filter(Boolean)
+                    .join(" • ") || "Facility Profile"
+                : "Regional health centers connected"}
+            </span>
+          }
+          icon={Building2}
+          iconColor="text-purple-700"
+          iconBgColor="bg-purple-50"
+        />
+
+        <StatCard
           title="Clinical Mentors"
           value={activeMentors}
           subtext={
             <span className="text-xs text-emerald-700 font-medium">
-              {facilityMentors.length} registered preceptors
+              {mentorsTotal} registered preceptors
             </span>
           }
           icon={UserCheck}
@@ -108,7 +129,7 @@ export function FacilityAdminDashboardView({
           value={activeMentees}
           subtext={
             <span className="text-xs text-blue-700 font-medium">
-              {facilityMentees.length} in clinical rotation
+              {menteesTotal} in clinical rotation
             </span>
           }
           icon={Users}
@@ -117,44 +138,19 @@ export function FacilityAdminDashboardView({
         />
 
         <StatCard
-          title="Current Cycle"
-          value={activeCycle ? activeCycle.name : "No Active Cycle"}
-          statusBadge={
-            activeCycle
-              ? {
-                  label: `Status: ${activeCycle.status}`,
-                  className: "bg-amber-100 text-amber-800",
-                }
-              : {
-                  label: "None Created",
-                  className: "bg-gray-100 text-gray-600",
-                }
-          }
+          title="Mentorship Cycles"
+          value={totalCycles}
           subtext={
-            activeCycle ? undefined : (
-              <span className="text-xs text-gray-500 font-medium">
-                Create a cycle to activate cohort
-              </span>
-            )
+            <span className="text-xs text-amber-700 font-medium">
+              {totalCycles > 0
+                ? `${activeCycles} active cohort${activeCycles === 1 ? "" : "s"}`
+                : "No cycles created yet"}
+            </span>
           }
+          action={{ label: "Manage", href: "/cycles" }}
           icon={Calendar}
           iconColor="text-amber-700"
           iconBgColor="bg-amber-50"
-        />
-
-        <StatCard
-          title={userFacilityId ? "Assigned Facility" : "Facilities"}
-          value={userFacilityId ? primaryFacility.name : (facilities.length || 0)}
-          subtext={
-            <span className="text-xs text-purple-700 font-medium truncate">
-              {userFacilityId
-                ? `${primaryFacility.type || "Hospital"} • ${primaryFacility.region || "Operational"}`
-                : "Regional health centers connected"}
-            </span>
-          }
-          icon={Building2}
-          iconColor="text-purple-700"
-          iconBgColor="bg-purple-50"
         />
       </div>
 
@@ -230,50 +226,8 @@ export function FacilityAdminDashboardView({
           </div>
         </div>
 
-        {/* RIGHT COLUMN: COHORT DETAILS & QUICK SHORTCUTS */}
+        {/* RIGHT COLUMN: QUICK SHORTCUTS */}
         <div className="space-y-6">
-          {/* COHORT STATUS CARD */}
-          <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
-            <div className="flex items-center gap-2 mb-3">
-              <Award className="w-5 h-5 text-[#194611]" />
-              <h3 className="text-base font-bold text-gray-900">Active Cohort</h3>
-            </div>
-
-            {activeCycle ? (
-              <div className="space-y-3 text-sm">
-                <div>
-                  <span className="text-xs text-gray-500 block">Cycle Name</span>
-                  <span className="font-semibold text-gray-900">{activeCycle.name}</span>
-                </div>
-                <div>
-                  <span className="text-xs text-gray-500 block">Duration Range</span>
-                  <span className="font-medium text-gray-700">
-                    {activeCycle.start_date && activeCycle.end_date
-                      ? `${activeCycle.start_date} → ${activeCycle.end_date}`
-                      : "Schedule not configured"}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-xs text-gray-500 block">Target Facility</span>
-                  <span className="font-medium text-gray-700">{primaryFacility.name}</span>
-                </div>
-              </div>
-            ) : (
-              <div className="text-center py-4 space-y-2">
-                <p className="text-xs text-gray-500">
-                  No mentorship cycle has been created for your facility yet.
-                </p>
-                <Link
-                  href="/cycles/new"
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#194611] hover:underline pt-1"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Create First Cycle
-                </Link>
-              </div>
-            )}
-          </div>
-
           {/* QUICK NAVIGATION SHORTCUTS */}
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
             <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider mb-4">

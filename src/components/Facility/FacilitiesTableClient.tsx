@@ -8,16 +8,16 @@ import {
   Plus,
   Edit2,
   MapPin,
-  Users,
   Trash2,
   CheckCircle2,
+  Layers,
   AlertCircle,
-  Clock,
   X,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { deleteFacility } from "@/services/facilities.service";
 import { DataTable } from "@/components/common/DataTable";
+import { StatCard } from "@/components/common/StatCard";
 import { ActionMenu, ActionMenuItem } from "@/components/common/ActionMenu";
 import { FacilityFormDialog } from "@/components/Facility/FacilityFormDialog";
 import {
@@ -47,7 +47,7 @@ export function FacilitiesTableClient({
   const [selectedFacilityForEdit, setSelectedFacilityForEdit] = useState<Facility | null>(null);
   const [facilityToDelete, setFacilityToDelete] = useState<Facility | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [typeFilter, setTypeFilter] = useState<string>("all");
   const [toastMessage, setToastMessage] = useState<{
     type: "success" | "error";
     text: string;
@@ -76,7 +76,7 @@ export function FacilitiesTableClient({
     );
     setToastMessage({
       type: "success",
-      text: `Facility "${updatedFacility.name}" was successfully updated (Status: ${updatedFacility.status}).`,
+      text: `Facility "${updatedFacility.name}" was successfully updated.`,
     });
   };
 
@@ -105,18 +105,29 @@ export function FacilitiesTableClient({
     }
   };
 
-  // Filter by status if selected
+  const typeOptions = useMemo(() => {
+    const types = new Set<string>();
+    facilities.forEach((f) => {
+      if (f.type) types.add(f.type);
+    });
+    return Array.from(types).sort();
+  }, [facilities]);
+
+  // Filter by facility type if selected
   const filteredData = useMemo(() => {
-    if (statusFilter === "all") return facilities;
-    return facilities.filter((f) => f.status === statusFilter);
-  }, [facilities, statusFilter]);
+    if (typeFilter === "all") return facilities;
+    return facilities.filter((f) => f.type === typeFilter);
+  }, [facilities, typeFilter]);
+
+  const formatLabel = (val?: string) =>
+    val ? val.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "";
 
   // Column definitions for TanStack Table
   const columns = useMemo<ColumnDef<Facility>[]>(
     () => [
       {
         accessorKey: "name",
-        header: "Facility Name & Code",
+        header: "Facility",
         cell: ({ row }) => {
           const f = row.original;
           return (
@@ -124,87 +135,66 @@ export function FacilitiesTableClient({
               <div className="h-9 w-9 rounded-lg bg-green-50 border border-green-200 text-[#194611] flex items-center justify-center shrink-0">
                 <Building2 className="h-4 w-4" />
               </div>
-              <div className="flex flex-col">
-                <span className="font-semibold text-gray-900 line-clamp-1">{f.name}</span>
-                <span className="text-xs text-gray-400 font-mono">
-                  {f.code || `ID: ${f.id}`}
-                </span>
-              </div>
+              <span className="font-semibold text-gray-900 line-clamp-1">{f.name}</span>
             </div>
           );
         },
       },
       {
         accessorKey: "type",
-        header: "Facility Type",
+        header: "Type",
         cell: ({ row }) => (
           <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700">
-            {row.original.type || "General Hospital"}
+            {formatLabel(row.original.type) || "Health Center"}
           </span>
         ),
       },
       {
-        accessorKey: "region",
-        header: "Location",
+        accessorKey: "level",
+        header: "Level",
         cell: ({ row }) => {
-          const f = row.original;
-          return (
+          const level = row.original.level;
+          return level ? (
+            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-emerald-50 text-[#194611]">
+              {formatLabel(level)}
+            </span>
+          ) : (
+            <span className="text-xs text-gray-400">—</span>
+          );
+        },
+      },
+      {
+        accessorKey: "region",
+        header: "Region",
+        cell: ({ row }) => {
+          const region = row.original.region;
+          return region ? (
             <div className="flex items-center gap-1.5 text-xs text-gray-600">
               <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-              <span>
-                {f.region}
-                {f.zone ? ` • ${f.zone}` : ""}
-              </span>
+              <span>{region}</span>
             </div>
+          ) : (
+            <span className="text-xs text-gray-400">—</span>
           );
         },
       },
       {
-        id: "clinicalStaff",
-        header: "Mentors & Mentees",
-        cell: ({ row }) => {
-          const f = row.original;
-          return (
-            <div className="flex items-center gap-3 text-xs">
-              <span className="flex items-center gap-1 font-medium text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded">
-                <Users className="h-3 w-3" />
-                {f.activeMentorsCount ?? 0} mentors
-              </span>
-              <span className="text-gray-500">
-                {f.activeMenteesCount ?? 0} mentees
-              </span>
-            </div>
-          );
-        },
+        accessorKey: "activeMentorsCount",
+        header: "Mentors",
+        cell: ({ row }) => (
+          <span className="text-xs font-semibold text-gray-800">
+            {row.original.activeMentorsCount ?? 0}
+          </span>
+        ),
       },
       {
-        accessorKey: "status",
-        header: "Status",
-        cell: ({ row }) => {
-          const status = row.original.status;
-          if (status === "active") {
-            return (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800">
-                <CheckCircle2 className="h-3 w-3" />
-                Active
-              </span>
-            );
-          }
-          if (status === "pending") {
-            return (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">
-                <Clock className="h-3 w-3" />
-                Pending
-              </span>
-            );
-          }
-          return (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gray-100 text-gray-600">
-              <AlertCircle className="h-3 w-3" />
-              Inactive
-            </span>
-          );
-        },
+        accessorKey: "activeMenteesCount",
+        header: "Mentees",
+        cell: ({ row }) => (
+          <span className="text-xs font-semibold text-gray-800">
+            {row.original.activeMenteesCount ?? 0}
+          </span>
+        ),
       },
       {
         id: "actions",
@@ -237,23 +227,61 @@ export function FacilitiesTableClient({
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      {/* Summary Stat Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          title="Total Facilities"
+          value={facilities.length}
+          subtext="Registered health centers"
+          icon={Building2}
+          iconColor="text-[#194611]"
+          iconBgColor="bg-green-50"
+        />
+        <StatCard
+          title="Active Facilities"
+          value={facilities.filter((f) => f.status !== "inactive").length}
+          subtext="Operational sites"
+          icon={CheckCircle2}
+          iconColor="text-emerald-600"
+          iconBgColor="bg-emerald-50"
+        />
+        <StatCard
+          title="Regions Covered"
+          value={new Set(facilities.map((f) => f.region?.trim()).filter(Boolean)).size}
+          subtext="Distinct regions"
+          icon={MapPin}
+          iconColor="text-blue-600"
+          iconBgColor="bg-blue-50"
+        />
+        <StatCard
+          title="Facility Types"
+          value={typeOptions.length}
+          subtext="Facility classifications"
+          icon={Layers}
+          iconColor="text-amber-600"
+          iconBgColor="bg-amber-50"
+        />
+      </div>
+
       <DataTable
         columns={columns}
         data={filteredData}
         onRowClick={(facility) => setSelectedFacilityForEdit(facility)}
-        searchPlaceholder="Search facilities by name, code, or location..."
+        searchPlaceholder="Search facilities by name, location, or contact..."
         emptyMessage="No clinical facilities found matching your search."
         filters={
           <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
             className="h-9 px-3 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-none cursor-pointer"
           >
-            <option value="all">All Statuses</option>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
-            <option value="pending">Pending</option>
+            <option value="all">All Types</option>
+            {typeOptions.map((t) => (
+              <option key={t} value={t}>
+                {formatLabel(t)}
+              </option>
+            ))}
           </select>
         }
         actions={

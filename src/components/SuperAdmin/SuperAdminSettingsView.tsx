@@ -193,13 +193,6 @@ export function SuperAdminSettingsView({
             </div>
 
             <div>
-              <div className="flex items-center gap-2 mb-1">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-[#194611] border border-emerald-200">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  Super Administrator
-                </span>
-                <span className="text-xs text-gray-400">• National Governance Clearance</span>
-              </div>
               <h1 className="text-xl sm:text-2xl font-bold text-gray-900">{fullName}</h1>
               <p className="text-xs text-gray-600 mt-0.5 font-medium flex items-center gap-1.5">
                 <Building2 className="w-3.5 h-3.5 text-[#194611]" />
@@ -212,9 +205,6 @@ export function SuperAdminSettingsView({
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 self-start sm:self-auto">
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
               System Active
-            </span>
-            <span className="text-[11px] text-gray-400">
-              Platform Role: <strong className="text-gray-700">Root / Super Admin</strong>
             </span>
           </div>
         </div>

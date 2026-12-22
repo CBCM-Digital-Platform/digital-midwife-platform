@@ -213,7 +213,7 @@ export function AssessmentsTable({
                         <SortHeader label="Mentee" sortKey="name" sort={sort} onSort={onSort} icon={ChevronDown} />
                         <SortHeader label="Practical Assessment" sortKey="type" sort={sort} onSort={onSort} />
                         <th className="px-4 py-3.5 uppercase tracking-wide">Session</th>
-                        <th className="px-4 py-3.5 uppercase tracking-wide">Status &amp; Result</th>
+                        <th className="px-4 py-3.5 uppercase tracking-wide">Status</th>
                         <th className="px-5 py-3.5 text-right uppercase tracking-wide">Actions</th>
                     </tr>
                 </thead>

@@ -5,7 +5,7 @@ import { ThematicAreasTableClient } from "@/components/ThematicArea/ThematicArea
 export const metadata = {
   title: "Thematic Areas | Super Admin | CBCM Platform",
   description:
-    "Manage accredited clinical learning domains, competencies, and adolescent health curriculum thematic areas.",
+    "Manage thematic areas, learning modules, and competency checklists.",
 };
 
 export default async function SuperAdminThematicAreasPage() {

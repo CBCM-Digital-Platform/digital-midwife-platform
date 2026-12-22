@@ -722,7 +722,6 @@ export function LearningModulesListClient({
     return areaEntries.filter(
       (area) =>
         area.name.toLowerCase().includes(q) ||
-        (area.code && area.code.toLowerCase().includes(q)) ||
         area.description.toLowerCase().includes(q) ||
         area.modules.some(
           (m) =>
@@ -892,11 +891,6 @@ export function LearningModulesListClient({
                   <ArrowLeft className="w-3.5 h-3.5" />
                   All Thematic Areas
                 </button>
-                {selectedArea.code && (
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-[#194611] font-semibold text-[11px] border border-emerald-200">
-                    {selectedArea.code}
-                  </span>
-                )}
               </div>
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#194611] truncate">
                 {selectedArea.name}
@@ -1115,9 +1109,6 @@ export function LearningModulesListClient({
                           <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[#194611] flex items-center justify-center shrink-0">
                             <GraduationCap className="w-4 h-4" />
                           </div>
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-gray-100 text-gray-700 tracking-wide uppercase truncate">
-                            {area.code || "Course"}
-                          </span>
                         </div>
 
                         <Badge

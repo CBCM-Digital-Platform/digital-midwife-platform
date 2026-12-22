@@ -19,6 +19,7 @@ import {
 import { ClinicalUser, MentorUser, MenteeUser } from "@/types/user";
 import { changeUserStatus, resolveThematicAreaName, getStoredUserMeta } from "@/services/users.service";
 import { UserDetailDialog } from "@/components/User/UserDetailDialog";
+import { EditUserDialog } from "@/components/User/EditUserDialog";
 import { UsersTableToolbar } from "@/components/User/UsersTableToolbar";
 import { UsersTablePagination } from "@/components/User/UsersTablePagination";
 import { UserActionMenu } from "@/components/User/UserActionMenu";
@@ -77,6 +78,7 @@ export function UsersTable({
   // User detail dialog & action dropdown state
   const [selectedUserForDetail, setSelectedUserForDetail] = useState<ClinicalUser | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
+  const [selectedUserForEdit, setSelectedUserForEdit] = useState<ClinicalUser | null>(null);
   const [activeMenuUserId, setActiveMenuUserId] = useState<string | null>(null);
   const [updatingStatusUserId, setUpdatingStatusUserId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -415,6 +417,7 @@ export function UsersTable({
             onToggle={() => setActiveMenuUserId((prev) => (prev === user.id ? null : String(user.id)))}
             onClose={() => setActiveMenuUserId(null)}
             onOpenDetail={handleOpenDetail}
+            onEditUser={(u) => setSelectedUserForEdit(u)}
             onUpdateStatus={handleUpdateStatus}
             onConfirmStatusAction={(u, targetStatus) => setConfirmStatusAction({ user: u, targetStatus })}
           />
@@ -667,6 +670,36 @@ export function UsersTable({
           setToastMessage({
             type: "success",
             text: `Status updated to "${newStatus}".`,
+          });
+          router.refresh();
+        }}
+      />
+
+      {/* Edit User Dialog */}
+      <EditUserDialog
+        user={selectedUserForEdit}
+        open={Boolean(selectedUserForEdit)}
+        onOpenChange={(open) => !open && setSelectedUserForEdit(null)}
+        onUserUpdated={(updatedUser) => {
+          setUsersData((prev) =>
+            prev.map((u) => {
+              if (String(u.id) !== String(updatedUser.id)) return u;
+              return {
+                ...u,
+                ...updatedUser,
+                ...(u.role === "mentor"
+                  ? { assignedMenteesCount: (u as MentorUser).assignedMenteesCount }
+                  : {
+                      assignedMentor: (u as MenteeUser).assignedMentor,
+                      knowledgeScore: (u as MenteeUser).knowledgeScore,
+                    }),
+              } as ClinicalUser;
+            })
+          );
+          setSelectedUserForEdit(null);
+          setToastMessage({
+            type: "success",
+            text: `Profile for ${updatedUser.name || "user"} updated successfully.`,
           });
           router.refresh();
         }}

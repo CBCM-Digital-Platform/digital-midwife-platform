@@ -153,7 +153,7 @@ export default function CycleThematicAreasManager({
                     </h2>
                 </div>
                 <span className="text-xs text-gray-500">
-                    Accredited clinical learning domains in this cycle
+                    Thematic areas linked to this cycle
                 </span>
             </div>
 
@@ -183,9 +183,7 @@ export default function CycleThematicAreasManager({
                             className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3.5 py-1.5 text-xs font-medium text-emerald-900 border border-emerald-200/80 shadow-2xs"
                         >
                             <CheckCircle2 className="h-3.5 w-3.5 text-[#194611]" />
-                            <span>
-                                {area.name} {area.code && `(${area.code})`}
-                            </span>
+                            <span>{area.name}</span>
                             <button
                                 type="button"
                                 disabled={deletingId === area.id}
@@ -223,7 +221,7 @@ export default function CycleThematicAreasManager({
                     </option>
                     {unassignedOptions.map((opt) => (
                         <option key={opt.id} value={opt.id}>
-                            {opt.name} ({opt.code})
+                            {opt.name}
                         </option>
                     ))}
                 </select>

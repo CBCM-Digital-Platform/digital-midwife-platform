@@ -375,13 +375,7 @@ export function SuperAdminResourcesTableClient({
       {/* Page Header */}
       <PageHeader
         title="Resource Library"
-        description="Publish, curate, and maintain accredited clinical guidelines, instructional videos, and reference manuals."
-        badge={
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#194611]/10 text-[#194611] border border-[#194611]/20">
-            <BookOpen className="w-3 h-3 text-[#FDD028]" />
-            Super Admin
-          </span>
-        }
+        description="Publish and maintain clinical guidelines, instructional videos, and reference manuals."
         actions={
           <Button
             onClick={() => setIsAddOpen(true)}

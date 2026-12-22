@@ -99,7 +99,7 @@ export function PassingRuleFormDialog({
 
     const numThematicId = Number(thematicAreaId);
     if (!thematicAreaId || Number.isNaN(numThematicId) || numThematicId <= 0) {
-      setThematicAreaError("Please select a thematic area domain.");
+      setThematicAreaError("Please select a thematic area.");
       hasError = true;
     } else {
       setThematicAreaError(null);
@@ -232,10 +232,10 @@ export function PassingRuleFormDialog({
           )}
         </div>
 
-        {/* Thematic Area Domain */}
+        {/* Thematic Area */}
         <div className="space-y-1.5">
           <Label htmlFor="rule-thematic-area" className="block text-xs font-semibold text-gray-700">
-            Clinical Domain / Thematic Area <span className="text-red-500">*</span>
+            Thematic Area <span className="text-red-500">*</span>
           </Label>
           <select
             id="rule-thematic-area"
@@ -250,10 +250,10 @@ export function PassingRuleFormDialog({
               thematicAreaError && "border-red-500 focus:ring-red-500"
             )}
           >
-            <option value="">Select thematic domain...</option>
+            <option value="">Select thematic area...</option>
             {thematicAreas.map((ta) => (
               <option key={ta.id} value={ta.id}>
-                [{ta.code}] {ta.name}
+                {ta.name}
               </option>
             ))}
           </select>

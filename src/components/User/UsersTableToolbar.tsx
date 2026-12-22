@@ -145,14 +145,12 @@ export function UsersTableToolbar({
         </button>
       </div>
 
-      {/* 3. COHORT SUMMARY HEADER BANNER */}
+      {/* 3. TABLE SUMMARY BANNER */}
       <div className="px-3.5 sm:px-4 py-2.5 bg-slate-50/70 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-gray-800">
             Showing {showingCount} of {totalDisplayCount} {role}s
           </span>
-          <span className="text-gray-400">•</span>
-          <span className="text-gray-500 font-medium">{cohortLabel}</span>
         </div>
 
         <div className="flex items-center gap-2">

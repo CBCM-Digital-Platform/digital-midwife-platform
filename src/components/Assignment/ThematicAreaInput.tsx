@@ -67,10 +67,8 @@ export default function ThematicAreaInput({
         const q = query.trim().toLowerCase();
         if (!q) return allOptions;
 
-        return allOptions.filter(
-            (opt) =>
-                opt.name.toLowerCase().includes(q) ||
-                (opt.code && opt.code.toLowerCase().includes(q))
+        return allOptions.filter((opt) =>
+            opt.name.toLowerCase().includes(q)
         );
     }, [allOptions, query]);
 
@@ -216,14 +214,6 @@ export default function ThematicAreaInput({
                                             <div className="flex-1 pr-2">
                                                 <div className="flex items-center gap-2">
                                                     <span>{opt.name}</span>
-                                                    {opt.code && (
-                                                        <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-mono font-medium text-gray-600">
-                                                            {opt.code}
-                                                        </span>
-                                                    )}
-                                                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-[#194611]">
-                                                        Accredited
-                                                    </span>
                                                 </div>
                                             </div>
                                             {isSelected && (

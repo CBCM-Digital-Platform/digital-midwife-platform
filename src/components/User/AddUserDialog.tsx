@@ -23,9 +23,10 @@ import {
 import { ClinicalUser, MentorUser, MenteeUser } from "@/types/user";
 import { useRouter } from "next/navigation";
 import { apiClient } from "@/lib/api-client";
+import { getFacility } from "@/services/facilities.service";
 import { getThematicAreas, INITIAL_THEMATIC_AREAS, resolveThematicAreaName } from "@/services/thematic-areas.service";
 import type { ThematicArea } from "@/types/thematic-area";
-import { FACILITY_ID_MAP, saveUserMeta } from "@/services/users.service";
+import { saveUserMeta } from "@/services/users.service";
 import {
   Dialog,
   DialogContent,
@@ -130,7 +131,8 @@ function createNewUserFromForm(
   role: "mentor" | "mentee",
   activeFacilityId?: number | string,
   thematicAreaId?: number | string,
-  thematicAreaName?: string
+  thematicAreaName?: string,
+  resolvedFacilityLabel?: string
 ): ClinicalUser {
   const fullName = `${formData.first_name.trim()} ${formData.last_name.trim()}`.trim();
   const initials =
@@ -141,10 +143,7 @@ function createNewUserFromForm(
   const timestamp = Date.now();
   const randomSuffix = Math.floor(100 + Math.random() * 900);
   const systemId = role === "mentor" ? `MEN-2024-${randomSuffix}` : `MNT-2024-${randomSuffix}`;
-  const facilityName =
-    (activeFacilityId !== undefined && FACILITY_ID_MAP[Number(activeFacilityId)]) ||
-    formData.primary_facility ||
-    "Regional Health Facility";
+  const facilityName = resolvedFacilityLabel || formData.primary_facility || "Assigned Facility";
 
   if (role === "mentor") {
     const resolvedName =
@@ -205,10 +204,27 @@ export function AddUserDialog({ role, facilityId, facilityName, onUserCreated, t
       ? Number(facilityId)
       : undefined;
 
-  const defaultFacilityName =
-    facilityName ||
-    (effectiveFacilityId !== undefined && FACILITY_ID_MAP[effectiveFacilityId]) ||
-    (effectiveFacilityId !== undefined ? `Facility #${effectiveFacilityId}` : "");
+  const [resolvedFacilityName, setResolvedFacilityName] = useState<string>(facilityName || "");
+  const defaultFacilityName = facilityName || resolvedFacilityName;
+
+  useEffect(() => {
+    if (facilityName) {
+      setResolvedFacilityName(facilityName);
+      return;
+    }
+    if (effectiveFacilityId === undefined) return;
+    let cancelled = false;
+    getFacility(String(effectiveFacilityId))
+      .then((fac) => {
+        if (!cancelled && fac?.name) {
+          setResolvedFacilityName(fac.name);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [facilityName, effectiveFacilityId]);
 
   const [open, setOpen] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -407,7 +423,8 @@ export function AddUserDialog({ role, facilityId, facilityName, onUserCreated, t
         role,
         assignedFacilityId,
         createdThematicAreaId,
-        resolvedThematicName
+        resolvedThematicName,
+        defaultFacilityName
       );
       if (rawUser?.id) {
         newUser.id = String(rawUser.id);
@@ -605,22 +622,6 @@ export function AddUserDialog({ role, facilityId, facilityName, onUserCreated, t
                     )}
                   </div>
                 )}
-
-                {/* Primary Facility (Autofill, read-only) */}
-                <div className="sm:col-span-2">
-                  <Label className="block text-xs font-semibold text-gray-700 mb-1">
-                    Primary Facility
-                  </Label>
-                  <Input
-                    {...register("primary_facility")}
-                    readOnly
-                    disabled
-                    className="w-full bg-gray-50 text-gray-600 cursor-not-allowed"
-                  />
-                  <p className="text-[11px] text-gray-400 mt-1">
-                    Autofilled with your assigned administrative facility
-                  </p>
-                </div>
               </div>
             </div>
 

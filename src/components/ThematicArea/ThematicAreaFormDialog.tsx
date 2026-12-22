@@ -9,8 +9,8 @@ import {
   createThematicArea,
   updateThematicArea,
 } from "@/services/thematic-areas.service";
-import type { ThematicArea, ThematicAreaStatus } from "@/types/thematic-area";
-import { Layers, Loader2, AlertCircle, X, Wand2 } from "lucide-react";
+import type { ThematicArea } from "@/types/thematic-area";
+import { Layers, Loader2, AlertCircle, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { validateName } from "@/lib/validators";
 
@@ -77,32 +77,19 @@ export function ThematicAreaFormDialog({
 }: ThematicAreaFormDialogProps) {
   const isEditing = Boolean(thematicArea);
 
-  const [code, setCode] = useState("");
-  const [autoGenerateCode, setAutoGenerateCode] = useState(!isEditing);
-  const [codeError, setCodeError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
-  const [status, setStatus] = useState<ThematicAreaStatus | "">("");
-  const [statusError, setStatusError] = useState<string | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (thematicArea) {
-      setCode(thematicArea.code || "");
-      setAutoGenerateCode(false);
       setName(thematicArea.name || "");
-      setStatus(thematicArea.status || "active");
     } else {
-      setCode("");
-      setAutoGenerateCode(true);
       setName("");
-      setStatus("");
     }
-    setCodeError(null);
     setNameError(null);
-    setStatusError(null);
     setError(null);
   }, [thematicArea, open]);
 
@@ -110,40 +97,12 @@ export function ThematicAreaFormDialog({
     e.preventDefault();
     setError(null);
 
-    const trimmedCode = code.trim().toUpperCase();
     const trimmedName = name.trim();
-
-    // 1. Validate Code
-    let codeErr: string | null = null;
-    if (!trimmedCode) {
-      codeErr = "Thematic area code is required.";
-    } else if (!/^[A-Z0-9\-_]{2,15}$/.test(trimmedCode)) {
-      codeErr = "Code must be 2-15 uppercase alphanumeric characters (hyphens allowed).";
-    }
-    setCodeError(codeErr);
-
-    // 2. Validate Name
     const nameRes = validateName(trimmedName, "Thematic area title", 3, true);
     setNameError(nameRes.error || null);
 
-    // 3. Validate Status
-    const statErr = !status ? "Please select an operational status." : null;
-    setStatusError(statErr);
-
-    if (codeErr || !nameRes.valid || statErr) {
-      setError(codeErr || nameRes.error || statErr || "Please fix highlighted validation errors.");
-      return;
-    }
-
-    // Check duplicate code
-    const duplicateCode = existingAreas.find(
-      (a) =>
-        a.id !== thematicArea?.id &&
-        a.code.trim().toUpperCase() === trimmedCode
-    );
-    if (duplicateCode) {
-      setCodeError(`Code "${trimmedCode}" is already in use by "${duplicateCode.name}".`);
-      setError(`Code "${trimmedCode}" is already in use by "${duplicateCode.name}".`);
+    if (!nameRes.valid) {
+      setError(nameRes.error || "Please fix highlighted validation errors.");
       return;
     }
 
@@ -159,6 +118,11 @@ export function ThematicAreaFormDialog({
       return;
     }
 
+    const generatedCode =
+      (isEditing && thematicArea?.code?.trim()) ||
+      generateAreaCodeFromTitle(trimmedName, existingAreas, thematicArea?.id) ||
+      `TA-${Date.now().toString().slice(-6)}`;
+
     setIsSubmitting(true);
     setError(null);
 
@@ -166,15 +130,13 @@ export function ThematicAreaFormDialog({
       let result: ThematicArea;
       if (isEditing && thematicArea) {
         result = await updateThematicArea(thematicArea.id, {
-          code: trimmedCode,
+          code: generatedCode,
           name: trimmedName,
-          status: status as ThematicAreaStatus,
         });
       } else {
         result = await createThematicArea({
-          code: trimmedCode,
+          code: generatedCode,
           name: trimmedName,
-          status: status as ThematicAreaStatus,
         });
       }
 
@@ -200,8 +162,8 @@ export function ThematicAreaFormDialog({
       }
       description={
         isEditing
-          ? "Update the code, title, and operational status for this clinical domain."
-          : "Define an accredited clinical health domain to organize mentorship modules and competency evaluations."
+          ? "Update the title for this thematic area."
+          : "Define a thematic area to organize mentorship modules and competency evaluations."
       }
     >
       <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
@@ -234,10 +196,6 @@ export function ThematicAreaFormDialog({
               const nextName = e.target.value;
               setName(nextName);
               if (nameError) setNameError(null);
-              if (autoGenerateCode) {
-                setCode(generateAreaCodeFromTitle(nextName, existingAreas, thematicArea?.id));
-                if (codeError) setCodeError(null);
-              }
             }}
             required
             autoComplete="off"
@@ -248,91 +206,6 @@ export function ThematicAreaFormDialog({
             <p className="text-[11px] text-red-600 font-medium flex items-center gap-1 mt-1">
               <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-500" />
               <span>{nameError}</span>
-            </p>
-          )}
-        </div>
-
-        {/* Code */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="area-code" className="block text-xs font-semibold text-gray-700">
-              Area Code <span className="text-red-500">*</span>
-            </Label>
-            <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#194611] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={autoGenerateCode}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setAutoGenerateCode(checked);
-                  if (checked) {
-                    setCode(generateAreaCodeFromTitle(name, existingAreas, thematicArea?.id));
-                    if (codeError) setCodeError(null);
-                  }
-                }}
-                className="rounded border-gray-300 accent-[#194611] cursor-pointer"
-              />
-              <Wand2 className="w-3 h-3" />
-              <span>Auto-generate from title</span>
-            </label>
-          </div>
-          <Input
-            id="area-code"
-            value={code}
-            onChange={(e) => {
-              if (autoGenerateCode) setAutoGenerateCode(false);
-              setCode(e.target.value.toUpperCase());
-              if (codeError) setCodeError(null);
-            }}
-            required
-            autoComplete="off"
-            placeholder={autoGenerateCode ? "Auto-generated from title..." : "e.g. EMONC"}
-            className={cn(
-              "h-9 text-sm font-mono uppercase font-semibold",
-              autoGenerateCode && "bg-emerald-50/40 border-emerald-200",
-              codeError && "border-red-500 focus-visible:ring-red-500"
-            )}
-          />
-          <p className="text-[11px] text-gray-500">
-            {autoGenerateCode
-              ? "Code updates automatically as you type the title. Uncheck or edit to enter a custom code."
-              : "2-15 uppercase alphanumeric characters (hyphens allowed)."}
-          </p>
-          {codeError && (
-            <p className="text-[11px] text-red-600 font-medium flex items-center gap-1 mt-1">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-500" />
-              <span>{codeError}</span>
-            </p>
-          )}
-        </div>
-
-        {/* Operational Status */}
-        <div className="space-y-1.5">
-          <Label htmlFor="area-status" className="text-xs font-semibold text-gray-700">
-            Operational Status <span className="text-red-500">*</span>
-          </Label>
-          <select
-            id="area-status"
-            value={status}
-            onChange={(e) => {
-              setStatus(e.target.value as ThematicAreaStatus);
-              if (statusError) setStatusError(null);
-            }}
-            required
-            className={cn(
-              "w-full h-9 rounded-md border border-gray-200 bg-white px-3 py-1 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#194611] focus:border-transparent cursor-pointer",
-              statusError && "border-red-500 focus:ring-red-500"
-            )}
-          >
-            <option value="">Select operational status...</option>
-            <option value="active">Active (Available for All Cohorts)</option>
-            <option value="under_review">Under Review (Curriculum Revision)</option>
-            <option value="inactive">Inactive (Archived)</option>
-          </select>
-          {statusError && (
-            <p className="text-[11px] text-red-600 font-medium flex items-center gap-1 mt-1">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-500" />
-              <span>{statusError}</span>
             </p>
           )}
         </div>

@@ -35,49 +35,20 @@ export function StatCard({
   progress,
 }: StatCardProps) {
   return (
-    <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm flex flex-col justify-between">
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">{title}</p>
-          <div className="flex items-baseline gap-2 mt-2">
-            <span className="text-3xl font-extrabold text-gray-900">{value}</span>
-            {trend && (
-              <span className="text-xs font-bold text-emerald-600 flex items-center">
-                {trendIcon && <ArrowUpRight className="h-3 w-3 inline mr-0.5" />}
-                {trend}
-              </span>
-            )}
-            {badge && (
-              <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold ${badgeColor}`}>
-                {badge}
-              </span>
-            )}
-            {subtext && <span className="text-xs font-semibold text-gray-500">{subtext}</span>}
-          </div>
-        </div>
-        <div className={`h-10 w-10 rounded-xl ${iconColor} flex items-center justify-center shrink-0`}>
-          <Icon className="h-5 w-5" />
-        </div>
-      </div>
-
-      <div className="mt-4 pt-3 border-t border-gray-100">
-        {progress ? (
-          <div className="space-y-1.5">
-            <div className="w-full bg-gray-100 rounded-full h-1.5 overflow-hidden">
-              <div
-                className={`${progress.barColor || "bg-[#194611]"} h-1.5 rounded-full transition-all duration-500`}
-                style={{ width: `${progress.percentage}%` }}
-              />
-            </div>
-            {progress.target !== undefined && (
-              <div className="flex justify-end text-[11px] text-gray-500 font-medium">
-                <span>Target: {progress.target}%</span>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className={`h-1 ${accentBarColor} rounded-full ${accentBarWidth}`} />
+    <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs flex items-center justify-between gap-3">
+      <div className="min-w-0">
+        <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">
+          {title}
+        </p>
+        <p className="text-2xl font-bold text-gray-900 mt-1">{value}</p>
+        {(subtext || trend || badge) && (
+          <p className="text-xs text-gray-400 mt-0.5 truncate">
+            {subtext || badge || trend}
+          </p>
         )}
+      </div>
+      <div className={`h-10 w-10 rounded-lg ${iconColor} flex items-center justify-center shrink-0`}>
+        <Icon className="h-5 w-5" />
       </div>
     </div>
   );

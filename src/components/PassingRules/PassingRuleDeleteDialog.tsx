@@ -64,8 +64,7 @@ export function PassingRuleDeleteDialog({
             Rule #{rule.id}: {rule.cycleName || `Cycle #${rule.cycle_id}`}
           </p>
           <p className="text-gray-600">
-            Domain: {rule.thematicAreaCode ? `[${rule.thematicAreaCode}] ` : ""}
-            {rule.thematicAreaName || `Domain #${rule.thematic_area_id}`}
+            Thematic Area: {rule.thematicAreaName || "Assigned Thematic Area"}
           </p>
           <div className="flex items-center gap-3 text-gray-500 pt-1">
             <span>Pre-Test: {rule.pre_test_threshold ?? rule.criteria_min_score ?? 0}%</span>

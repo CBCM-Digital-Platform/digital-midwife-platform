@@ -1,10 +1,7 @@
 import { apiClient } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
 import { isPracticalAssessmentResource } from "@/services/resources.service";
-import {
-  getThematicAreas,
-  INITIAL_THEMATIC_AREAS,
-} from "@/services/thematic-areas.service";
+import { getThematicAreas } from "@/services/thematic-areas.service";
 import type {
   LearningModule,
   ModuleContent,
@@ -23,10 +20,10 @@ export async function getThematicAreaNameMap(): Promise<Map<string, string>> {
   const map = new Map<string, string>();
   let loadedFromLiveApi = false;
 
-  // Fetch live backend thematic areas first so real DB names take precedence over fallback defaults
+  // Fetch live backend thematic areas first
   try {
     const list = await getThematicAreas();
-    if (Array.isArray(list) && list.length > 0 && list !== INITIAL_THEMATIC_AREAS) {
+    if (Array.isArray(list) && list.length > 0) {
       loadedFromLiveApi = true;
       list.forEach((ta) => {
         if (ta.id) map.set(String(ta.id), ta.name);
@@ -34,20 +31,12 @@ export async function getThematicAreaNameMap(): Promise<Map<string, string>> {
       });
     }
   } catch {
-    // Fall back to seeded map for this call only
+    // Return empty map when unavailable
   }
 
   if (loadedFromLiveApi) {
     cachedThematicAreaMap = map;
-    return map;
   }
-
-  INITIAL_THEMATIC_AREAS.forEach((ta) => {
-    if (!map.has(String(ta.id))) map.set(String(ta.id), ta.name);
-    if (ta.code && !map.has(ta.code.toLowerCase())) {
-      map.set(ta.code.toLowerCase(), ta.name);
-    }
-  });
   return map;
 }
 
@@ -79,27 +68,14 @@ export function resolveThematicAreaTitle(
     if (fromMap) return fromMap;
   }
 
-  // 3. Fall back to seeded framework map only if neither live map nor rawName resolved
-  if (idStr) {
-    const fromInitial = INITIAL_THEMATIC_AREAS.find(
-      (a) => String(a.id) === idStr || a.code.toLowerCase() === idStr.toLowerCase()
-    );
-    if (fromInitial) return fromInitial.name;
-  }
-
-  // 4. If rawName was formatted like "Thematic Area #1", extract ID and resolve
+  // 3. If rawName was formatted like "Thematic Area #1", extract ID and resolve
   if (rawName && rawName.startsWith("Thematic Area #")) {
     const extractedId = rawName.replace("Thematic Area #", "").trim();
     const fromMap = map?.get(extractedId) || cachedThematicAreaMap?.get(extractedId);
     if (fromMap) return fromMap;
-
-    const fromInitial = INITIAL_THEMATIC_AREAS.find(
-      (a) => String(a.id) === extractedId
-    );
-    if (fromInitial) return fromInitial.name;
   }
 
-  // 5. Fallback if ID is present but unmapped
+  // 4. Fallback if ID is present but unmapped
   if (idStr) {
     return `Thematic Area #${idStr}`;
   }

@@ -9,30 +9,59 @@ import {
 import { UsersTable } from "@/components/User/UsersTable";
 import { AddUserDialog } from "@/components/User/AddUserDialog";
 import { UserStatsCards, StatCardProps } from "@/components/User/UserStatsCards";
+import { apiClient } from "@/lib/api-client";
+import { ENDPOINTS } from "@/services/endpoints";
 import { getMentees } from "@/services/users.service";
+import { getFacility } from "@/services/facilities.service";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 
 export default async function MenteesPage() {
   const session = await getServerSession(authOptions);
   const facilityId = (session?.user as any)?.facility_id ?? (session?.user as any)?.facilityId;
-  const mentees = await getMentees(facilityId);
+  const [mentees, analyticsRes, progressRes] = await Promise.all([
+    getMentees(facilityId),
+    apiClient<any>(ENDPOINTS.ANALYTICS.DASHBOARD).catch(() => null),
+    apiClient<any>(
+      ENDPOINTS.PROGRESS.SUMMARY,
+      facilityId !== undefined && facilityId !== null && String(facilityId).trim() !== ""
+        ? { params: { facility_id: facilityId } }
+        : undefined
+    ).catch(() => null),
+  ]);
+  const analytics = analyticsRes?.data ?? analyticsRes;
+  const progress = progressRes?.data ?? progressRes;
+  const facilityName =
+    facilityId !== undefined && facilityId !== null
+      ? mentees[0]?.facility && mentees[0].facility !== "Assigned Facility"
+        ? mentees[0].facility
+        : (await getFacility(String(facilityId)))?.name
+      : undefined;
 
-  const totalMentees = mentees.length;
-  const activeCount = mentees.filter((m) => m.status === "active").length;
+  const totalMentees = Number(analytics?.mentees?.total ?? mentees.length);
+  const activeCount = Number(
+    analytics?.mentees?.active ?? mentees.filter((m) => m.status === "active").length
+  );
   const pendingCount = mentees.filter((m) => m.status === "pending" || m.status === "pending_start").length;
   const operationalPercentage =
     totalMentees > 0
       ? `${((activeCount / totalMentees) * 100).toFixed(1)}% in rotation`
       : "0% in rotation";
   const scoredMentees = mentees.filter((m) => m.knowledgeScore !== undefined && m.knowledgeScore !== null);
+  const totalSnapshots = typeof progress?.total_snapshots === "number" ? progress.total_snapshots : 0;
+  const backendAvgScore =
+    totalSnapshots > 0 && typeof progress?.average_score === "number"
+      ? progress.average_score
+      : null;
   const avgKnowledgeMastery =
-    scoredMentees.length > 0
+    backendAvgScore !== null
+      ? `${backendAvgScore.toFixed(1)}%`
+      : scoredMentees.length > 0
       ? `${(
           scoredMentees.reduce((acc, m) => acc + (m.knowledgeScore || 0), 0) /
           scoredMentees.length
         ).toFixed(1)}%`
-      : "Pending";
+      : "—";
 
   const stats: StatCardProps[] = [
     {
@@ -66,7 +95,12 @@ export default async function MenteesPage() {
     {
       title: "Average Score",
       value: avgKnowledgeMastery,
-      trend: scoredMentees.length > 0 ? `${scoredMentees.length} assessed` : "No assessments yet",
+      trend:
+        totalSnapshots > 0
+          ? `${totalSnapshots} progress ${totalSnapshots === 1 ? "record" : "records"}`
+          : scoredMentees.length > 0
+          ? `${scoredMentees.length} assessed`
+          : "No assessments yet",
       icon: Award,
       iconColor: "bg-purple-50 text-purple-600",
       accentBarColor: "bg-purple-600",
@@ -91,7 +125,7 @@ export default async function MenteesPage() {
             <span>Batch Import</span>
           </button>
 
-          <AddUserDialog role="mentee" facilityId={facilityId} />
+          <AddUserDialog role="mentee" facilityId={facilityId} facilityName={facilityName} />
         </div>
       </div>
 

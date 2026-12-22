@@ -6,94 +6,73 @@ function KpiCard({
     label,
     value,
     icon,
-    accent,
-    children,
+    iconBg = "bg-emerald-50 text-[#194611]",
+    subtext,
 }: {
     label: string;
     value: string;
     icon: ReactNode;
-    accent: string; // tailwind border color class
-    children: ReactNode;
+    iconBg?: string;
+    subtext?: string;
 }) {
     return (
-        <div className={`rounded-xl border border-gray-200 border-t-4 bg-white p-4 shadow-sm ${accent}`}>
-            <div className="flex items-start justify-between">
-                <p className="text-[11px] font-semibold tracking-wide text-gray-500">{label}</p>
-                <span className="rounded-lg bg-green-50 p-1.5 text-[#0B5D3B]">{icon}</span>
+        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-xs flex items-center justify-between gap-3">
+            <div className="min-w-0">
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">
+                    {label}
+                </p>
+                <p className="mt-1 text-2xl font-bold text-gray-900">{value}</p>
+                {subtext && <p className="mt-0.5 text-xs text-gray-400 truncate">{subtext}</p>}
             </div>
-            <p className="mt-2 text-3xl font-bold text-gray-900">{value}</p>
-            <div className="mt-2">{children}</div>
+            <div className={`h-10 w-10 rounded-lg ${iconBg} flex items-center justify-center shrink-0`}>
+                {icon}
+            </div>
         </div>
-    );
-}
-
-function Chip({ strong, text }: { strong: string; text: string }) {
-    return (
-        <p className="flex items-center gap-2 text-xs text-gray-500">
-            <span className="rounded bg-green-100 px-1.5 py-0.5 font-semibold text-green-800">
-                {strong}
-            </span>
-            {text}
-        </p>
     );
 }
 
 export default function ReportKpiCards({ kpis }: { kpis: ReportKpis }) {
     return (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <KpiCard
-                label="TOTAL MENTORS"
+                label="Mentors"
                 value={kpis.totalMentors.toLocaleString()}
-                icon={<Users className="h-4 w-4" />}
-                accent="border-t-[#0B5D3B]"
-            >
-                <Chip strong={`+${kpis.mentorsChangePct}%`} text="vs. previous cycle" />
-            </KpiCard>
+                icon={<Users className="h-5 w-5" />}
+                iconBg="bg-green-50 text-[#194611]"
+                subtext="Registered preceptors"
+            />
 
             <KpiCard
-                label="TOTAL MENTEES"
+                label="Mentees"
                 value={kpis.totalMentees.toLocaleString()}
-                icon={<GraduationCap className="h-4 w-4" />}
-                accent="border-t-[#0B5D3B]"
-            >
-                <Chip strong={`+${kpis.menteesChangePct}%`} text="new enrollments" />
-            </KpiCard>
+                icon={<GraduationCap className="h-5 w-5" />}
+                iconBg="bg-emerald-50 text-emerald-700"
+                subtext="Enrolled trainees"
+            />
 
             <KpiCard
-                label="ACTIVE ASSIGNMENTS"
+                label="Active Assignments"
                 value={kpis.activeAssignments.toLocaleString()}
-                icon={<ClipboardCheck className="h-4 w-4" />}
-                accent="border-t-yellow-400"
-            >
-                <div className="flex items-center justify-between text-xs text-gray-500">
-                    <span>Pairing capacity target</span>
-                    <span className="font-semibold text-gray-800">{kpis.pairingCapacityPct}%</span>
-                </div>
-                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200">
-                    <div
-                        className="h-full rounded-full bg-[#0B5D3B]"
-                        style={{ width: `${kpis.pairingCapacityPct}%` }}
-                    />
-                </div>
-            </KpiCard>
+                icon={<ClipboardCheck className="h-5 w-5" />}
+                iconBg="bg-amber-50 text-amber-700"
+                subtext={`${kpis.pairingCapacityPct}% pairing capacity`}
+            />
 
             <KpiCard
-                label="AVG KNOWLEDGE SCORE"
+                label="Avg Knowledge"
                 value={`${kpis.avgKnowledgeScore}%`}
-                icon={<Star className="h-4 w-4" />}
-                accent="border-t-yellow-400"
-            >
-                <Chip strong={`+${kpis.scoreDeltaPts} pts`} text="pre vs. post cohort delta" />
-            </KpiCard>
+                icon={<Star className="h-5 w-5" />}
+                iconBg="bg-blue-50 text-blue-700"
+                subtext={`+${kpis.scoreDeltaPts} pts cohort delta`}
+            />
 
             <KpiCard
-                label="COMPLETED CYCLES"
+                label="Completed Cycles"
                 value={String(kpis.completedCycles)}
-                icon={<CheckCircle2 className="h-4 w-4" />}
-                accent="border-t-[#0B5D3B]"
-            >
-                <Chip strong={`${kpis.onScheduleCompletionPct}%`} text="on-schedule completion" />
-            </KpiCard>
+                icon={<CheckCircle2 className="h-5 w-5" />}
+                iconBg="bg-purple-50 text-purple-700"
+                subtext={`${kpis.onScheduleCompletionPct}% on-schedule`}
+            />
         </div>
     );
 }

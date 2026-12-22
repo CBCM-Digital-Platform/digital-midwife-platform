@@ -251,15 +251,7 @@ export async function linkThematicAreaToCycle(cycleId: number | string, thematic
                 });
                 return;
             } catch {
-                // Strategy 4: PATCH cycle directly
-                try {
-                    await apiClient.patch(ENDPOINTS.CYCLES.DETAIL(cycleIdNum), {
-                        thematic_area_ids: [areaIdNum],
-                    });
-                    return;
-                } catch {
-                    // Non-blocking fallback
-                }
+                // Non-blocking fallback
             }
         }
     }
@@ -323,9 +315,7 @@ export async function createAssignment(input: NewAssignmentInput): Promise<{ ids
 
             // Backend schema: CreateAssignmentRequest
             // { mentor_id, mentee_id, facility_id, cycle_id, thematic_area_id, matching_reason }
-            const matchingReasonText = input.notes.trim()
-                ? `${input.notes.trim()} [Domain: ${officialAreaName}]`
-                : `Clinical Mentorship in ${officialAreaName}`;
+            const matchingReasonText = `Clinical Mentorship in ${officialAreaName}`;
 
             const assignmentPayload = {
                 mentor_id: mentorIdNum,

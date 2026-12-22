@@ -714,14 +714,6 @@ export function TheoreticalExamsPanel({
                       <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-800 border border-amber-200">
                         <BookOpenCheck className="h-5 w-5" />
                       </span>
-                      {area.code && (
-                        <Badge
-                          variant="outline"
-                          className="text-[10px] font-semibold text-[#194611] border-emerald-200 bg-emerald-50/40"
-                        >
-                          {area.code}
-                        </Badge>
-                      )}
                     </div>
                     <h3 className="text-base font-bold text-gray-900 group-hover:text-[#194611] leading-snug">
                       {area.name}

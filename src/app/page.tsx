@@ -18,6 +18,8 @@ import {
   Building2,
   HeartHandshake,
   ChevronRight,
+  Moon,
+  Sun,
 } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { DEFAULT_LANDING_PAGE_CONTENT } from "@/config/landing-page-defaults";
@@ -106,6 +108,30 @@ export default function LandingPage() {
   );
   const [news, setNews] = useState<PublicNewsArticle[]>([]);
   const [isScrolled, setIsScrolled] = useState(false);
+  const [isDark, setIsDark] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("cbcm_landing_theme");
+      if (saved === "dark") {
+        setIsDark(true);
+      }
+    } catch {
+      // Ignore storage access restrictions
+    }
+  }, []);
+
+  const toggleTheme = () => {
+    setIsDark((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("cbcm_landing_theme", next ? "dark" : "light");
+      } catch {
+        // Ignore storage access restrictions
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const onScroll = () => setIsScrolled(window.scrollY > 40);
@@ -200,61 +226,154 @@ export default function LandingPage() {
   })();
 
   return (
-    <div className="min-h-screen bg-[#FDFDFE] text-slate-900 selection:bg-[#FDD028]/30 selection:text-[#194611] overflow-x-clip">
+    <div
+      className={cn(
+        "min-h-screen transition-colors duration-300 selection:bg-[#FDD028]/30 selection:text-[#194611] overflow-x-clip",
+        isDark ? "dark bg-[#0a100c] text-slate-100" : "bg-[#FDFDFE] text-slate-900"
+      )}
+    >
       {/* ───────────────────────────────────────────────────────────
           FLOATING FROSTED GLASS NAVIGATION BAR
       ──────────────────────────────────────────────────────────── */}
       <header className="fixed top-3 inset-x-0 z-50 px-4 sm:px-6 lg:px-8 pointer-events-none">
         <div
           className={cn(
-            "pointer-events-auto mx-auto flex h-14 max-w-7xl items-center justify-between rounded-2xl border px-4 sm:px-5 backdrop-blur-xl transition-all duration-300",
-            isScrolled
-              ? "border-slate-200/80 bg-white/92 shadow-lg shadow-slate-900/8"
-              : "border-white/55 bg-white/70 shadow-lg shadow-black/10"
+            "pointer-events-auto mx-auto flex h-14 max-w-7xl items-center justify-between overflow-hidden rounded-2xl border pr-4 sm:pr-5 backdrop-blur-xl transition-all duration-300",
+            isDark
+              ? cn(
+                  "pl-2.5 sm:pl-3",
+                  isScrolled
+                    ? "border-white/12 bg-[#0d1611]/92 shadow-lg shadow-black/40"
+                    : "border-white/15 bg-[#0c1510]/72 shadow-lg shadow-black/30"
+                )
+              : cn(
+                  "pl-3 sm:pl-4",
+                  isScrolled
+                    ? "border-slate-200/80 bg-white/92 shadow-lg shadow-slate-900/8"
+                    : "border-white/55 bg-white/70 shadow-lg shadow-black/10"
+                )
           )}
         >
-          <Link href="/" className="flex items-center gap-2.5 group">
-            <img
-              src="/logo.png"
-              alt="Center for Adolescent Girls Health"
-              className="h-8 sm:h-9 w-auto object-contain mix-blend-multiply transition-transform duration-300 group-hover:scale-102"
+          <Link href="/" className="flex h-full items-center gap-2.5 overflow-hidden group">
+            {isDark ? (
+              <span className="inline-flex h-10 items-center overflow-hidden rounded-xl bg-white/95 px-2 shadow-xs">
+                <img
+                  src="/logo.png"
+                  alt="Center for Adolescent Girls Health"
+                  className="h-12 w-auto max-w-none shrink-0 object-contain transition-transform duration-300 group-hover:scale-102"
+                />
+              </span>
+            ) : (
+              <img
+                src="/logo.png"
+                alt="Center for Adolescent Girls Health"
+                className="-ml-2.5 h-[66px] w-auto max-w-none shrink-0 object-contain mix-blend-multiply transition-transform duration-300 group-hover:scale-102"
+              />
+            )}
+            <div
+              className={cn(
+                "hidden h-5 w-px sm:block transition-colors",
+                isDark ? "bg-white/20" : "bg-slate-300/80"
+              )}
             />
-            <div className="hidden h-5 w-px bg-slate-300/80 sm:block" />
-            <span className="hidden sm:inline font-bold text-sm tracking-tight text-[#194611]">
+            <span
+              className={cn(
+                "hidden sm:inline font-bold text-sm tracking-tight transition-colors",
+                isDark ? "text-white" : "text-[#194611]"
+              )}
+            >
               CBCM
             </span>
           </Link>
 
-          <nav className="flex items-center gap-5">
-            <div className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-700">
-              <a href="#how-it-works" className="hover:text-[#194611] transition-colors">
+          <nav className="flex items-center gap-3 sm:gap-5">
+            <div
+              className={cn(
+                "hidden md:flex items-center gap-6 text-sm font-medium transition-colors",
+                isDark ? "text-slate-200" : "text-slate-700"
+              )}
+            >
+              <a
+                href="#how-it-works"
+                className={cn(
+                  "transition-colors",
+                  isDark ? "hover:text-[#FDD028]" : "hover:text-[#194611]"
+                )}
+              >
                 How It Works
               </a>
-              <a href="#roles" className="hover:text-[#194611] transition-colors">
+              <a
+                href="#roles"
+                className={cn(
+                  "transition-colors",
+                  isDark ? "hover:text-[#FDD028]" : "hover:text-[#194611]"
+                )}
+              >
                 Roles
               </a>
-              <a href="#impact" className="hover:text-[#194611] transition-colors">
+              <a
+                href="#impact"
+                className={cn(
+                  "transition-colors",
+                  isDark ? "hover:text-[#FDD028]" : "hover:text-[#194611]"
+                )}
+              >
                 Impact
               </a>
               {hasNews && (
-                <a href="#news" className="hover:text-[#194611] transition-colors">
+                <a
+                  href="#news"
+                  className={cn(
+                    "transition-colors",
+                    isDark ? "hover:text-[#FDD028]" : "hover:text-[#194611]"
+                  )}
+                >
                   News
                 </a>
               )}
-              <a href="#security" className="hover:text-[#194611] transition-colors">
+              <a
+                href="#security"
+                className={cn(
+                  "transition-colors",
+                  isDark ? "hover:text-[#FDD028]" : "hover:text-[#194611]"
+                )}
+              >
                 Governance
               </a>
             </div>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+              title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+              className={cn(
+                "inline-flex h-8.5 w-8.5 items-center justify-center rounded-xl border transition-colors cursor-pointer",
+                isDark
+                  ? "border-white/15 bg-white/10 text-[#FDD028] hover:bg-white/20"
+                  : "border-slate-300/70 bg-white/65 text-slate-700 hover:bg-white hover:text-[#194611]"
+              )}
+            >
+              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
 
             <Link
               href="/login"
               className={cn(
                 buttonVariants({ variant: "default" }),
-                "bg-[#194611] hover:bg-[#13380d] text-white font-semibold shadow-xs hover:shadow-md transition-all rounded-xl px-4 h-8.5 text-sm flex items-center gap-1.5 cursor-pointer"
+                "font-semibold shadow-xs hover:shadow-md transition-all rounded-xl px-4 h-8.5 text-sm flex items-center gap-1.5 cursor-pointer",
+                isDark
+                  ? "bg-[#FDD028] hover:bg-[#eec01c] text-[#194611]"
+                  : "bg-[#194611] hover:bg-[#13380d] text-white"
               )}
             >
               <span>Log In</span>
-              <ArrowRight className="h-3.5 w-3.5 text-[#FDD028]" />
+              <ArrowRight
+                className={cn(
+                  "h-3.5 w-3.5",
+                  isDark ? "text-[#194611]" : "text-[#FDD028]"
+                )}
+              />
             </Link>
           </nav>
         </div>
@@ -268,14 +387,22 @@ export default function LandingPage() {
         <img
           src={heroImageUrl}
           alt={heroImageAlt}
-          className="absolute inset-0 -z-20 h-full w-full scale-[1.03] object-cover object-[70%_25%] sm:object-center blur-[3px] brightness-95"
+          className={cn(
+            "absolute inset-0 -z-20 h-full w-full scale-[1.03] object-cover object-[70%_25%] sm:object-center blur-[3px] transition-all duration-300",
+            isDark ? "brightness-[0.72]" : "brightness-95"
+          )}
           loading="eager"
         />
 
         {/* Balanced translucent emerald-neutral gradient preserving natural brightness */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 -z-10 bg-gradient-to-r from-[#0e260b]/55 via-[#132d0f]/35 to-[#0e260b]/15"
+          className={cn(
+            "absolute inset-0 -z-10 transition-colors duration-300",
+            isDark
+              ? "bg-gradient-to-r from-[#060d09]/82 via-[#0a160f]/58 to-[#060d09]/35"
+              : "bg-gradient-to-r from-[#0e260b]/55 via-[#132d0f]/35 to-[#0e260b]/15"
+          )}
         />
         <div
           aria-hidden="true"
@@ -284,7 +411,12 @@ export default function LandingPage() {
 
         <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
           <motion.div
-            className="max-w-xl rounded-3xl border border-white/25 bg-slate-950/35 p-7 sm:p-10 backdrop-blur-md shadow-2xl"
+            className={cn(
+              "max-w-xl rounded-3xl border p-7 sm:p-10 backdrop-blur-md shadow-2xl transition-colors duration-300",
+              isDark
+                ? "border-white/15 bg-slate-950/55"
+                : "border-white/25 bg-slate-950/35"
+            )}
             initial={{ opacity: 0, y: 22 }}
             animate={{ opacity: 1, y: 0 }}
             transition={springTransition}
@@ -331,7 +463,7 @@ export default function LandingPage() {
       {/* ───────────────────────────────────────────────────────────
           HOW IT WORKS (3 MINIMALISTIC MODERN CARDS)
       ──────────────────────────────────────────────────────────── */}
-      <section id="how-it-works" className="py-16 sm:py-20 bg-white border-b border-slate-200/80 scroll-mt-20 relative overflow-hidden">
+      <section id="how-it-works" className="py-16 sm:py-20 bg-white dark:bg-[#0d1410] border-b border-slate-200/80 dark:border-white/10 scroll-mt-20 relative overflow-hidden transition-colors duration-300">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative">
           {/* Section Header */}
           <div className="text-center max-w-2xl mx-auto mb-10 sm:mb-12">
@@ -341,13 +473,13 @@ export default function LandingPage() {
               viewport={{ once: true, margin: "-50px" }}
               transition={springTransition}
             >
-              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight mb-2.5 leading-snug">
+              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight mb-2.5 leading-snug">
                 {content.how_it_works.title}{" "}
-                <span className="text-[#194611]">
+                <span className="text-[#194611] dark:text-[#4ade80]">
                   {content.how_it_works.highlight}
                 </span>
               </h2>
-              <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+              <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
                 {content.how_it_works.description}
               </p>
             </motion.div>
@@ -371,8 +503,8 @@ export default function LandingPage() {
           >
             {howItWorksCards.map((card, index) => (
               <motion.div key={`${card.id}-${index}`} variants={itemVariants} className="h-full">
-                <article className="group flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
-                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100">
+                <article className="group flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#131d17] shadow-xs dark:shadow-black/30 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
+                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
                     {card.image_url && (
                       <img
                         src={card.image_url}
@@ -384,10 +516,10 @@ export default function LandingPage() {
                   </div>
 
                   <div className="flex flex-1 flex-col p-5 sm:p-6">
-                    <h3 className="mb-1.5 text-base sm:text-lg font-semibold leading-snug text-slate-900 transition-colors group-hover:text-[#194611]">
+                    <h3 className="mb-1.5 text-base sm:text-lg font-semibold leading-snug text-slate-900 dark:text-white transition-colors group-hover:text-[#194611] dark:group-hover:text-[#FDD028]">
                       {card.title}
                     </h3>
-                    <p className="line-clamp-3 text-sm leading-relaxed text-slate-600">
+                    <p className="line-clamp-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
                       {card.description}
                     </p>
                   </div>
@@ -399,16 +531,16 @@ export default function LandingPage() {
       </section>
 
       {hasNews && (
-        <section id="news" className="scroll-mt-20 border-b border-slate-200/80 bg-slate-50/70 py-16 sm:py-20">
+        <section id="news" className="scroll-mt-20 border-b border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-[#101914] py-16 sm:py-20 transition-colors duration-300">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="mx-auto mb-10 max-w-2xl text-center">
-              <h2 className="mb-2.5 text-2xl font-bold leading-snug tracking-tight text-slate-900 sm:text-3xl">
+              <h2 className="mb-2.5 text-2xl font-bold leading-snug tracking-tight text-slate-900 dark:text-white sm:text-3xl">
                 Program{" "}
-                <span className="text-[#c89600]">
+                <span className="text-[#c89600] dark:text-[#FDD028]">
                   News
                 </span>
               </h2>
-              <p className="text-sm sm:text-base leading-relaxed text-slate-600">
+              <p className="text-sm sm:text-base leading-relaxed text-slate-600 dark:text-slate-300">
                 Latest updates and announcements from the clinical mentorship program.
               </p>
             </div>
@@ -426,9 +558,9 @@ export default function LandingPage() {
                     }).format(publishedDate);
 
                 return (
-                  <article className="mx-auto grid max-w-4xl overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition-shadow hover:shadow-md md:grid-cols-12">
+                  <article className="mx-auto grid max-w-4xl overflow-hidden rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#15201a] shadow-xs transition-shadow hover:shadow-md md:grid-cols-12">
                     {article.cover_image_url && (
-                      <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100 md:col-span-5 md:aspect-auto md:h-full">
+                      <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100 dark:bg-slate-800 md:col-span-5 md:aspect-auto md:h-full">
                         <img
                           src={article.cover_image_url}
                           alt=""
@@ -439,21 +571,21 @@ export default function LandingPage() {
                     <div
                       className={cn(
                         "flex flex-col justify-center p-6 sm:p-8",
-                        article.cover_image_url ? "md:col-span-7" : "md:col-span-12 border-t-4 border-t-[#194611]"
+                        article.cover_image_url ? "md:col-span-7" : "md:col-span-12 border-t-4 border-t-[#194611] dark:border-t-[#FDD028]"
                       )}
                     >
-                      <div className="mb-2.5 flex flex-wrap items-center gap-x-2 text-xs font-medium text-slate-500">
+                      <div className="mb-2.5 flex flex-wrap items-center gap-x-2 text-xs font-medium text-slate-500 dark:text-slate-400">
                         {article.category && (
-                          <span className="font-semibold text-[#194611]">{article.category}</span>
+                          <span className="font-semibold text-[#194611] dark:text-[#FDD028]">{article.category}</span>
                         )}
                         {article.category && formattedDate && <span aria-hidden="true">•</span>}
                         {formattedDate && <time dateTime={article.published_at}>{formattedDate}</time>}
                       </div>
-                      <h3 className="text-lg font-semibold leading-snug text-slate-900 sm:text-xl">
+                      <h3 className="text-lg font-semibold leading-snug text-slate-900 dark:text-white sm:text-xl">
                         {article.title}
                       </h3>
                       {article.summary && (
-                        <p className="mt-3 text-sm leading-relaxed text-slate-600">
+                        <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
                           {article.summary}
                         </p>
                       )}
@@ -481,10 +613,10 @@ export default function LandingPage() {
                   return (
                     <article
                       key={article.id}
-                      className="group flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition-all duration-300 hover:-translate-y-1 hover:shadow-lg"
+                      className="group flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-[#15201a] shadow-xs transition-all duration-300 hover:-translate-y-1 hover:shadow-lg"
                     >
                       {article.cover_image_url ? (
-                        <div className="aspect-[16/10] w-full overflow-hidden bg-slate-100">
+                        <div className="aspect-[16/10] w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
                           <img
                             src={article.cover_image_url}
                             alt=""
@@ -492,23 +624,23 @@ export default function LandingPage() {
                           />
                         </div>
                       ) : (
-                        <div className="h-1.5 w-full bg-[#194611]" aria-hidden="true" />
+                        <div className="h-1.5 w-full bg-[#194611] dark:bg-[#FDD028]" aria-hidden="true" />
                       )}
                       <div className="flex flex-1 flex-col p-6">
-                        <div className="mb-2.5 flex flex-wrap items-center gap-x-2 text-xs font-medium text-slate-500">
+                        <div className="mb-2.5 flex flex-wrap items-center gap-x-2 text-xs font-medium text-slate-500 dark:text-slate-400">
                           {article.category && (
-                            <span className="font-semibold text-[#194611]">
+                            <span className="font-semibold text-[#194611] dark:text-[#FDD028]">
                               {article.category}
                             </span>
                           )}
                           {article.category && formattedDate && <span aria-hidden="true">•</span>}
                           {formattedDate && <time dateTime={article.published_at}>{formattedDate}</time>}
                         </div>
-                        <h3 className="mb-1.5 line-clamp-2 text-base sm:text-lg font-semibold leading-snug text-slate-900 transition-colors group-hover:text-[#194611]">
+                        <h3 className="mb-1.5 line-clamp-2 text-base sm:text-lg font-semibold leading-snug text-slate-900 dark:text-white transition-colors group-hover:text-[#194611] dark:group-hover:text-[#FDD028]">
                           {article.title}
                         </h3>
                         {article.summary && (
-                          <p className="line-clamp-3 text-sm leading-relaxed text-slate-600">
+                          <p className="line-clamp-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
                             {article.summary}
                           </p>
                         )}
@@ -527,27 +659,27 @@ export default function LandingPage() {
       ──────────────────────────────────────────────────────────── */}
       <section
         id="roles"
-        className="relative isolate scroll-mt-20 overflow-hidden border-y border-[#194611]/10 bg-gradient-to-br from-[#eef3ec] via-[#e4ede1] to-[#f1f4ea] py-20 sm:py-24"
+        className="relative isolate scroll-mt-20 overflow-hidden border-y border-[#194611]/10 dark:border-white/10 bg-gradient-to-br from-[#eef3ec] via-[#e4ede1] to-[#f1f4ea] dark:from-[#0f1c14] dark:via-[#0b150f] dark:to-[#111b13] py-20 sm:py-24 transition-colors duration-300"
       >
         {/* Subtle blurred emerald & gold atmospheric accents echoing the Hero palette */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-20 left-1/4 -z-10 h-80 w-80 rounded-full bg-[#194611]/12 blur-3xl"
+          className="pointer-events-none absolute -top-20 left-1/4 -z-10 h-80 w-80 rounded-full bg-[#194611]/12 dark:bg-[#22c55e]/10 blur-3xl"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -bottom-20 right-1/4 -z-10 h-80 w-80 rounded-full bg-[#FDD028]/18 blur-3xl"
+          className="pointer-events-none absolute -bottom-20 right-1/4 -z-10 h-80 w-80 rounded-full bg-[#FDD028]/18 dark:bg-[#FDD028]/10 blur-3xl"
         />
 
         <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="mx-auto mb-10 max-w-2xl text-center">
-            <h2 className="mb-2.5 text-2xl font-bold leading-snug tracking-tight text-slate-900 sm:text-3xl">
+            <h2 className="mb-2.5 text-2xl font-bold leading-snug tracking-tight text-slate-900 dark:text-white sm:text-3xl">
               {content.roles.title}{" "}
-              <span className="text-[#c89600]">
+              <span className="text-[#c89600] dark:text-[#FDD028]">
                 {content.roles.highlight}
               </span>
             </h2>
-            <p className="text-sm sm:text-base leading-relaxed text-slate-600">
+            <p className="text-sm sm:text-base leading-relaxed text-slate-600 dark:text-slate-300">
               {content.roles.description}
             </p>
           </div>
@@ -563,8 +695,8 @@ export default function LandingPage() {
                       aria-hidden={isDuplicate}
                       className="w-[340px] shrink-0 pr-6 sm:w-[540px]"
                     >
-                      <article className="flex h-[196px] sm:h-[236px] flex-row overflow-hidden rounded-2xl border border-[#194611]/12 bg-white/90 shadow-xs backdrop-blur-md transition-all duration-300 hover:-translate-y-0.5 hover:border-[#194611]/30 hover:shadow-md">
-                        <div className="relative h-full w-[42%] shrink-0 bg-slate-100 sm:w-[48%]">
+                      <article className="flex h-[196px] sm:h-[236px] flex-row overflow-hidden rounded-2xl border border-[#194611]/12 dark:border-white/12 bg-white/90 dark:bg-[#142019]/90 shadow-xs dark:shadow-black/30 backdrop-blur-md transition-all duration-300 hover:-translate-y-0.5 hover:border-[#194611]/30 dark:hover:border-[#FDD028]/35 hover:shadow-md">
+                        <div className="relative h-full w-[42%] shrink-0 bg-slate-100 dark:bg-slate-800 sm:w-[48%]">
                           {role.image_url && (
                             <img
                               src={role.image_url}
@@ -576,14 +708,14 @@ export default function LandingPage() {
                         </div>
 
                         <div className="flex min-w-0 flex-1 flex-col justify-center p-4 sm:p-5">
-                          <p className="mb-1 inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#194611]">
+                          <p className="mb-1 inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#194611] dark:text-[#4ade80]">
                             <span className="h-1.5 w-1.5 rounded-full bg-[#FDD028]" aria-hidden="true" />
                             <span className="truncate">{role.label}</span>
                           </p>
-                          <h3 className="mb-1.5 line-clamp-2 text-sm sm:text-base font-semibold leading-snug text-slate-900">
+                          <h3 className="mb-1.5 line-clamp-2 text-sm sm:text-base font-semibold leading-snug text-slate-900 dark:text-white">
                             {role.title}
                           </h3>
-                          <p className="line-clamp-3 text-xs leading-relaxed text-slate-600">
+                          <p className="line-clamp-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                             {role.description}
                           </p>
                         </div>
@@ -594,7 +726,7 @@ export default function LandingPage() {
               </div>
             </div>
           ) : (
-            <p className="rounded-2xl border border-slate-200 bg-white/80 p-8 text-center text-sm text-slate-600 backdrop-blur-md">
+            <p className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white/80 dark:bg-[#142019]/80 p-8 text-center text-sm text-slate-600 dark:text-slate-300 backdrop-blur-md">
               Role information is not available at this time.
             </p>
           )}
@@ -606,7 +738,7 @@ export default function LandingPage() {
       ──────────────────────────────────────────────────────────── */}
       <section
         id="impact"
-        className="py-16 sm:py-20 bg-white relative overflow-hidden scroll-mt-20"
+        className="py-16 sm:py-20 bg-white dark:bg-[#0b110d] relative overflow-hidden scroll-mt-20 transition-colors duration-300"
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-2xl mx-auto mb-12">
@@ -616,10 +748,10 @@ export default function LandingPage() {
               viewport={{ once: true, margin: "-50px" }}
               transition={springTransition}
             >
-              <h2 className="text-2xl sm:text-3xl font-bold text-[#194611] tracking-tight mb-2.5 leading-snug">
+              <h2 className="text-2xl sm:text-3xl font-bold text-[#194611] dark:text-white tracking-tight mb-2.5 leading-snug">
                 {content.impact.title}
               </h2>
-              <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+              <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
                 {content.impact.description}
               </p>
             </motion.div>
@@ -638,16 +770,16 @@ export default function LandingPage() {
                 <motion.div
                   key={`${stat.id}-${index}`}
                   variants={itemVariants}
-                  className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 text-center transition-all hover:-translate-y-1 hover:border-[#194611]/20 hover:shadow-md"
+                  className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#131c16] p-5 sm:p-6 text-center transition-all hover:-translate-y-1 hover:border-[#194611]/20 dark:hover:border-[#FDD028]/25 hover:shadow-md"
                 >
-                  <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[#FDD028]/20 text-[#194611] ring-1 ring-[#FDD028]/40">
+                  <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[#FDD028]/20 dark:bg-[#FDD028]/15 text-[#194611] dark:text-[#FDD028] ring-1 ring-[#FDD028]/40 dark:ring-[#FDD028]/30">
                     <StatIcon className="h-5 w-5" aria-hidden="true" />
                   </div>
-                  <p className="mb-1 text-2xl font-bold text-[#194611] sm:text-3xl">
+                  <p className="mb-1 text-2xl font-bold text-[#194611] dark:text-white sm:text-3xl">
                     <Counter value={stat.value} suffix={stat.suffix} />
                   </p>
-                  <p className="text-xs font-semibold text-slate-700 sm:text-sm">{stat.label}</p>
-                  <p className="mt-1 text-[11px] text-slate-500">{stat.description}</p>
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 sm:text-sm">{stat.label}</p>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{stat.description}</p>
                 </motion.div>
               );
             })}
@@ -657,7 +789,7 @@ export default function LandingPage() {
               FINAL HIGH-IMPACT LOGIN CTA BANNER (SPRING SCALE-UP REVEAL)
           ──────────────────────────────────────────────────────────── */}
           <motion.div
-            className="relative rounded-3xl bg-gradient-to-br from-[#194611] via-[#143d0d] to-[#0c2408] p-8 sm:p-12 text-white shadow-2xl shadow-[#194611]/25 overflow-hidden"
+            className="relative rounded-3xl border border-transparent dark:border-white/10 bg-gradient-to-br from-[#194611] via-[#143d0d] to-[#0c2408] p-8 sm:p-12 text-white shadow-2xl shadow-[#194611]/25 overflow-hidden"
             initial={{ opacity: 0, scale: 0.94, y: 30 }}
             whileInView={{ opacity: 1, scale: 1, y: 0 }}
             viewport={{ once: true, margin: "-40px" }}
@@ -699,25 +831,21 @@ export default function LandingPage() {
       {/* ───────────────────────────────────────────────────────────
           FOOTER
       ──────────────────────────────────────────────────────────── */}
-      <footer id="security" className="bg-gray-900 text-gray-300 py-12 border-t border-gray-800">
+      <footer id="security" className="bg-gray-900 dark:bg-[#070b09] text-gray-300 py-6 border-t border-gray-800 dark:border-white/10 transition-colors duration-300">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col md:flex-row items-center justify-between gap-6 pb-8 border-b border-gray-800">
-            <div className="flex items-center gap-3.5">
-              <img
-                src="/logo.png"
-                alt="Center for Adolescent Girls Health"
-                className="h-10 w-auto object-contain brightness-110"
-              />
-              <div className="h-6 w-px bg-gray-700 hidden sm:block" />
-              <div>
-                <span className="font-bold text-white text-base">CBCM Platform</span>
-                <p className="text-xs text-gray-400">
-                  Competency-Based Clinical Mentorship for Midwives
-                </p>
-              </div>
+          <div className="flex flex-col md:flex-row items-center justify-between gap-4 pb-4 border-b border-gray-800">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center rounded-lg bg-white/95 px-2 py-0.5">
+                <img
+                  src="/logo.png"
+                  alt="Center for Adolescent Girls Health"
+                  className="h-7 w-auto object-contain"
+                />
+              </span>
+              <span className="font-semibold text-white text-sm">CBCM Platform</span>
             </div>
 
-            <div className="flex items-center gap-6 text-sm text-gray-400">
+            <div className="flex flex-wrap items-center justify-center gap-5 text-xs sm:text-sm text-gray-400">
               <Link href="/login" className="hover:text-white transition-colors font-medium">
                 Platform Login
               </Link>
@@ -733,10 +861,10 @@ export default function LandingPage() {
             </div>
           </div>
 
-          <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-500">
-            <p>© {new Date().getFullYear()} CBCM Digital Platform • Center for Adolescent Girls Health. All rights reserved.</p>
+          <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-gray-500">
+            <p>© {new Date().getFullYear()} CBCM Digital Platform • Center for Adolescent Girls Health.</p>
             <p className="text-center sm:text-right">
-              Confidential Clinical Operations • Facility-Scoped Role-Based Access
+              Confidential Clinical Operations • Facility-Scoped Access
             </p>
           </div>
         </div>

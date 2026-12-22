@@ -28,6 +28,17 @@ export interface CreateFacilityAdminInput {
   highestQualification?: string;
 }
 
+export interface UpdateFacilityAdminInput {
+  name?: string;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  password?: string;
+  facilityId?: number;
+  phone?: string | null;
+  highestQualification?: string | null;
+}
+
 export interface FacilityAdminStats {
   totalAdmins: number;
   activeAdmins: number;

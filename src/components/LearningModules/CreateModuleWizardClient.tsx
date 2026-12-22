@@ -202,7 +202,6 @@ export function CreateModuleWizardClient({
   const thematicAreaOptions = thematicAreas.map((area) => ({
     value: String(area.id),
     label: area.name,
-    description: area.code ? `Domain Code: ${area.code}` : undefined,
   }));
 
   // Auto-dismiss toast
@@ -778,7 +777,7 @@ export function CreateModuleWizardClient({
                     Module Information
                   </CardTitle>
                   <CardDescription className="text-xs text-gray-500 mt-0.5">
-                    Enter the core identifier, clinical domain, and detailed syllabus description.
+                    Enter the module title, thematic area, and detailed description.
                   </CardDescription>
                 </div>
                 <Badge variant="outline" className="border-emerald-200 text-[#194611] bg-emerald-50">

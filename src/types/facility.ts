@@ -4,6 +4,7 @@ export type FacilityType =
   | "Primary Hospital"
   | "Health Center"
   | "Specialized Hospital"
+  | "Clinic"
   | string;
 
 export type FacilityStatus = "active" | "inactive" | "pending";
@@ -13,10 +14,14 @@ export interface Facility {
   name: string;
   code?: string;
   type?: FacilityType;
+  level?: string;
   region?: string;
   zone?: string;
   woreda?: string;
+  kebele?: string;
+  streetAddress?: string;
   address?: string;
+  contactInfo?: string;
   contactPerson?: string;
   contactEmail?: string;
   contactPhone?: string;
@@ -29,16 +34,15 @@ export interface Facility {
 
 export interface CreateFacilityInput {
   name: string;
-  code?: string;
-  type?: string;
+  type: string;
+  level?: string;
   region?: string;
   zone?: string;
   woreda?: string;
+  kebele?: string;
+  streetAddress?: string;
   address?: string;
-  contactPerson?: string;
-  contactEmail?: string;
-  contactPhone?: string;
-  status?: FacilityStatus;
+  contactInfo?: string;
 }
 
 export interface UpdateFacilityInput extends Partial<CreateFacilityInput> {}
