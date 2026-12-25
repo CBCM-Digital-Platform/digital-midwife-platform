@@ -420,7 +420,7 @@ export function AssessmentDetailDialog({
                                             ? " · "
                                             : ""}
                                         {theoreticalResults.practicalMinimum !== null
-                                            ? `Practical ≥ ${theoreticalResults.practicalMinimum * 20}% (${theoreticalResults.practicalMinimum}/5)`
+                                            ? `Practical ≥ ${theoreticalResults.practicalMinimum}%`
                                             : ""}
                                     </span>
                                 )}

@@ -13,18 +13,28 @@ export function Sidebar({ role, onNavigate }: SidebarProps) {
   const navLinks = getNavLinksByRole(role);
 
   return (
-    <aside className="w-64 max-w-full bg-white border-r border-gray-200 flex flex-col justify-between h-full shrink-0">
+    <aside className="w-64 max-w-full bg-white dark:bg-[#1d2421] border-r border-gray-200 dark:border-[#222a26] flex flex-col justify-between h-full shrink-0 transition-colors">
       <div>
         {/* Logo Section */}
-        <div className="p-5 sm:p-6 border-b border-gray-100 flex justify-center">
-          <Image
-            src="/logo.png"
-            alt="Center for Adolescent Girls Health"
-            width={180}
-            height={60}
-            className="object-contain max-h-12 w-auto"
-            unoptimized
-          />
+        <div className="p-5 sm:p-6 border-b border-gray-100 dark:border-transparent flex justify-center">
+          <div className="inline-flex h-[64px] w-[144px] items-center justify-center overflow-hidden">
+            <Image
+              src="/logo.png"
+              alt="Center for Adolescent Girls Health"
+              width={210}
+              height={122}
+              className="dark:hidden h-[88px] w-auto max-w-none shrink-0 object-contain"
+              unoptimized
+            />
+            <Image
+              src="/logo-dark.png"
+              alt="Center for Adolescent Girls Health"
+              width={210}
+              height={122}
+              className="hidden dark:block h-[88px] w-auto max-w-none shrink-0 object-contain"
+              unoptimized
+            />
+          </div>
         </div>
 
         {/* Dynamic Navigation Links (including Settings for all roles) */}

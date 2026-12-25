@@ -13,7 +13,6 @@ import {
   Filter,
   Activity,
   BarChart3,
-  ChevronDown,
   Eye,
 } from "lucide-react";
 import type { Facility } from "@/types/facility";
@@ -21,6 +20,7 @@ import type { FacilityAdmin } from "@/types/facility-admin";
 import type { ThematicArea } from "@/types/thematic-area";
 import type { ActivityLogRecord, SuperAdminReportData } from "@/types/report";
 import { getActivityLogById } from "@/services/super-admin-reports.service";
+import { PageHeader } from "@/components/common/PageHeader";
 import { StatCard } from "@/components/common/StatCard";
 
 interface SuperAdminReportsViewProps {
@@ -127,7 +127,7 @@ export function SuperAdminReportsView({
   }, [facilityAuditRecords, searchQuery, selectedRegion, selectedType]);
 
   // Overall metrics come from the analytics APIs.
-  const { dashboard, activitySummary, learningProgress, activityLogs, activityLogTotal, refreshedAt } = reportData;
+  const { dashboard, activitySummary, activityLogs, activityLogTotal, refreshedAt } = reportData;
 
   // Reset all filters
   const handleResetFilters = () => {
@@ -197,39 +197,33 @@ export function SuperAdminReportsView({
   return (
     <div className="max-w-7xl mx-auto space-y-6">
       {/* 1. SUPER ADMIN REPORTS HEADER */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900">
-            System & Facility Reports
-          </h1>
-          <p className="text-sm text-gray-500 mt-1 max-w-2xl">
-            System analytics, facility records, learning progress, and activity logs.
-          </p>
-        </div>
-
-        {/* Report exports */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <span className="text-xs text-gray-500 bg-white border border-gray-200 px-3 py-1.5 rounded-lg font-medium">
-            Refreshed: <span className="font-semibold text-gray-900">{refreshedAt}</span>
-          </span>
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold transition cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Export Audit CSV</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleExportThematicCsv}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FDD028] hover:bg-yellow-400 text-gray-900 text-xs font-semibold transition cursor-pointer"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5" />
-            <span>Export Thematic Areas</span>
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="System & Facility Reports"
+        description="System analytics, facility records, learning progress, and activity logs."
+        actions={
+          <>
+            <span className="text-xs text-gray-500 bg-white border border-gray-200 px-3 py-1.5 rounded-lg font-medium">
+              Refreshed: <span className="font-semibold text-gray-900">{refreshedAt}</span>
+            </span>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold transition cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export Audit CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportThematicCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FDD028] hover:bg-yellow-400 text-gray-900 text-xs font-semibold transition cursor-pointer"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              <span>Export Thematic Areas</span>
+            </button>
+          </>
+        }
+      />
 
       {/* 2. SUPER ADMIN COMPACT REPORT KPIS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -365,38 +359,32 @@ export function SuperAdminReportsView({
               </span>
 
               {/* Region Filter */}
-              <div className="relative">
-                <select
-                  value={selectedRegion}
-                  onChange={(e) => setSelectedRegion(e.target.value)}
-                  className="appearance-none pl-3 pr-8 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 hover:bg-gray-100 focus:outline-none cursor-pointer"
-                >
-                  <option value="ALL">All Regions ({regionsList.length})</option>
-                  {regionsList.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 pointer-events-none" />
-              </div>
+              <select
+                value={selectedRegion}
+                onChange={(e) => setSelectedRegion(e.target.value)}
+                className="pl-3 pr-8 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 hover:bg-gray-100 focus:outline-none cursor-pointer"
+              >
+                <option value="ALL">All Regions ({regionsList.length})</option>
+                {regionsList.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
 
               {/* Facility Type Filter */}
-              <div className="relative">
-                <select
-                  value={selectedType}
-                  onChange={(e) => setSelectedType(e.target.value)}
-                  className="appearance-none pl-3 pr-8 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 hover:bg-gray-100 focus:outline-none cursor-pointer"
-                >
-                  <option value="ALL">All Facility Types ({facilityTypesList.length})</option>
-                  {facilityTypesList.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 pointer-events-none" />
-              </div>
+              <select
+                value={selectedType}
+                onChange={(e) => setSelectedType(e.target.value)}
+                className="pl-3 pr-8 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 hover:bg-gray-100 focus:outline-none cursor-pointer"
+              >
+                <option value="ALL">All Facility Types ({facilityTypesList.length})</option>
+                {facilityTypesList.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
 
             </div>
           </div>

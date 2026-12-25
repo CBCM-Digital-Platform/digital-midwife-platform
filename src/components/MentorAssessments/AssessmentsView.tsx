@@ -19,6 +19,7 @@ import {
     parseAssessmentSummary,
 } from "@/services/mentor-assessments.service";
 import { AssessmentsTable, type SortKey, type SortState } from "./AssessmentsTable";
+import { PageHeader } from "@/components/common/PageHeader";
 import { AssessmentsPagination } from "./AssessmentsPagination";
 import { AssessmentDetailDialog } from "./AssessmentDetailDialog";
 import { TheoreticalExamsPanel } from "./TheoreticalExamsPanel";
@@ -260,35 +261,31 @@ export function AssessmentsView({
                     </div>
                 </div>
             )}
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                    <h1 className="text-3xl font-bold tracking-tight text-[#194611]">Assessments</h1>
-                    <p className="mt-1 max-w-md text-sm text-gray-600">
-                        Choose Theoretical Exams (Pre &amp; Post) or Practical Assessments under your thematic areas.
-                    </p>
-                </div>
-
-                {loadError && (
-                    <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-                        {loadError}
+            <PageHeader
+                title="Assessments"
+                description="Choose Theoretical Exams (Pre & Post) or Practical Assessments under your thematic areas."
+                actions={
+                    <div className="flex flex-col items-end gap-2">
+                        <label className="flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 shadow-2xs">
+                            <Search className="h-4 w-4 text-gray-600" />
+                            <input
+                                value={search}
+                                onChange={(e) => {
+                                    setSearch(e.target.value);
+                                    setPage(1);
+                                }}
+                                placeholder="Search mentee, assessment, topic..."
+                                className="w-56 bg-transparent text-sm outline-none placeholder:text-gray-400"
+                            />
+                        </label>
+                        {loadError && (
+                            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-xs text-red-800">
+                                {loadError}
+                            </div>
+                        )}
                     </div>
-                )}
-
-                <div className="flex shrink-0 items-center gap-3">
-                    <label className="flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 shadow-2xs">
-                        <Search className="h-4 w-4 text-gray-600" />
-                        <input
-                            value={search}
-                            onChange={(e) => {
-                                setSearch(e.target.value);
-                                setPage(1);
-                            }}
-                            placeholder="Search mentee, assessment, topic..."
-                            className="w-56 bg-transparent text-sm outline-none placeholder:text-gray-400"
-                        />
-                    </label>
-                </div>
-            </div>
+                }
+            />
 
             {/* 2 Primary Assessment Options */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

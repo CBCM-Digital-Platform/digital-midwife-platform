@@ -21,7 +21,7 @@ function Tabs({
 }
 
 const tabsListVariants = cva(
-  "group/tabs-list inline-flex h-11 items-center justify-start rounded-xl bg-gray-100/90 p-1 text-gray-600 gap-1 border border-gray-200/80",
+  "group/tabs-list inline-flex h-11 items-center justify-start rounded-xl bg-gray-100/90 dark:bg-[#1d2421] p-1 text-gray-600 dark:text-slate-300 gap-1 border border-gray-200/80 dark:border-[#28322e]",
   {
     variants: {
       variant: {
@@ -57,7 +57,7 @@ function TabsTrigger({
     <TabsPrimitive.Tab
       data-slot="tabs-trigger"
       className={cn(
-        "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-xs font-semibold ring-offset-white transition-all outline-none focus-visible:ring-2 focus-visible:ring-[#194611] focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 text-gray-600 hover:text-gray-900 cursor-pointer data-[selected]:bg-white data-[selected]:text-[#194611] data-[selected]:shadow-xs data-[selected]:font-bold data-active:bg-white data-active:text-[#194611] data-active:shadow-xs",
+        "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-xs font-semibold ring-offset-white dark:ring-offset-[#171d1b] transition-all outline-none focus-visible:ring-2 focus-visible:ring-[#194611] dark:focus-visible:ring-[#4ade80] focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white cursor-pointer data-[selected]:bg-white dark:data-[selected]:bg-[#2c3833] data-[selected]:text-[#194611] dark:data-[selected]:text-[#4ade80] data-[selected]:shadow-xs data-[selected]:font-bold data-active:bg-white dark:data-active:bg-[#2c3833] data-active:text-[#194611] dark:data-active:text-[#4ade80] data-active:shadow-xs",
         className
       )}
       {...props}
@@ -73,7 +73,7 @@ function TabsContent({
     <TabsPrimitive.Panel
       data-slot="tabs-content"
       className={cn(
-        "ring-offset-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#194611] focus-visible:ring-offset-2 outline-none",
+        "ring-offset-white dark:ring-offset-[#171d1b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#194611] dark:focus-visible:ring-[#4ade80] focus-visible:ring-offset-2 outline-none",
         className
       )}
       {...props}

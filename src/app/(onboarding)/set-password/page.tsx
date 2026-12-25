@@ -3,7 +3,7 @@
 import { useState, FormEvent, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSession, signOut } from "next-auth/react";
-import { Lock, Eye, EyeOff, AlertCircle, ShieldCheck, CheckCircle2, LogOut, Loader2 } from "lucide-react";
+import { Eye, EyeOff, AlertCircle, ShieldCheck, CheckCircle2, LogOut, Loader2 } from "lucide-react";
 import { changePassword, resetPassword } from "@/services/auth";
 import { refreshSessionAfterPasswordChange } from "@/lib/reauth-session";
 

@@ -5,7 +5,6 @@ import type {
     AssessmentChecklistItem,
     AssessmentCriterionScore,
     AssessmentEvidence,
-    AssessmentPassingRule,
     AssessmentTypeOption,
     AssessmentStatus,
     MentorAssessment,

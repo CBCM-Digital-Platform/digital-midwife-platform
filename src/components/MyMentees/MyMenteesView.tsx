@@ -5,7 +5,6 @@ import {
     CheckCircle2,
     Download,
     Eye,
-    FileText,
     LayoutGrid,
     List,
     Search,
@@ -20,6 +19,8 @@ import { LEVEL_LABEL, formatSessionDate } from "./MenteeParts";
 import { MenteesTable } from "./MenteesTable";
 import { MenteeCards } from "./MenteeCards";
 import { MenteesPagination } from "./MenteesPagination";
+import { MenteeDetailDialog } from "./MenteeDetailDialog";
+import { PageHeader } from "@/components/common/PageHeader";
 import { AssessmentDetailDialog } from "@/components/MentorAssessments/AssessmentDetailDialog";
 import { getStoredAssessments } from "@/services/mentor-assessments.service";
 import { getMyMentees } from "@/services/my-mentees.service";
@@ -72,7 +73,6 @@ export function MyMenteesView({
 }) {
     const [mentees, setMentees] = useState<MyMentee[]>(initialMentees);
     const [loadError, setLoadError] = useState<string | null>(initialLoadError);
-    const [facility, setFacility] = useState("ALL");
     const [level, setLevel] = useState("ALL");
     const [assessmentFilter, setAssessmentFilter] = useState("ALL");
     const [search, setSearch] = useState("");
@@ -90,6 +90,8 @@ export function MyMenteesView({
     const [selectedAssessment, setSelectedAssessment] = useState<MentorAssessment | null>(null);
     const [selectedMentee, setSelectedMentee] = useState<MyMentee | null>(null);
     const [isDetailOpen, setIsDetailOpen] = useState(false);
+    const [selectedMenteeForDetail, setSelectedMenteeForDetail] = useState<MyMentee | null>(null);
+    const [isMenteeDetailOpen, setIsMenteeDetailOpen] = useState(false);
 
     // Synchronize stored assessments and newly assigned mentees from client-side
     useEffect(() => {
@@ -169,6 +171,11 @@ export function MyMenteesView({
         }
     }, [mentees]);
 
+    const handleSelectMentee = (mentee: MyMentee) => {
+        setSelectedMenteeForDetail(mentee);
+        setIsMenteeDetailOpen(true);
+    };
+
     const handleSelectAssessment = (assessment: MentorAssessment, mentee: MyMentee) => {
         setSelectedAssessment(assessment);
         setSelectedMentee(mentee);
@@ -186,20 +193,14 @@ export function MyMenteesView({
         );
     };
 
-    const facilities = useMemo(
-        () => Array.from(new Set(mentees.map((m) => m.facility))).sort(),
-        [mentees]
-    );
-
     const filtered = useMemo(() => {
         const query = search.trim().toLowerCase();
         return mentees.filter((m) => {
             const matchSearch =
                 !query ||
-                [m.name, m.id, m.code].some((value) =>
-                    value.toLowerCase().includes(query)
+                [m.name, m.title].some((value) =>
+                    value?.toLowerCase().includes(query)
                 );
-            const matchFac = facility === "ALL" || m.facility === facility;
             const matchLevel = level === "ALL" || m.level === level;
 
             let matchAssessment = true;
@@ -211,9 +212,9 @@ export function MyMenteesView({
                 matchAssessment = !m.assignedAssessment;
             }
 
-            return matchSearch && matchFac && matchLevel && matchAssessment;
+            return matchSearch && matchLevel && matchAssessment;
         });
-    }, [mentees, search, facility, level, assessmentFilter]);
+    }, [mentees, search, level, assessmentFilter]);
 
     const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
     const safePage = Math.min(page, totalPages);
@@ -277,17 +278,14 @@ export function MyMenteesView({
             )}
 
             {/* Page Header */}
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                    <h1 className="text-3xl font-bold tracking-tight text-gray-900">My Mentees</h1>
-                    <p className="mt-1 text-sm text-gray-600">
-                        {mentees.length === 0
-                            ? "No mentees currently assigned to your mentorship cohort."
-                            : `Managing ${mentees.length} active clinical mentees and tracking their procedural competencies.`}
-                    </p>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-3">
+            <PageHeader
+                title="My Mentees"
+                description={
+                    mentees.length === 0
+                        ? "No mentees currently assigned to your mentorship cohort."
+                        : `Managing ${mentees.length} active clinical mentees and tracking their procedural competencies.`
+                }
+                actions={
                     <button
                         type="button"
                         onClick={() => downloadRoster(filtered)}
@@ -296,8 +294,8 @@ export function MyMenteesView({
                         <Download className="h-4 w-4" />
                         Export Roster
                     </button>
-                </div>
-            </div>
+                }
+            />
 
             {loadError && (
                 <div
@@ -341,8 +339,8 @@ export function MyMenteesView({
                         />
                         <input
                             type="search"
-                            aria-label="Search mentees by name or ID"
-                            placeholder="Search by name or ID"
+                            aria-label="Search mentees by name"
+                            placeholder="Search by mentee name..."
                             value={search}
                             onChange={(e) => {
                                 setSearch(e.target.value);
@@ -351,22 +349,6 @@ export function MyMenteesView({
                             className="w-full rounded-lg border border-gray-200 bg-gray-100 py-2 pl-9 pr-3 text-sm text-gray-800 outline-none placeholder:text-gray-500 focus:border-[#194611] sm:w-56"
                         />
                     </div>
-                    <select
-                        aria-label="Filter by facility"
-                        value={facility}
-                        onChange={(e) => {
-                            setFacility(e.target.value);
-                            setPage(1);
-                        }}
-                        className={selectClass}
-                    >
-                        <option value="ALL">All Facilities</option>
-                        {facilities.map((f) => (
-                            <option key={f} value={f}>
-                                {f}
-                            </option>
-                        ))}
-                    </select>
 
                     <select
                         aria-label="Filter by competency level"
@@ -429,6 +411,7 @@ export function MyMenteesView({
                 <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xs">
                     <MenteesTable
                         mentees={visible}
+                        onSelectMentee={handleSelectMentee}
                         onSelectAssessment={handleSelectAssessment}
                         highlightMenteeId={newAssignmentBanner?.menteeId}
                     />
@@ -444,6 +427,7 @@ export function MyMenteesView({
                 <>
                     <MenteeCards
                         mentees={visible}
+                        onSelectMentee={handleSelectMentee}
                         onSelectAssessment={handleSelectAssessment}
                         highlightMenteeId={newAssignmentBanner?.menteeId}
                     />
@@ -458,6 +442,14 @@ export function MyMenteesView({
                     </div>
                 </>
             )}
+
+            {/* Mentee Profile Detail Modal */}
+            <MenteeDetailDialog
+                mentee={selectedMenteeForDetail}
+                open={isMenteeDetailOpen}
+                onOpenChange={setIsMenteeDetailOpen}
+                onOpenAssessment={handleSelectAssessment}
+            />
 
             {/* Assessment Detail Modal Dialog */}
             <AssessmentDetailDialog

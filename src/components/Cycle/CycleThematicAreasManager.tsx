@@ -17,7 +17,6 @@ interface Props {
 
 export default function CycleThematicAreasManager({
     cycleId,
-    cycleName,
     assignedAreas: initialAssigned,
     allAvailableAreas,
 }: Props) {
@@ -98,8 +97,8 @@ export default function CycleThematicAreasManager({
             const matched = allAvailableAreas.find((a) => Number(a.id) === numericId);
             const newArea: CycleThematicArea = {
                 id: numericId,
-                name: matched?.name || `Thematic Area #${numericId}`,
-                code: matched?.code || `TA-${numericId}`,
+                name: matched?.name || "Clinical Thematic Area",
+                code: matched?.code || "",
             };
 
             setAssigned((prev) => [...prev, newArea]);
@@ -143,18 +142,23 @@ export default function CycleThematicAreasManager({
         }
     };
 
+    const resolveAreaDisplayName = (area: CycleThematicArea) => {
+        if (area.name && !/^thematic\s*area\s*#?\d+$/i.test(area.name)) {
+            return area.name;
+        }
+        const matched = allAvailableAreas.find((a) => Number(a.id) === Number(area.id));
+        return matched?.name || "Clinical Thematic Area";
+    };
+
     return (
-        <section className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3">
+        <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-2xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
                 <div className="flex items-center gap-2">
-                    <Layers className="h-5 w-5 text-[#194611]" />
-                    <h2 className="text-base font-semibold text-gray-900">
+                    <Layers className="h-4 w-4 text-[#194611]" />
+                    <h2 className="text-sm font-bold text-[#194611]">
                         Thematic Areas ({assigned.length})
                     </h2>
                 </div>
-                <span className="text-xs text-gray-500">
-                    Thematic areas linked to this cycle
-                </span>
             </div>
 
             {feedback && (
@@ -176,33 +180,36 @@ export default function CycleThematicAreasManager({
 
             {/* List of currently assigned thematic areas */}
             {assigned.length > 0 ? (
-                <div className="flex flex-wrap gap-2 pt-1">
-                    {assigned.map((area) => (
-                        <span
-                            key={area.id}
-                            className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3.5 py-1.5 text-xs font-medium text-emerald-900 border border-emerald-200/80 shadow-2xs"
-                        >
-                            <CheckCircle2 className="h-3.5 w-3.5 text-[#194611]" />
-                            <span>{area.name}</span>
-                            <button
-                                type="button"
-                                disabled={deletingId === area.id}
-                                onClick={() => handleRemoveArea(area.id, area.name)}
-                                title={`Remove ${area.name} from cycle`}
-                                className="ml-1 text-gray-400 hover:text-red-600 cursor-pointer transition disabled:opacity-50"
+                <div className="flex flex-wrap gap-2">
+                    {assigned.map((area) => {
+                        const displayName = resolveAreaDisplayName(area);
+                        return (
+                            <span
+                                key={area.id}
+                                className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-900 border border-emerald-200/80"
                             >
-                                {deletingId === area.id ? (
-                                    <Loader2 className="h-3 w-3 animate-spin" />
-                                ) : (
-                                    <Trash2 className="h-3 w-3" />
-                                )}
-                            </button>
-                        </span>
-                    ))}
+                                <CheckCircle2 className="h-3.5 w-3.5 text-[#194611]" />
+                                <span>{displayName}</span>
+                                <button
+                                    type="button"
+                                    disabled={deletingId === area.id}
+                                    onClick={() => handleRemoveArea(area.id, displayName)}
+                                    title={`Remove ${displayName} from cycle`}
+                                    className="ml-0.5 text-gray-400 hover:text-red-600 cursor-pointer transition disabled:opacity-50"
+                                >
+                                    {deletingId === area.id ? (
+                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                        <Trash2 className="h-3 w-3" />
+                                    )}
+                                </button>
+                            </span>
+                        );
+                    })}
                 </div>
             ) : (
-                <p className="text-xs text-gray-500 italic py-1">
-                    No thematic areas are currently assigned to this cycle. Link one below to allow clinical assignments.
+                <p className="text-xs text-gray-500 italic">
+                    No thematic areas linked yet. Link one below to enable assignments.
                 </p>
             )}
 

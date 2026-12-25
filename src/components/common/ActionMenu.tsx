@@ -110,7 +110,7 @@ export function ActionMenu({
               transform: coords.openUpward ? "translateY(-100%)" : undefined,
               zIndex: 9999,
             }}
-            className="min-w-[172px] rounded-lg border border-gray-200 bg-white p-1 shadow-xl ring-1 ring-black/5 animate-in fade-in-0 zoom-in-95"
+            className="min-w-[172px] rounded-lg border border-gray-200 dark:border-[#2e3a35] bg-white dark:bg-[#222b27] p-1 shadow-xl ring-1 ring-black/5 dark:ring-black/25 animate-in fade-in-0 zoom-in-95"
           >
             {items.map((item, index) => (
               <button

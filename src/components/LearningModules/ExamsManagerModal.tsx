@@ -222,9 +222,8 @@ export function ExamsManagerModal({
   const [stage, setStage] = useState<ExamStage>("PRE_TEST");
   const [cycleId, setCycleId] = useState<string>("");
   const [thematicAreaId, setThematicAreaId] = useState<string>("");
-  const [version, setVersion] = useState("1");
-  const [importDurationMinutes, setImportDurationMinutes] = useState("30");
-  const [isVersionManual, setIsVersionManual] = useState(false);
+  const [version, setVersion] = useState("");
+  const [importDurationMinutes, setImportDurationMinutes] = useState("");
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [isImporting, setIsImporting] = useState(false);
 
@@ -242,14 +241,6 @@ export function ExamsManagerModal({
       .reduce((max, ex) => Math.max(max, ex.version || 1), 0);
     return sameStageMax + 1;
   }, [exams, thematicAreaId, cycleId, stage]);
-
-  useEffect(() => {
-    if (isVersionManual) return;
-    const timer = window.setTimeout(() => {
-      setVersion(String(nextAvailableVersion));
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [nextAvailableVersion, isVersionManual]);
 
   const cycleNameMap = useMemo(
     () => new Map(cycles.map((c) => [c.id, c.name])),
@@ -383,28 +374,17 @@ export function ExamsManagerModal({
           }))
           .filter((a) => a.id > 0 && a.name.length > 0);
         setThematicAreas(mappedAreas);
-        if (mappedAreas.length > 0 && !thematicAreaId) {
-          setThematicAreaId(String(mappedAreas[0].id));
-        }
       }
 
       if (cyclesRes.status === "fulfilled") {
         const mappedCycles = extractItems(cyclesRes.value)
           .map((c) => ({
             id: parsePositiveInt(c.id) ?? 0,
-            name: String(c.name ?? c.title ?? `Cycle #${c.id}`).trim(),
+            name: String(c.name ?? c.title ?? "Mentorship Cycle").trim(),
             status: String(c.status ?? "").trim() || undefined,
           }))
           .filter((c) => c.id > 0);
         setCycles(mappedCycles);
-        if (mappedCycles.length > 0 && !cycleId) {
-          const activeCycle = mappedCycles.find((c) =>
-            ["active", "in_progress", "ongoing"].includes(
-              String(c.status ?? "").toLowerCase()
-            )
-          );
-          setCycleId(String((activeCycle ?? mappedCycles[0]).id));
-        }
       }
     } finally {
       setIsLoading(false);
@@ -823,7 +803,7 @@ export function ExamsManagerModal({
     e.preventDefault();
     const numericCycleId = parsePositiveInt(cycleId);
     const numericAreaId = parsePositiveInt(thematicAreaId);
-    let attemptVersion = parsePositiveInt(version) ?? 1;
+    let attemptVersion = parsePositiveInt(version) ?? nextAvailableVersion;
 
     if (!title.trim() || !numericCycleId || !numericAreaId || !csvFile) {
       setFeedback({
@@ -919,8 +899,8 @@ export function ExamsManagerModal({
 
       setTitle("");
       setDescription("");
-      setIsVersionManual(false);
-      setImportDurationMinutes(stage === "POST_TEST" ? "45" : "30");
+      setVersion("");
+      setImportDurationMinutes("");
       setCsvFile(null);
       setSearchQuery("");
       setStageFilter("ALL");
@@ -1131,7 +1111,7 @@ export function ExamsManagerModal({
                           max={180}
                           value={importDurationMinutes}
                           onChange={(e) => setImportDurationMinutes(e.target.value)}
-                          placeholder="30"
+                          placeholder="e.g., 30"
                           className="h-10 rounded-xl bg-white"
                         />
                       </div>
@@ -1144,10 +1124,8 @@ export function ExamsManagerModal({
                           type="number"
                           min={1}
                           value={version}
-                          onChange={(e) => {
-                            setIsVersionManual(true);
-                            setVersion(e.target.value);
-                          }}
+                          placeholder={String(nextAvailableVersion)}
+                          onChange={(e) => setVersion(e.target.value)}
                           className="h-10 rounded-xl bg-white"
                         />
                       </div>
@@ -1165,16 +1143,15 @@ export function ExamsManagerModal({
                         onChange={(e) => setCycleId(e.target.value)}
                         className="w-full h-10 px-3 rounded-xl border border-gray-200 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#194611]/20 focus:border-[#194611]"
                       >
-                        {cycles.length === 0 ? (
-                          <option value="">No cycles available</option>
-                        ) : (
-                          cycles.map((c) => (
-                            <option key={c.id} value={String(c.id)}>
-                              {c.name}
-                              {c.status ? ` (${c.status.toUpperCase()})` : ""}
-                            </option>
-                          ))
-                        )}
+                        <option value="">
+                          {cycles.length === 0 ? "No cycles available" : "Select mentorship cycle..."}
+                        </option>
+                        {cycles.map((c) => (
+                          <option key={c.id} value={String(c.id)}>
+                            {c.name}
+                            {c.status ? ` (${c.status.toUpperCase()})` : ""}
+                          </option>
+                        ))}
                       </select>
                     </div>
 
@@ -1188,15 +1165,14 @@ export function ExamsManagerModal({
                         onChange={(e) => setThematicAreaId(e.target.value)}
                         className="w-full h-10 px-3 rounded-xl border border-gray-200 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#194611]/20 focus:border-[#194611]"
                       >
-                        {thematicAreas.length === 0 ? (
-                          <option value="">No thematic areas available</option>
-                        ) : (
-                          thematicAreas.map((a) => (
-                            <option key={a.id} value={String(a.id)}>
-                              {a.name}
-                            </option>
-                          ))
-                        )}
+                        <option value="">
+                          {thematicAreas.length === 0 ? "No thematic areas available" : "Select thematic area..."}
+                        </option>
+                        {thematicAreas.map((a) => (
+                          <option key={a.id} value={String(a.id)}>
+                            {a.name}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>

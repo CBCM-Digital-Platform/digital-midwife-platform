@@ -97,12 +97,6 @@ function sanitizeAssessmentNotes(raw?: string | null): string {
   return cleaned;
 }
 
-function getCompactChecklistLabel(title: string): string {
-  return title
-    .replace(/\s*[-–—]\s*Practical Assessment Checklist\s*$/i, "")
-    .trim() || title;
-}
-
 export function AssessmentGradingClient({
   assessmentId,
   initialAssessment,
@@ -206,7 +200,6 @@ export function AssessmentGradingClient({
   // Super Admin Published Practical OSCE Checklists
   const [allAreaChecklists, setAllAreaChecklists] = useState<PracticalChecklist[]>([]);
   const [matchedChecklists, setMatchedChecklists] = useState<PracticalChecklist[]>([]);
-  const [selectedChecklistId, setSelectedChecklistId] = useState<number | null>(null);
   const [isLoadingChecklists, setIsLoadingChecklists] = useState<boolean>(true);
   const [checklistsError, setChecklistsError] = useState<string | null>(null);
   const [itemResponses, setItemResponses] = useState<
@@ -365,9 +358,6 @@ export function AssessmentGradingClient({
           setAllAreaChecklists(list);
           setMatchedChecklists(scopedList);
           setChecklistsError(null);
-          setSelectedChecklistId((prev) =>
-            prev && list.some((c) => c.id === prev) ? prev : preferred?.id ?? scopedList[0]?.id ?? null
-          );
 
           const initialMap: Record<number, PracticalEvaluationResponseRecord> = {};
           for (const chk of list) {
@@ -1122,7 +1112,7 @@ export function AssessmentGradingClient({
             Back to Assessments List
           </Link>
           <div className="mt-2 flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-bold tracking-tight text-gray-900 sm:text-3xl">
+            <h1 className="text-2xl font-bold tracking-tight text-[#194611] sm:text-3xl">
               {assessment.type}
             </h1>
             <Badge
@@ -1340,7 +1330,7 @@ export function AssessmentGradingClient({
                     ? `${theoreticalResults.practicalCompletedModules ?? 0} of ${theoreticalResults.practicalRequiredModules} modules submitted`
                     : theoreticalResults?.practicalMinimum !== null &&
                         theoreticalResults?.practicalMinimum !== undefined
-                      ? `Pass threshold: ${theoreticalResults.practicalMinimum * 20}% (${theoreticalResults.practicalMinimum}/5)`
+                      ? `Pass threshold: ${theoreticalResults.practicalMinimum}%`
                       : "Evaluate practical checklist below"}
                 </p>
               </div>

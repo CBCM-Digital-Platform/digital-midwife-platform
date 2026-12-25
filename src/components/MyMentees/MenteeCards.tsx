@@ -14,11 +14,17 @@ import { cn } from "@/lib/utils";
 
 interface MenteeCardsProps {
     mentees: MyMentee[];
+    onSelectMentee?: (mentee: MyMentee) => void;
     onSelectAssessment?: (assessment: MentorAssessment, mentee: MyMentee) => void;
     highlightMenteeId?: string | null;
 }
 
-export function MenteeCards({ mentees, onSelectAssessment, highlightMenteeId }: MenteeCardsProps) {
+export function MenteeCards({
+    mentees,
+    onSelectMentee,
+    onSelectAssessment,
+    highlightMenteeId,
+}: MenteeCardsProps) {
     if (mentees.length === 0) {
         return (
             <p className="rounded-xl border border-dashed border-gray-300 bg-white p-8 text-center text-sm text-gray-500">
@@ -37,8 +43,14 @@ export function MenteeCards({ mentees, onSelectAssessment, highlightMenteeId }: 
                     <li
                         key={m.id}
                         id={`mentee-card-${m.id}`}
+                        onClick={(e) => {
+                            const target = e.target as HTMLElement;
+                            if (target.closest("button, a")) return;
+                            onSelectMentee?.(m);
+                        }}
                         className={cn(
                             "flex flex-col justify-between rounded-xl border border-gray-200 bg-white p-5 shadow-xs transition duration-150 hover:shadow-md",
+                            onSelectMentee && "cursor-pointer hover:border-[#194611]/30",
                             isHighlighted && "bg-emerald-50/70 ring-2 ring-emerald-500/40"
                         )}
                     >
@@ -48,8 +60,17 @@ export function MenteeCards({ mentees, onSelectAssessment, highlightMenteeId }: 
                                 <div className="flex items-center gap-3">
                                     <MenteeAvatar name={m.name} avatarUrl={m.avatarUrl} className="h-12 w-12" />
                                     <div className="min-w-0">
-                                        <p className="truncate font-semibold text-gray-900">{m.name}</p>
-                                        <p className="text-xs text-gray-500">ID: {m.code}</p>
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                onSelectMentee?.(m);
+                                            }}
+                                            className="truncate font-semibold text-gray-900 hover:text-[#194611] hover:underline text-left block max-w-full cursor-pointer"
+                                        >
+                                            {m.name}
+                                        </button>
+                                        <p className="text-xs text-gray-500">{m.title || "Resident Midwife"}</p>
                                     </div>
                                 </div>
                                 {isHighlighted && (
@@ -77,7 +98,14 @@ export function MenteeCards({ mentees, onSelectAssessment, highlightMenteeId }: 
                                 </span>
 
                                 {assigned ? (
-                                    <div className="mt-1.5 rounded-lg border border-gray-200/90 bg-gray-50/70 p-3 space-y-2">
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onSelectAssessment?.(assigned, m);
+                                        }}
+                                        className="mt-1.5 w-full text-left rounded-lg border border-gray-200/90 bg-gray-50/70 hover:border-[#194611]/30 p-3 space-y-2 transition cursor-pointer"
+                                    >
                                         <div className="flex items-center justify-between gap-2">
                                             <p className="text-xs font-semibold text-gray-900 line-clamp-1 min-w-0">
                                                 {assigned.type}
@@ -93,7 +121,7 @@ export function MenteeCards({ mentees, onSelectAssessment, highlightMenteeId }: 
                                                     : "Active"}
                                             </span>
                                         </div>
-                                    </div>
+                                    </button>
                                 ) : (
                                     <div className="mt-1.5 rounded-lg border border-dashed border-gray-200 p-2.5 text-xs text-gray-500">
                                         <span>No active assessment</span>

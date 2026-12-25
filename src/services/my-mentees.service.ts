@@ -407,17 +407,30 @@ export async function getMyMentees(mentorIdOverride?: string | number): Promise<
                 return true;
             })?.assessment;
 
+            const contactObj = contactsById.get(assignedId) ?? {};
             const assignmentName = getMenteeDisplayName(userObj);
             const menteeName =
                 assignmentName !== "Name unavailable"
                     ? assignmentName
-                    : getMenteeDisplayName(contactsById.get(assignedId) ?? {});
+                    : getMenteeDisplayName(contactObj);
+            const email = String(userObj.email ?? contactObj.email ?? "").trim() || undefined;
+            const phone =
+                String(
+                    userObj.phone ??
+                        userObj.phone_number ??
+                        userObj.phoneNumber ??
+                        contactObj.phone ??
+                        contactObj.phone_number ??
+                        ""
+                ).trim() || undefined;
 
             result.push({
                 id: assignedId,
                 code: String(userObj.code || userObj.systemId || `M-${String(assignedId).padStart(4, "0")}`),
                 name: menteeName,
                 title,
+                email,
+                phone,
                 facility: String(facName),
                 level,
                 active,
@@ -488,7 +501,7 @@ export async function getFacilityRoster(): Promise<{ asOf: string; mentees: MyMe
                 const facId = String(u.facility_id ?? u.facilityId ?? "");
                 return facId === myFacilityId;
             })
-            .map((u: any, idx: number) => {
+            .map((u: any) => {
                 const uid = String(u.id);
                 const facId = String(u.facility_id ?? u.facilityId ?? "");
                 const facName = (facId && facilityMap.get(facId)) || u.facility_name || u.facility?.name || "Assigned Facility";

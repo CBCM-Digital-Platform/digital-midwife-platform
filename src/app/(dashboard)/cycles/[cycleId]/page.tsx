@@ -6,7 +6,6 @@ import {
     ArrowLeft,
     Building2,
     Calendar,
-    Layers,
     Mail,
     Phone,
     UserCheck,
@@ -41,7 +40,7 @@ export default async function CycleDetailPage({ params }: Props) {
     const menteesCount = cycle.menteeList?.length || 0;
 
     return (
-        <div className="max-w-6xl mx-auto space-y-6 pb-8">
+        <div className="max-w-5xl mx-auto space-y-5 pb-8">
             {/* Back Navigation */}
             <div>
                 <Link
@@ -56,15 +55,15 @@ export default async function CycleDetailPage({ params }: Props) {
             {/* Compact Header + Inline Summary Strip */}
             <header className="rounded-xl border border-gray-200 bg-white p-5 shadow-2xs space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div>
+                    <div className="min-w-0">
                         <div className="flex items-center gap-2.5 flex-wrap">
-                            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#194611]">
+                            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-[#194611]">
                                 {cycle.name}
                             </h1>
                             <CycleStatusBadge status={cycle.status} />
                         </div>
-                        <p className="mt-1.5 flex items-center gap-2 text-xs text-gray-500">
-                            <Calendar className="h-3.5 w-3.5 text-gray-400" />
+                        <p className="mt-1 flex items-center gap-2 text-xs text-gray-500 flex-wrap">
+                            <Calendar className="h-3.5 w-3.5 text-gray-400 shrink-0" />
                             <span>
                                 {cycle.startDate && cycle.endDate
                                     ? `${cycle.startDate} — ${cycle.endDate}`
@@ -86,74 +85,43 @@ export default async function CycleDetailPage({ params }: Props) {
                 </div>
 
                 {/* Compact Inline KPI Bar */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-gray-100">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-3 border-t border-gray-100">
                     <div className="flex items-center justify-between rounded-lg bg-gray-50/80 border border-gray-100 px-3 py-2">
-                        <span className="text-xs text-gray-500 font-medium">Assigned Mentors</span>
-                        <span className="text-sm font-bold text-gray-900">{cycle.mentors}</span>
+                        <span className="text-xs text-gray-500 font-medium">Mentors</span>
+                        <span className="text-xs font-bold text-gray-900">{cycle.mentors}</span>
                     </div>
                     <div className="flex items-center justify-between rounded-lg bg-gray-50/80 border border-gray-100 px-3 py-2">
-                        <span className="text-xs text-gray-500 font-medium">Assigned Mentees</span>
-                        <span className="text-sm font-bold text-gray-900">{cycle.mentees}</span>
+                        <span className="text-xs text-gray-500 font-medium">Mentees</span>
+                        <span className="text-xs font-bold text-gray-900">{cycle.mentees}</span>
                     </div>
                     <div className="flex items-center justify-between rounded-lg bg-gray-50/80 border border-gray-100 px-3 py-2">
                         <span className="text-xs text-gray-500 font-medium">Assignments</span>
-                        <span className="text-sm font-bold text-gray-900">{cycle.assignmentsLinked}</span>
+                        <span className="text-xs font-bold text-gray-900">{cycle.assignmentsLinked}</span>
                     </div>
-                    <div className="flex items-center justify-between rounded-lg bg-emerald-50/60 border border-emerald-100 px-3 py-2">
+                    <div className="flex items-center justify-between rounded-lg bg-gray-50/80 border border-gray-100 px-3 py-2">
+                        <span className="text-xs text-gray-500 font-medium">Avg. Score</span>
+                        <span className="text-xs font-bold text-gray-900">{cycle.averageScore}%</span>
+                    </div>
+                    <div className="col-span-2 sm:col-span-1 flex items-center justify-between rounded-lg bg-emerald-50/60 border border-emerald-100 px-3 py-2">
                         <span className="text-xs text-emerald-900 font-medium">Progress</span>
-                        <span className="text-sm font-bold text-[#194611]">{cycle.progress}%</span>
+                        <span className="text-xs font-bold text-[#194611]">{cycle.progress}%</span>
                     </div>
                 </div>
             </header>
 
-            {/* Thematic Areas + Cycle Specifications */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="lg:col-span-2 space-y-5">
-                    <CycleThematicAreasManager
-                        cycleId={cycle.id}
-                        cycleName={cycle.name}
-                        assignedAreas={cycle.thematicAreaList || []}
-                        allAvailableAreas={allAvailableAreas}
-                    />
-                    <CycleConfigDisplay cycle={cycle} />
-                </div>
+            {/* Thematic Areas */}
+            <CycleThematicAreasManager
+                cycleId={cycle.id}
+                cycleName={cycle.name}
+                assignedAreas={cycle.thematicAreaList || []}
+                allAvailableAreas={allAvailableAreas}
+            />
 
-                <div>
-                    <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-2xs space-y-3">
-                        <h2 className="text-xs font-bold uppercase tracking-wider text-gray-500 flex items-center gap-2">
-                            <Layers className="h-3.5 w-3.5 text-[#194611]" />
-                            Cycle Specifications
-                        </h2>
-                        <div className="space-y-2.5 text-xs">
-                            <div className="flex items-center justify-between py-1.5 border-b border-gray-100">
-                                <span className="text-gray-500">Cycle ID</span>
-                                <span className="font-semibold text-gray-900">#{cycle.id}</span>
-                            </div>
-                            <div className="flex items-center justify-between py-1.5 border-b border-gray-100">
-                                <span className="text-gray-500">Status</span>
-                                <CycleStatusBadge status={cycle.status} />
-                            </div>
-                            <div className="flex items-center justify-between py-1.5 border-b border-gray-100">
-                                <span className="text-gray-500">Assignments Linked</span>
-                                <span className="font-semibold text-gray-900">{cycle.assignmentsLinked}</span>
-                            </div>
-                            <div className="flex items-center justify-between py-1.5 border-b border-gray-100">
-                                <span className="text-gray-500">Average Score</span>
-                                <span className="font-semibold text-gray-900">{cycle.averageScore}%</span>
-                            </div>
-                            <div className="flex items-center justify-between py-1.5">
-                                <span className="text-gray-500">Thematic Areas</span>
-                                <span className="font-semibold text-gray-900">
-                                    {cycle.thematicAreaList?.length || 0}
-                                </span>
-                            </div>
-                        </div>
-                    </section>
-                </div>
-            </div>
+            {/* Optional Operational Notes */}
+            <CycleConfigDisplay cycle={cycle} />
 
             {/* Compact Assigned Mentors & Mentees */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 {/* Assigned Mentors */}
                 <section className="rounded-xl border border-gray-200 bg-white shadow-2xs overflow-hidden">
                     <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-100 bg-gray-50/50">

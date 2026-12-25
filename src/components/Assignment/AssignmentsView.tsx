@@ -24,6 +24,7 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { PageHeader } from "@/components/common/PageHeader";
 import AssignmentFilters, { DEFAULT_FILTERS } from "./AssignmentFilters";
 import AssignmentStatsCards from "./AssignmentStatsCards";
 import AssignmentTable from "./AssignmentTable";
@@ -208,14 +209,10 @@ export default function AssignmentsView({
     return (
         <div className="space-y-6">
             {/* Header */}
-            <header className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                    <h1 className="text-3xl font-bold tracking-tight text-[#194611]">Mentorship Assignments</h1>
-                    <p className="mt-1 text-sm text-gray-600">
-                        Pair certified clinical mentors with midwifery trainees, oversee clinical cohorts, and track thematic mentorship pathways.
-                    </p>
-                </div>
-                <div className="flex items-center gap-3">
+            <PageHeader
+                title="Mentorship Assignments"
+                description="Pair certified clinical mentors with midwifery trainees, oversee clinical cohorts, and track thematic mentorship pathways."
+                actions={
                     <Link
                         href="/assignments/new"
                         className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#194611] px-4 text-sm font-semibold text-white transition hover:bg-[#194611]/90 shadow-xs"
@@ -223,8 +220,8 @@ export default function AssignmentsView({
                         <UserPlus className="size-4" />
                         Add New Assignment
                     </Link>
-                </div>
-            </header>
+                }
+            />
 
             {/* Stats Cards */}
             <AssignmentStatsCards

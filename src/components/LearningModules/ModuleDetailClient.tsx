@@ -64,7 +64,6 @@ import {
   downloadAssignedResource,
   openResourceInNewTab,
   detectBackendResourceType,
-  createDocumentPdfFile,
   isAllowedResourceFile,
   isPracticalAssessmentResource,
   RESOURCE_ALLOWED_ERROR_MESSAGE,
@@ -261,32 +260,6 @@ export function ModuleDetailClient({
     currentModule.isAuthorized !== false &&
     (currentModule.isAuthorized === true || String(currentModule.status).toLowerCase() === "published");
 
-  // Persistent assignments cache for current mentee/module
-  const [assignedResourceIds, setAssignedResourceIds] = useState<Set<string>>(new Set());
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const stored = localStorage.getItem("cbcm_mentee_resource_assignments");
-        if (stored) {
-          const list = JSON.parse(stored);
-          if (Array.isArray(list)) {
-            const ids = list
-              .filter(
-                (a: any) =>
-                  !a.moduleId ||
-                  String(a.moduleId) === String(currentModule.id)
-              )
-              .map((a: any) => String(a.resourceId));
-            setAssignedResourceIds(new Set(ids));
-          }
-        }
-      } catch {
-        // ignore
-      }
-    }
-  }, [currentModule.id]);
-
   // Client-side fetch to load database contents (e.g. mentee assigned resources via /api/v1/learning/my/resources)
   useEffect(() => {
     if (contents.length === 0 && currentModule?.id) {
@@ -439,11 +412,8 @@ export function ModuleDetailClient({
   const [isLoadingFlow, setIsLoadingFlow] = useState(false);
   const [isConfirmingCompletion, setIsConfirmingCompletion] = useState(false);
   const [menteeStage, setMenteeStage] = useState<MenteeProgressStage>(1);
-  const [pretestScore, setPretestScore] = useState<number | null>(null);
-  const [postTestScore, setPostTestScore] = useState<number | null>(null);
   const [trainingConfirmed, setTrainingConfirmed] = useState(false);
   const [isTheoryLocked, setIsTheoryLocked] = useState(false);
-  const [readyForPractical, setReadyForPractical] = useState(false);
   const [menteeAssessments, setMenteeAssessments] = useState<MentorAssessment[]>([]);
   const [menteeSessions, setMenteeSessions] = useState<ClinicalSession[]>([]);
   const [menteeAreaChecklists, setMenteeAreaChecklists] = useState<PracticalChecklist[]>([]);
@@ -517,15 +487,9 @@ export function ModuleDetailClient({
         postTestScore: resolvedPostTestScore,
       });
       setMenteeStage(resolvedStage);
-      setPretestScore(resolvedPretestScore);
-      setPostTestScore(resolvedPostTestScore);
       setTrainingConfirmed(ctx.trainingConfirmed);
       setIsTheoryLocked(ctx.isTheoryLocked || resolvedPostTestScore !== null);
-      setReadyForPractical(ctx.readyForPractical || resolvedPostTestScore !== null);
 
-      if (ctx.assignedResourceIds.length > 0) {
-        setAssignedResourceIds(new Set(ctx.assignedResourceIds));
-      }
       if (ctx.progressResources && ctx.progressResources.length > 0) {
         setContents((prev) => {
           const existingIds = new Set(prev.map((item) => String(item.id)));
@@ -1315,19 +1279,9 @@ export function ModuleDetailClient({
     }
   };
 
-  useEffect(() => {
-    if (isAddMaterialOpen && !isNewMaterialTitleCustomized && !newMaterialTitle.trim()) {
-      setNewMaterialTitle(getDefaultModalMaterialTitle(newMaterialCategory, currentModule.title));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAddMaterialOpen]);
-
   const handleModalCategoryChange = (next: typeof newMaterialCategory) => {
     setNewMaterialCategory(next);
     setMaterialModalError(null);
-    if (!isNewMaterialTitleCustomized || !newMaterialTitle.trim()) {
-      setNewMaterialTitle(getDefaultModalMaterialTitle(next, currentModule.title));
-    }
     if (next === "POWERPOINT_PRESENTATION") {
       setNewMaterialType("presentation");
     } else {
@@ -1340,7 +1294,7 @@ export function ModuleDetailClient({
 
   const resetAddMaterialFields = () => {
     setIsNewMaterialTitleCustomized(false);
-    setNewMaterialTitle(getDefaultModalMaterialTitle(newMaterialCategory, currentModule.title));
+    setNewMaterialTitle("");
     setNewMaterialDesc("");
     setNewMaterialUrl("");
     setNewMaterialFile(null);
@@ -1793,7 +1747,7 @@ export function ModuleDetailClient({
       <div className="bg-white rounded-2xl border border-gray-200/90 p-6 sm:p-8 shadow-2xs space-y-4">
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
           <div className="space-y-2">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-gray-900 leading-tight">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#194611] leading-tight">
               {currentModule.title}
             </h1>
 
@@ -2395,7 +2349,7 @@ export function ModuleDetailClient({
                               )}
                             </div>
                             <Link
-                              href="/mentee/sessions"
+                              href="/sessions"
                               onClick={(e) => e.stopPropagation()}
                               className="font-semibold text-[#194611] hover:underline shrink-0"
                             >
@@ -3068,25 +3022,9 @@ export function ModuleDetailClient({
 
                   {/* Checklist Title */}
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-bold text-gray-800">
-                        Checklist / Assessment Title <span className="text-red-500">*</span>
-                      </label>
-                      {isNewMaterialTitleCustomized && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsNewMaterialTitleCustomized(false);
-                            setNewMaterialTitle(
-                              getDefaultModalMaterialTitle(newMaterialCategory, currentModule.title)
-                            );
-                          }}
-                          className="text-[11px] font-semibold text-[#194611] hover:underline cursor-pointer"
-                        >
-                          Reset to category default
-                        </button>
-                      )}
-                    </div>
+                    <label className="text-xs font-bold text-gray-800">
+                      Checklist / Assessment Title <span className="text-red-500">*</span>
+                    </label>
                     <Input
                       type="text"
                       placeholder="e.g., Active Management of Third Stage of Labor (AMTSL) OSCE"
@@ -3304,25 +3242,9 @@ export function ModuleDetailClient({
 
                   {/* Material Title */}
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-bold text-gray-800">
-                        Material Title <span className="text-red-500">*</span>
-                      </label>
-                      {isNewMaterialTitleCustomized && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsNewMaterialTitleCustomized(false);
-                            setNewMaterialTitle(
-                              getDefaultModalMaterialTitle(newMaterialCategory, currentModule.title)
-                            );
-                          }}
-                          className="text-[11px] font-semibold text-[#194611] hover:underline cursor-pointer"
-                        >
-                          Reset to category default
-                        </button>
-                      )}
-                    </div>
+                    <label className="text-xs font-bold text-gray-800">
+                      Material Title <span className="text-red-500">*</span>
+                    </label>
                     <Input
                       type="text"
                       placeholder="e.g., Pre-operative Checklists & Protocol"
@@ -3802,7 +3724,7 @@ export function ModuleDetailClient({
                         </h4>
                         {linkedSession && (
                           <Link
-                            href="/mentee/sessions"
+                            href="/sessions"
                             className="font-semibold text-[#194611] hover:underline"
                           >
                             Open Sessions →
@@ -3846,7 +3768,7 @@ export function ModuleDetailClient({
                       ) : (
                         <p className="text-gray-500">
                           No session time is scheduled yet. Check{" "}
-                          <Link href="/mentee/sessions" className="text-[#194611] font-semibold hover:underline">
+                          <Link href="/sessions" className="text-[#194611] font-semibold hover:underline">
                             Sessions
                           </Link>{" "}
                           once your mentor sets a date.

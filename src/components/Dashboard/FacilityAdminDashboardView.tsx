@@ -42,7 +42,6 @@ export function FacilityAdminDashboardView({
   facilityMentees,
   totalMentorsCount,
   totalMenteesCount,
-  totalClinicians,
   activeMentors,
   activeMentees,
   facilities,
@@ -56,10 +55,10 @@ export function FacilityAdminDashboardView({
   return (
     <div className="max-w-7xl mx-auto space-y-8">
       {/* HEADER SECTION */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-gray-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-gray-200 dark:border-transparent">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-[#194611] tracking-tight">
-            Welcome back, {displayName}!
+            {`Welcome back, ${displayName}!`}
           </h1>
           <p className="text-xs sm:text-sm text-gray-500 mt-1">
             Manage facility mentors, mentees, assignments, and mentorship cycles.
@@ -116,7 +115,7 @@ export function FacilityAdminDashboardView({
           value={activeMentors}
           subtext={
             <span className="text-xs text-emerald-700 font-medium">
-              {mentorsTotal} registered preceptors
+              {`${mentorsTotal} registered preceptors`}
             </span>
           }
           icon={UserCheck}
@@ -129,7 +128,7 @@ export function FacilityAdminDashboardView({
           value={activeMentees}
           subtext={
             <span className="text-xs text-blue-700 font-medium">
-              {menteesTotal} in clinical rotation
+              {`${menteesTotal} in clinical rotation`}
             </span>
           }
           icon={Users}
@@ -168,7 +167,7 @@ export function FacilityAdminDashboardView({
                 href="/mentees"
                 className="text-xs font-semibold text-[#194611] hover:underline inline-flex items-center gap-1"
               >
-                View All ({facilityMentees.length})
+                {`View All (${facilityMentees.length})`}
                 <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>

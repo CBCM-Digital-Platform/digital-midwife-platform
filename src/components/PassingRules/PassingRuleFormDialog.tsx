@@ -55,14 +55,14 @@ export function PassingRuleFormDialog({
     if (rule) {
       setCycleId(rule.cycle_id ? String(rule.cycle_id) : "");
       setThematicAreaId(rule.thematic_area_id ? String(rule.thematic_area_id) : "");
-      setPostTestThreshold(String(rule.post_test_threshold ?? rule.theory_min_score ?? 75));
-      setPracticalThreshold(String(rule.practical_threshold ?? rule.practical_min_score ?? 3));
+      setPostTestThreshold(String(rule.post_test_threshold ?? rule.theory_min_score ?? ""));
+      setPracticalThreshold(String(rule.practical_threshold ?? rule.practical_min_score ?? ""));
       setIsActive(rule.is_active !== undefined ? rule.is_active : true);
     } else {
-      setCycleId((prev) => prev || (cycles.length > 0 ? String(cycles[0].id) : ""));
-      setThematicAreaId((prev) => prev || (thematicAreas.length > 0 ? String(thematicAreas[0].id) : ""));
-      setPostTestThreshold("75");
-      setPracticalThreshold("3");
+      setCycleId("");
+      setThematicAreaId("");
+      setPostTestThreshold("");
+      setPracticalThreshold("");
       setIsActive(true);
     }
     setCycleError(null);
@@ -114,15 +114,15 @@ export function PassingRuleFormDialog({
     }
 
     const numPractical = Number(practicalThreshold);
-    let practicalValidNum = 3;
+    let practicalValidNum = 0;
     if (
       practicalThreshold.trim() === "" ||
       Number.isNaN(numPractical) ||
       !Number.isInteger(numPractical) ||
-      numPractical < 1 ||
-      numPractical > 5
+      numPractical < 0 ||
+      numPractical > 100
     ) {
-      setPracticalError("Practical threshold (practical_threshold) must be an integer between 1 and 5.");
+      setPracticalError("Practical assessment threshold must be a whole percentage between 0 and 100.");
       hasError = true;
     } else {
       setPracticalError(null);
@@ -168,31 +168,25 @@ export function PassingRuleFormDialog({
     <ModalWrapper
       open={open}
       onOpenChange={onOpenChange}
-      maxWidth="sm:max-w-[520px]"
+      maxWidth="sm:max-w-[460px]"
       title={
-        <div className="flex items-center gap-2 text-[#194611]">
-          <SlidersHorizontal className="h-5 w-5" />
-          <span>{isEditing ? "Edit Assessment Passing Rule" : "Configure Assessment Passing Rule"}</span>
+        <div className="flex items-center gap-2 text-[#194611] text-base font-bold">
+          <SlidersHorizontal className="h-4 w-4 shrink-0" />
+          <span>{isEditing ? "Edit Passing Rule" : "New Passing Rule"}</span>
         </div>
       }
-      description={
-        isEditing
-          ? `Update score threshold criteria for Passing Rule #${rule?.id}.`
-          : "Define minimum percentage thresholds for competency criteria, theory examination, and practical clinical OSCE."
-      }
+      description="Set minimum passing percentages for theory and practical assessments."
     >
       <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
         {serverError && (
           <div className="flex items-start gap-2.5 p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs">
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-red-600" />
-            <div className="flex-1">
-              <p className="font-semibold">Backend Error</p>
-              <p className="mt-0.5 text-red-700">{serverError}</p>
-            </div>
+            <span className="flex-1">{serverError}</span>
             <button
               type="button"
               onClick={() => setServerError(null)}
               className="text-red-500 hover:text-red-800 transition cursor-pointer"
+              aria-label="Dismiss error"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -213,7 +207,7 @@ export function PassingRuleFormDialog({
             }}
             required
             className={cn(
-              "w-full h-9 rounded-md border border-gray-200 bg-white px-3 py-1 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#194611] focus:border-transparent cursor-pointer",
+              "w-full h-9 rounded-lg border border-gray-200 bg-white px-3 text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#194611]/30 focus:border-[#194611] cursor-pointer",
               cycleError && "border-red-500 focus:ring-red-500"
             )}
           >
@@ -225,10 +219,7 @@ export function PassingRuleFormDialog({
             ))}
           </select>
           {cycleError && (
-            <p className="text-[11px] text-red-600 font-medium flex items-center gap-1 mt-1">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-500" />
-              <span>{cycleError}</span>
-            </p>
+            <p className="text-[11px] text-red-600 font-medium">{cycleError}</p>
           )}
         </div>
 
@@ -246,7 +237,7 @@ export function PassingRuleFormDialog({
             }}
             required
             className={cn(
-              "w-full h-9 rounded-md border border-gray-200 bg-white px-3 py-1 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#194611] focus:border-transparent cursor-pointer",
+              "w-full h-9 rounded-lg border border-gray-200 bg-white px-3 text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#194611]/30 focus:border-[#194611] cursor-pointer",
               thematicAreaError && "border-red-500 focus:ring-red-500"
             )}
           >
@@ -258,89 +249,75 @@ export function PassingRuleFormDialog({
             ))}
           </select>
           {thematicAreaError && (
-            <p className="text-[11px] text-red-600 font-medium flex items-center gap-1 mt-1">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-500" />
-              <span>{thematicAreaError}</span>
-            </p>
+            <p className="text-[11px] text-red-600 font-medium">{thematicAreaError}</p>
           )}
         </div>
 
-        {/* Score Thresholds Grid */}
-        <div className="pt-2 border-t border-gray-100">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <p className="text-xs font-semibold text-gray-700">
-              Passing Thresholds (Post-Test Theory: 0–100%, Practical Assessment: Level 1–5)
-            </p>
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-[#194611] border border-emerald-200">
-              Pass Criteria: Post-Test (min {postTestThreshold || 0}%) + Practical (min Level {practicalThreshold || 1}/5)
-            </span>
+        {/* Thresholds */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="space-y-1.5">
+            <Label htmlFor="rule-posttest" className="block text-xs font-semibold text-gray-700">
+              Post-Test Theory (%) <span className="text-red-500">*</span>
+            </Label>
+            <Input
+              id="rule-posttest"
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+              placeholder="e.g., 75"
+              value={postTestThreshold}
+              onChange={(e) => {
+                setPostTestThreshold(e.target.value);
+                if (postTestError) setPostTestError(null);
+              }}
+              required
+              className={cn(
+                "h-9 text-xs bg-white",
+                postTestError && "border-red-500 focus-visible:ring-red-500"
+              )}
+            />
+            {postTestError && (
+              <p className="text-[11px] text-red-600 font-medium">{postTestError}</p>
+            )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {/* Post-Test Theory Threshold */}
-            <div>
-              <Label htmlFor="rule-posttest" className="block text-[11px] font-medium text-gray-600 mb-1">
-                Post-Test Theory (%) <span className="text-red-500">*</span>
-              </Label>
-              <Input
-                id="rule-posttest"
-                type="number"
-                min="0"
-                max="100"
-                step="1"
-                value={postTestThreshold}
-                onChange={(e) => {
-                  setPostTestThreshold(e.target.value);
-                  if (postTestError) setPostTestError(null);
-                }}
-                required
-                className={cn("h-9 text-sm", postTestError && "border-red-500 focus-visible:ring-red-500")}
-              />
-              {postTestError && (
-                <p className="text-[10px] text-red-600 mt-1">{postTestError}</p>
-              )}
-            </div>
 
-            {/* Practical Threshold (Scale 1 - 5) */}
-            <div>
-              <Label htmlFor="rule-practical" className="block text-[11px] font-medium text-gray-600 mb-1">
-                Practical Assessment Min (1 - 5) <span className="text-red-500">*</span>
-              </Label>
-              <select
-                id="rule-practical"
-                value={practicalThreshold}
-                onChange={(e) => {
-                  setPracticalThreshold(e.target.value);
-                  if (practicalError) setPracticalError(null);
-                }}
-                required
-                className={cn(
-                  "w-full h-9 rounded-md border border-gray-200 bg-white px-2.5 py-1 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#194611] focus:border-transparent cursor-pointer",
-                  practicalError && "border-red-500 focus:ring-red-500"
-                )}
-              >
-                <option value="1">Level 1 (Novice)</option>
-                <option value="2">Level 2 (Advanced Beginner)</option>
-                <option value="3">Level 3 (Competent — Benchmark)</option>
-                <option value="4">Level 4 (Proficient)</option>
-                <option value="5">Level 5 (Master / Expert)</option>
-              </select>
-              {practicalError && (
-                <p className="text-[10px] text-red-600 mt-1">{practicalError}</p>
+          <div className="space-y-1.5">
+            <Label htmlFor="rule-practical" className="block text-xs font-semibold text-gray-700">
+              Practical Assessment (%) <span className="text-red-500">*</span>
+            </Label>
+            <Input
+              id="rule-practical"
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+              placeholder="e.g., 75"
+              value={practicalThreshold}
+              onChange={(e) => {
+                setPracticalThreshold(e.target.value);
+                if (practicalError) setPracticalError(null);
+              }}
+              required
+              className={cn(
+                "h-9 text-xs bg-white",
+                practicalError && "border-red-500 focus-visible:ring-red-500"
               )}
-            </div>
+            />
+            {practicalError && (
+              <p className="text-[11px] text-red-600 font-medium">{practicalError}</p>
+            )}
           </div>
         </div>
 
-        {/* Rule Active Status */}
-        <div className="pt-2 border-t border-gray-100 flex items-center justify-between">
-          <div>
-            <Label htmlFor="rule-active" className="text-xs font-semibold text-gray-800 block cursor-pointer">
-              Active Rule Status
-            </Label>
-            <p className="text-[11px] text-gray-500">
-              When active, clinical evaluations will strictly apply these passing benchmarks.
-            </p>
-          </div>
+        {/* Active Toggle */}
+        <label
+          htmlFor="rule-active"
+          className="flex items-center justify-between rounded-lg border border-gray-200 bg-gray-50/70 px-3.5 py-2.5 cursor-pointer"
+        >
+          <span className="text-xs font-semibold text-gray-800">
+            Active Rule
+          </span>
           <input
             id="rule-active"
             type="checkbox"
@@ -348,33 +325,33 @@ export function PassingRuleFormDialog({
             onChange={(e) => setIsActive(e.target.checked)}
             className="h-4 w-4 rounded border-gray-300 text-[#194611] focus:ring-[#194611] cursor-pointer"
           />
-        </div>
+        </label>
 
         {/* Footer Actions */}
-        <div className="pt-3 flex items-center justify-end gap-2.5 border-t border-gray-100">
+        <div className="pt-2 flex items-center justify-end gap-2.5">
           <Button
             type="button"
             variant="outline"
             onClick={() => onOpenChange(false)}
             disabled={isSubmitting}
-            className="h-9 text-xs"
+            className="h-9 px-4 text-xs"
           >
             Cancel
           </Button>
           <Button
             type="submit"
             disabled={isSubmitting}
-            className="h-9 text-xs bg-[#194611] hover:bg-[#12330c] text-white font-medium"
+            className="h-9 px-4 text-xs bg-[#194611] hover:bg-[#12330c] text-white font-semibold"
           >
             {isSubmitting ? (
               <>
                 <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                Saving Rule...
+                Saving...
               </>
             ) : isEditing ? (
-              "Update Passing Rule"
+              "Update Rule"
             ) : (
-              "Save Passing Rule"
+              "Save Rule"
             )}
           </Button>
         </div>

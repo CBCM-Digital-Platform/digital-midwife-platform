@@ -61,15 +61,15 @@ export function PassingRuleDeleteDialog({
 
         <div className="p-3.5 bg-gray-50 rounded-lg border border-gray-100 text-xs space-y-1.5">
           <p className="font-semibold text-gray-900">
-            Rule #{rule.id}: {rule.cycleName || `Cycle #${rule.cycle_id}`}
+            {rule.cycleName || "All Cycles"}
           </p>
           <p className="text-gray-600">
-            Thematic Area: {rule.thematicAreaName || "Assigned Thematic Area"}
+            Thematic Area: {rule.thematicAreaName || "All Thematic Areas"}
           </p>
           <div className="flex items-center gap-3 text-gray-500 pt-1">
             <span>Pre-Test: {rule.pre_test_threshold ?? rule.criteria_min_score ?? 0}%</span>
             <span>Post-Test Theory: {rule.post_test_threshold ?? rule.theory_min_score ?? 0}%</span>
-            <span>Practical OSCE: Level {rule.practical_threshold ?? rule.practical_min_score ?? 1} / 5</span>
+            <span>Practical Assessment: {rule.practical_threshold ?? rule.practical_min_score ?? 0}%</span>
           </div>
         </div>
 

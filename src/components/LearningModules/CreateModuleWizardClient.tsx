@@ -25,11 +25,9 @@ import {
 import {
   createPracticalChecklist,
   uploadChecklistReferenceFile,
-  type PracticalChecklistItem,
 } from "@/services/practical-checklists.service";
 import {
   detectBackendResourceType,
-  createDocumentPdfFile,
   isAllowedResourceFile,
   RESOURCE_ALLOWED_ERROR_MESSAGE,
   RESOURCE_FILE_ACCEPT_STANDARD,
@@ -41,28 +39,20 @@ import {
   Check,
   CheckCircle2,
   AlertCircle,
-  AlertTriangle,
   ArrowRight,
   ArrowLeft,
   UploadCloud,
   FileText,
   Video,
-  Headphones,
-  Globe,
   X,
   Loader2,
   Sparkles,
-  Layers,
   Lock,
-  Info,
   ExternalLink,
   Plus,
   Trash2,
   ShieldAlert,
   ClipboardCheck,
-  CheckSquare,
-  HelpCircle,
-  SlidersHorizontal,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -232,10 +222,6 @@ export function CreateModuleWizardClient({
     setStep2Errors({});
     setStep2SubmitError(null);
 
-    if (!isMaterialTitleCustomized || !materialTitle.trim()) {
-      setMaterialTitle(getDefaultMaterialTitle(newCat, title));
-    }
-
     if (newCat === "POWERPOINT_PRESENTATION") {
       setMaterialType("presentation");
       setIsRequired(true);
@@ -245,9 +231,6 @@ export function CreateModuleWizardClient({
     } else if (newCat === "PRACTICAL_ASSESSMENT") {
       setMaterialType("pdf");
       setIsRequired(true);
-      if (!procedureName) {
-        setProcedureName(title.trim() || "Standard Clinical Midwifery Procedure");
-      }
     } else {
       // PARTICIPANT_MANUAL
       setMaterialType("pdf");
@@ -303,17 +286,9 @@ export function CreateModuleWizardClient({
         setIsStep2Unlocked(true);
         setActiveStep(2);
 
-        // Prepopulate titles based on module title and active category
-        if (!isMaterialTitleCustomized || !materialTitle) {
-          setMaterialTitle(getDefaultMaterialTitle(materialCategory, title));
-        }
-        if (!procedureName) {
-          setProcedureName(title.trim());
-        }
-
         setToastMessage({
           type: "success",
-          text: `Module created successfully (ID #${result.moduleId})! Select content category to configure.`,
+          text: "Module created successfully! Select content category to configure.",
         });
       } else {
         throw new Error(result.message || "Failed to create module.");
@@ -490,14 +465,13 @@ export function CreateModuleWizardClient({
     });
   };
 
-  const resetMaterialFormForNext = (nextCategory?: WizardMaterialCategory) => {
-    const targetCategory = nextCategory ?? materialCategory;
+  const resetMaterialFormForNext = (_nextCategory?: WizardMaterialCategory) => {
     setSelectedFile(null);
     setMaterialUrl("");
     setTrainingUploadMethod("file");
     setMaterialDescription("");
     setIsMaterialTitleCustomized(false);
-    setMaterialTitle(getDefaultMaterialTitle(targetCategory, createdModuleTitle || title));
+    setMaterialTitle("");
     setChecklistItems(DEFAULT_OSCE_PRESETS);
     setStep2Errors({});
   };
@@ -1228,23 +1202,9 @@ export function CreateModuleWizardClient({
                       <div className="space-y-4">
                         {/* Material Title */}
                         <div className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <label className="text-xs font-bold text-gray-800">
-                              Material Title <span className="text-red-500">*</span>
-                            </label>
-                            {isMaterialTitleCustomized && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setIsMaterialTitleCustomized(false);
-                                  setMaterialTitle(getDefaultMaterialTitle(materialCategory, title));
-                                }}
-                                className="text-[11px] font-semibold text-[#194611] hover:underline cursor-pointer"
-                              >
-                                Reset to category default
-                              </button>
-                            )}
-                          </div>
+                          <label className="text-xs font-bold text-gray-800">
+                            Material Title <span className="text-red-500">*</span>
+                          </label>
                           <Input
                             type="text"
                             placeholder="e.g., Clinical Guideline & Protocol Checklist"

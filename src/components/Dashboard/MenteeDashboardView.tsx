@@ -48,7 +48,7 @@ export async function MenteeDashboardView({ displayName }: MenteeDashboardViewPr
           <Link href="/learning/modules" className="hover:text-gray-800">
             Learning Materials
           </Link>
-          <Link href="/mentee/resources" className="hover:text-gray-800">
+          <Link href="/learning/hub" className="hover:text-gray-800">
             Resources
           </Link>
           <Link href="/assessments" className="hover:text-gray-800">

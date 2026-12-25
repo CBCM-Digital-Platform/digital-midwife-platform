@@ -1,4 +1,5 @@
-import { apiClient } from "@/lib/api-client";
+import { ApiError, apiClient } from "@/lib/api-client";
+import { DEFAULT_LANDING_PAGE_CONTENT } from "@/config/landing-page-defaults";
 import type { LandingPageContent } from "@/types/landing-page";
 
 interface ApiResponse<T> {
@@ -22,9 +23,16 @@ function requireLandingPage(response: ApiResponse<LandingPageResponse>): Landing
 }
 
 export async function getPublicLandingPageContent(): Promise<LandingPageContent> {
-  return requireLandingPage(
-    await apiClient.get<ApiResponse<LandingPageResponse>>("/api/v1/landing-page")
-  );
+  try {
+    return requireLandingPage(
+      await apiClient.get<ApiResponse<LandingPageResponse>>("/api/v1/landing-page")
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      return DEFAULT_LANDING_PAGE_CONTENT;
+    }
+    throw error;
+  }
 }
 
 export async function getAdminLandingPageContent(): Promise<LandingPageContent> {

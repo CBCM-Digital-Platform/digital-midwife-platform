@@ -2,6 +2,7 @@ import React from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { LocalizedText } from "@/components/common/LocalizedText";
 
 export interface StatCardProps {
   title: string;
@@ -48,7 +49,7 @@ export function StatCard({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">
-            {title}
+            <LocalizedText text={title} />
           </p>
           <div className="flex items-baseline justify-between gap-2 mt-1">
             <p
@@ -57,16 +58,16 @@ export function StatCard({
                 valueClassName
               )}
             >
-              {value}
+              {typeof value === "string" ? <LocalizedText text={value} /> : value}
             </p>
             {trend && (
               <span className="text-xs font-medium bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full shrink-0">
-                {trend}
+                <LocalizedText text={trend} />
               </span>
             )}
             {alert && (
               <span className="text-xs font-semibold bg-red-50 text-red-600 px-2 py-0.5 rounded-full shrink-0">
-                {alert}
+                <LocalizedText text={alert} />
               </span>
             )}
           </div>
@@ -89,14 +90,16 @@ export function StatCard({
             statusBadge.className || "bg-amber-100 text-amber-800"
           )}
         >
-          {statusBadge.label}
+          <LocalizedText text={statusBadge.label} />
         </span>
       )}
 
       {(subtext || action) && (
         <div className="flex items-center justify-between gap-2 mt-2 text-xs text-gray-500">
           {typeof subtext === "string" ? (
-            <p className="font-medium truncate">{subtext}</p>
+            <p className="font-medium truncate">
+              <LocalizedText text={subtext} />
+            </p>
           ) : (
             subtext
           )}
@@ -105,7 +108,7 @@ export function StatCard({
               href={action.href}
               className="font-semibold text-gray-500 hover:text-[#194611] inline-flex items-center gap-0.5 shrink-0 transition"
             >
-              {action.label} <ChevronRight className="w-3.5 h-3.5" />
+              <LocalizedText text={action.label} /> <ChevronRight className="w-3.5 h-3.5" />
             </Link>
           )}
         </div>

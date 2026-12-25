@@ -65,7 +65,7 @@ function MentorDashboardInner({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className={cn("text-2xl font-bold sm:text-3xl tracking-tight text-[#194611]")}>
-              Welcome back, Midwife {displayName}
+              {`Welcome back, Midwife ${displayName}`}
             </h1>
             <p className={cn("text-xs sm:text-sm mt-1 text-gray-600")}>
               Clinical Preceptor Workspace • Supervised rotations & live clinical assessments

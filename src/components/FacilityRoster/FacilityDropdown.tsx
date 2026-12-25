@@ -49,11 +49,11 @@ export function FacilityDropdown({ value, total, options, onChange }: Props) {
                 aria-haspopup="listbox"
                 aria-expanded={open}
                 onClick={() => setOpen((o) => !o)}
-                className="flex items-center gap-2 rounded-lg border border-[#194611] bg-white px-3 py-2 text-sm font-medium text-[#194611] hover:bg-green-50"
+                className="flex items-center justify-between gap-2 rounded-lg border border-[#194611] bg-white px-3 py-2 text-sm font-medium text-[#194611] hover:bg-green-50"
             >
-                <MapPin className="h-4 w-4" />
-                {currentLabel}
-                <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
+                <MapPin className="h-4 w-4 shrink-0" />
+                <span className="truncate">{currentLabel}</span>
+                <ChevronDown className={cn("h-4 w-4 shrink-0 transition-transform", open && "rotate-180")} />
             </button>
 
             {open && (

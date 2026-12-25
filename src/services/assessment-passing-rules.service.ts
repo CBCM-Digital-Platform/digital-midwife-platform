@@ -96,7 +96,7 @@ function normalizePassingRule(response: unknown): AssessmentPassingRule {
     }
     const preTest = Number(rule.pre_test_threshold ?? rule.criteria_min_score ?? 0);
     const postTest = Number(rule.post_test_threshold ?? rule.theory_min_score ?? 0);
-    const practical = Number(rule.practical_threshold ?? rule.practical_min_score ?? 1);
+    const practical = Number(rule.practical_threshold ?? rule.practical_min_score ?? 0);
 
     return {
         id,
@@ -145,7 +145,7 @@ export async function createAssessmentPassingRule(
         thematic_area_id: input.thematic_area_id,
         pre_test_threshold: Number(input.pre_test_threshold ?? input.criteria_min_score ?? 0),
         post_test_threshold: Number(input.post_test_threshold ?? input.theory_min_score ?? 75),
-        practical_threshold: Number(input.practical_threshold ?? input.practical_min_score ?? 3),
+        practical_threshold: Number(input.practical_threshold ?? input.practical_min_score ?? 0),
         ...(input.is_active !== undefined ? { is_active: input.is_active } : {}),
     };
     const response = await apiClient.post<unknown>(ENDPOINTS.ASSESSMENTS.PASSING_RULES, payload);
@@ -209,15 +209,15 @@ export async function getPassingRuleLookups(): Promise<PassingRuleLookups> {
     const cycles = rawCycles
         .map((c) => ({
             id: Number(c.id),
-            name: String(c.name ?? c.title ?? c.cycle_name ?? `Cycle #${c.id}`).trim(),
+            name: String(c.name ?? c.title ?? c.cycle_name ?? "Mentorship Cycle").trim(),
         }))
         .filter((c) => !Number.isNaN(c.id) && c.id > 0);
 
     const thematicAreas = rawThematicAreas
         .map((ta) => ({
             id: Number(ta.id),
-            name: String(ta.name ?? ta.title ?? `Thematic Area #${ta.id}`).trim(),
-            code: String(ta.code ?? `TA-${ta.id}`).trim(),
+            name: String(ta.name ?? ta.title ?? "Clinical Thematic Area").trim(),
+            code: String(ta.code ?? "").trim(),
         }))
         .filter((ta) => !Number.isNaN(ta.id) && ta.id > 0);
 

@@ -350,7 +350,7 @@ export function CertificatesPageClient({
                         </p>
                         {cs.practicalMinimum !== null && (
                           <p className="text-[10px] text-gray-500">
-                            Pass ≥ {cs.practicalMinimum * 20}% · {cs.practicalStatus}
+                            Pass ≥ {cs.practicalMinimum}% · {cs.practicalStatus}
                           </p>
                         )}
                       </div>

@@ -20,7 +20,7 @@ export function EmptyState({ suggestions, onPick, disabled }: Props) {
             <span className="flex h-16 w-16 items-center justify-center rounded-full bg-[#DDE3DA] text-[#194611]">
                 <Brain className="h-8 w-8" />
             </span>
-            <h1 className="mt-5 text-2xl font-bold text-gray-900">How can I assist your practice today?</h1>
+            <h1 className="mt-5 text-2xl font-bold text-[#194611]">How can I assist your practice today?</h1>
             <p className="mt-2 max-w-md text-sm text-gray-600">
                 Access peer-reviewed evidence, clinical guidelines, and case consultation support.
             </p>

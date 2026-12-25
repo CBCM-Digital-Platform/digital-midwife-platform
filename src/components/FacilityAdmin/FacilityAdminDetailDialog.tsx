@@ -7,7 +7,6 @@ import { updateFacilityAdminStatus } from "@/services/facility-admins.service";
 import type { FacilityAdmin, FacilityAdminStatus } from "@/types/facility-admin";
 import {
   Building2,
-  Mail,
   Phone,
   Briefcase,
   ShieldAlert,

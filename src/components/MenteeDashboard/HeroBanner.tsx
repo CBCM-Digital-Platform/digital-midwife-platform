@@ -17,12 +17,12 @@ export function HeroBanner({
           {resume && (
             <p className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold">
               <span className="h-1.5 w-1.5 rounded-full bg-[#FDD028]" />
-              {resume.chapterTitle} • Area {resume.chapterNumber} of {resume.chaptersTotal}
+              {`${resume.chapterTitle} • Area ${resume.chapterNumber} of ${resume.chaptersTotal}`}
             </p>
           )}
 
           <h1 className="mt-3 text-3xl font-bold tracking-tight">
-            Welcome back, {firstName}!
+            {`Welcome back, ${firstName}!`}
           </h1>
 
           <p className="mt-2 text-sm text-white/80">

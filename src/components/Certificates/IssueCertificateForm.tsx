@@ -48,19 +48,17 @@ export function IssueCertificateForm({
   onIssued,
 }: IssueCertificateFormProps) {
   const [menteeId, setMenteeId] = useState<string>(
-    initialMenteeId ? String(initialMenteeId) : mentees[0] ? String(mentees[0].id) : ""
+    initialMenteeId ? String(initialMenteeId) : ""
   );
   const [cycleId, setCycleId] = useState<string>(
-    initialCycleId ? String(initialCycleId) : cycles[0] ? String(cycles[0].id) : ""
+    initialCycleId ? String(initialCycleId) : ""
   );
   const [areaId, setAreaId] = useState<string>(
     fixedThematicAreaId
       ? String(fixedThematicAreaId)
       : initialThematicAreaId
         ? String(initialThematicAreaId)
-        : thematicAreas[0]
-          ? String(thematicAreas[0].id)
-          : ""
+        : ""
   );
 
   const [eligibility, setEligibility] =
@@ -71,20 +69,10 @@ export function IssueCertificateForm({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!menteeId && mentees.length > 0) setMenteeId(String(mentees[0].id));
-  }, [mentees, menteeId]);
-
-  useEffect(() => {
-    if (!cycleId && cycles.length > 0) setCycleId(String(cycles[0].id));
-  }, [cycles, cycleId]);
-
-  useEffect(() => {
     if (fixedThematicAreaId) {
       setAreaId(String(fixedThematicAreaId));
-    } else if (!areaId && thematicAreas.length > 0) {
-      setAreaId(String(thematicAreas[0].id));
     }
-  }, [fixedThematicAreaId, thematicAreas, areaId]);
+  }, [fixedThematicAreaId]);
 
   const effectiveAreaId = fixedThematicAreaId ? String(fixedThematicAreaId) : areaId;
 
@@ -180,15 +168,14 @@ export function IssueCertificateForm({
             onChange={(e) => setMenteeId(e.target.value)}
             className="w-full h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-medium text-gray-800"
           >
-            {mentees.length === 0 ? (
-              <option value="">No mentees found</option>
-            ) : (
-              mentees.map((m) => (
-                <option key={m.id} value={String(m.id)}>
-                  {m.label}
-                </option>
-              ))
-            )}
+            <option value="">
+              {mentees.length === 0 ? "No mentees found" : "Select mentee..."}
+            </option>
+            {mentees.map((m) => (
+              <option key={m.id} value={String(m.id)}>
+                {m.label}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -201,15 +188,14 @@ export function IssueCertificateForm({
             onChange={(e) => setCycleId(e.target.value)}
             className="w-full h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-medium text-gray-800"
           >
-            {cycles.length === 0 ? (
-              <option value="">No cycles found</option>
-            ) : (
-              cycles.map((c) => (
-                <option key={c.id} value={String(c.id)}>
-                  {c.label}
-                </option>
-              ))
-            )}
+            <option value="">
+              {cycles.length === 0 ? "No cycles found" : "Select mentorship cycle..."}
+            </option>
+            {cycles.map((c) => (
+              <option key={c.id} value={String(c.id)}>
+                {c.label}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -223,15 +209,14 @@ export function IssueCertificateForm({
               onChange={(e) => setAreaId(e.target.value)}
               className="w-full h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-medium text-gray-800"
             >
-              {thematicAreas.length === 0 ? (
-                <option value="">No thematic areas found</option>
-              ) : (
-                thematicAreas.map((a) => (
-                  <option key={a.id} value={String(a.id)}>
-                    {a.label}
-                  </option>
-                ))
-              )}
+              <option value="">
+                {thematicAreas.length === 0 ? "No thematic areas found" : "Select thematic area..."}
+              </option>
+              {thematicAreas.map((a) => (
+                <option key={a.id} value={String(a.id)}>
+                  {a.label}
+                </option>
+              ))}
             </select>
           </div>
         )}

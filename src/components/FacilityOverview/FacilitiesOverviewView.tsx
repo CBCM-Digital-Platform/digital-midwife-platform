@@ -10,7 +10,6 @@ import {
     Users,
     Check,
     MapPin,
-    Car,
     TrendingUp,
     TrendingDown,
     MoveRight,
@@ -20,6 +19,7 @@ import {
 } from "lucide-react";
 import type { FacilityCardItem, FacilityOverviewStats, AvailableMenteeOption } from "@/types/facility-overview";
 import { assignMenteeToFacility } from "@/services/facility-overview.service";
+import { PageHeader } from "@/components/common/PageHeader";
 
 interface Props {
     initialStats: FacilityOverviewStats;
@@ -116,58 +116,53 @@ export function FacilitiesOverviewView({
             )}
 
             {/* HEADER SECTION */}
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                    <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
-                        Facilities Overview
-                    </h1>
-                    <p className="mt-1 text-sm text-gray-500">
-                        Monitoring clinical sites and mentee distribution across the region.
-                    </p>
-                </div>
+            <PageHeader
+                title="Facilities Overview"
+                description="Monitoring clinical sites and mentee distribution across the region."
+                actions={
+                    <>
+                        {/* SEARCH INPUT */}
+                        <div className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3.5 py-2 shadow-xs w-60 sm:w-68">
+                            <Search className="h-4 w-4 text-gray-400 shrink-0" />
+                            <input
+                                type="text"
+                                value={search}
+                                onChange={(e) => setSearch(e.target.value)}
+                                placeholder="Search facilities..."
+                                className="w-full bg-transparent text-sm text-gray-800 placeholder:text-gray-400 outline-none"
+                            />
+                        </div>
 
-                <div className="flex items-center gap-3">
-                    {/* SEARCH INPUT */}
-                    <div className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3.5 py-2 shadow-xs w-60 sm:w-68">
-                        <Search className="h-4 w-4 text-gray-400 shrink-0" />
-                        <input
-                            type="text"
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            placeholder="Search facilities..."
-                            className="w-full bg-transparent text-sm text-gray-800 placeholder:text-gray-400 outline-none"
-                        />
-                    </div>
-
-                    {/* VIEW TOGGLE BUTTONS */}
-                    <div className="flex items-center rounded-xl border border-gray-200 bg-white p-1 shadow-xs">
-                        <button
-                            type="button"
-                            aria-label="Grid view"
-                            onClick={() => setViewMode("grid")}
-                            className={`rounded-lg p-1.5 transition ${
-                                viewMode === "grid"
-                                    ? "bg-gray-100 text-gray-900 font-semibold"
-                                    : "text-gray-400 hover:text-gray-700 hover:bg-gray-50"
-                            }`}
-                        >
-                            <LayoutGrid className="h-4 w-4" />
-                        </button>
-                        <button
-                            type="button"
-                            aria-label="List view"
-                            onClick={() => setViewMode("list")}
-                            className={`rounded-lg p-1.5 transition ${
-                                viewMode === "list"
-                                    ? "bg-gray-100 text-gray-900 font-semibold"
-                                    : "text-gray-400 hover:text-gray-700 hover:bg-gray-50"
-                            }`}
-                        >
-                            <List className="h-4 w-4" />
-                        </button>
-                    </div>
-                </div>
-            </div>
+                        {/* VIEW TOGGLE BUTTONS */}
+                        <div className="flex items-center rounded-xl border border-gray-200 bg-white p-1 shadow-xs">
+                            <button
+                                type="button"
+                                aria-label="Grid view"
+                                onClick={() => setViewMode("grid")}
+                                className={`rounded-lg p-1.5 transition ${
+                                    viewMode === "grid"
+                                        ? "bg-gray-100 text-gray-900 font-semibold"
+                                        : "text-gray-400 hover:text-gray-700 hover:bg-gray-50"
+                                }`}
+                            >
+                                <LayoutGrid className="h-4 w-4" />
+                            </button>
+                            <button
+                                type="button"
+                                aria-label="List view"
+                                onClick={() => setViewMode("list")}
+                                className={`rounded-lg p-1.5 transition ${
+                                    viewMode === "list"
+                                        ? "bg-gray-100 text-gray-900 font-semibold"
+                                        : "text-gray-400 hover:text-gray-700 hover:bg-gray-50"
+                                }`}
+                            >
+                                <List className="h-4 w-4" />
+                            </button>
+                        </div>
+                    </>
+                }
+            />
 
             {/* TOP THREE STAT / KPI CARDS */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">

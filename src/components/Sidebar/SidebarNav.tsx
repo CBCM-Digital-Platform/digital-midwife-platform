@@ -3,6 +3,7 @@
 import React, { Suspense } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { useLanguage } from "@/providers/language-provider";
 import {
   LayoutDashboard,
   Users,
@@ -71,6 +72,7 @@ interface SidebarNavProps {
 function SidebarNavContent({ items, onNavigate }: SidebarNavProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { t } = useLanguage();
 
   const isItemActive = (href: string) => {
     const [targetPath, targetQuery] = href.split("?");
@@ -111,17 +113,17 @@ function SidebarNavContent({ items, onNavigate }: SidebarNavProps) {
             href={item.href}
             onClick={onNavigate}
             className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${active
-                ? "bg-[#FDD028] text-black font-semibold shadow-sm"
-                : "text-gray-700 hover:bg-gray-100 hover:text-black"
+                ? "bg-[#FDD028] text-black dark:text-[#111827] font-semibold shadow-sm"
+                : "text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-[#2a3530] hover:text-black dark:hover:text-white"
               }`}
           >
             {IconComponent && (
               <IconComponent
-                className={`h-4 w-4 ${active ? "text-black" : "text-gray-500"
+                className={`h-4 w-4 ${active ? "text-black dark:text-[#111827]" : "text-gray-500 dark:text-slate-400"
                   }`}
               />
             )}
-            <span>{item.name}</span>
+            <span>{t(item.name)}</span>
           </Link>
         );
       })}

@@ -1,7 +1,7 @@
 import { apiClient } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
 import { getFacility, getFacilityNameMap } from "@/services/facilities.service";
-import { THEMATIC_AREA_ID_MAP, resolveThematicAreaName } from "@/services/thematic-areas.service";
+import { getThematicAreas, THEMATIC_AREA_ID_MAP, resolveThematicAreaName } from "@/services/thematic-areas.service";
 import type { MentorUser, MenteeUser, ClinicalUser, MentorSummaryStats, MenteeSummaryStats } from "@/types/user";
 
 export { THEMATIC_AREA_ID_MAP, resolveThematicAreaName };
@@ -338,7 +338,6 @@ export async function getMentors(facilityId?: number | string): Promise<MentorUs
 
   try {
     const { getAssignments, getStoredCreatedAssignments, groupAssignmentsByMentor } = await import("@/services/assignments.service");
-    const { getThematicAreas } = await import("@/services/thematic-areas.service");
     const [res, assignmentsList, thematicAreasList, facilityLookup] = await Promise.all([
       apiClient<any>(`/api/v1/users?${query.toString()}`),
       getAssignments(activeFacilityId).catch(() => []),
@@ -427,11 +426,17 @@ export async function getMentees(facilityId?: number | string): Promise<MenteeUs
 
   try {
     const { getAssignments, getStoredCreatedAssignments, groupAssignmentsByMentor } = await import("@/services/assignments.service");
-    const [res, assignmentsList, facilityLookup] = await Promise.all([
+    const [res, assignmentsList, thematicAreasList, facilityLookup] = await Promise.all([
       apiClient<any>(`/api/v1/users?${query.toString()}`),
       getAssignments(activeFacilityId).catch(() => []),
+      getThematicAreas().catch(() => []),
       getFacilityNameMap().catch(() => new Map<string, string>()),
     ]);
+
+    const thematicAreaLookup = new Map<string, string>();
+    for (const ta of thematicAreasList) {
+      if (ta.id && ta.name) thematicAreaLookup.set(String(ta.id).trim(), ta.name.trim());
+    }
 
     const storedAssignments = typeof window !== "undefined" ? getStoredCreatedAssignments() : [];
     const facilityStoredAssignments = activeFacilityId
@@ -484,6 +489,12 @@ export async function getMentees(facilityId?: number | string): Promise<MenteeUs
       const assigned = assignedById || assignedByName;
       if (assigned) {
         mentee.assignedMentor = assigned;
+      }
+      if (mentee.thematicAreaId && (!mentee.thematicArea || /^\d+$/.test(mentee.thematicArea))) {
+        const liveName = thematicAreaLookup.get(String(mentee.thematicAreaId));
+        mentee.thematicArea = liveName || resolveThematicAreaName(mentee.thematicAreaId);
+      } else if (mentee.thematicArea) {
+        mentee.thematicArea = resolveThematicAreaName(mentee.thematicArea) || mentee.thematicArea;
       }
       return mentee;
     }) as MenteeUser[];

@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { useLanguage } from "@/providers/language-provider";
 
 export interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
@@ -40,7 +41,7 @@ export interface DataTableProps<TData, TValue> {
 export function DataTable<TData, TValue>({
   columns,
   data,
-  searchKey,
+  searchKey: _searchKey,
   searchPlaceholder = "Search records...",
   emptyMessage = "No records found.",
   pageSize = 10,
@@ -52,6 +53,7 @@ export function DataTable<TData, TValue>({
 }: DataTableProps<TData, TValue>) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = useState<string>("");
+  const { t } = useLanguage();
 
   const table = useReactTable({
     data,
@@ -89,7 +91,7 @@ export function DataTable<TData, TValue>({
             <Input
               value={globalFilter ?? ""}
               onChange={(e) => setGlobalFilter(e.target.value)}
-              placeholder={searchPlaceholder}
+              placeholder={t(searchPlaceholder)}
               className="pl-9 h-9 text-sm bg-white border-gray-200 focus-visible:ring-[#194611]"
             />
           </div>
@@ -169,7 +171,7 @@ export function DataTable<TData, TValue>({
                     colSpan={columns.length}
                     className="h-32 text-center text-sm text-gray-500"
                   >
-                    {emptyMessage}
+                    {t(emptyMessage)}
                   </TableCell>
                 </TableRow>
               )}
@@ -180,14 +182,12 @@ export function DataTable<TData, TValue>({
         {/* Pagination Footer */}
         <div className="px-4 py-3 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-600 bg-gray-50/30">
           <div>
-            Showing <span className="font-semibold text-gray-900">{startRow}</span> to{" "}
-            <span className="font-semibold text-gray-900">{endRow}</span> of{" "}
-            <span className="font-semibold text-gray-900">{totalResults}</span> results
+            {t(`Showing ${startRow} to ${endRow} of ${totalResults} results`)}
           </div>
 
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-1.5">
-              <span>Rows per page:</span>
+              <span>{t("Rows per page:")}</span>
               <select
                 value={currentPageSize}
                 onChange={(e) => table.setPageSize(Number(e.target.value))}

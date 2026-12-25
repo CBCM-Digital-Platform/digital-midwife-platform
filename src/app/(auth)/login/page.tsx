@@ -2,13 +2,12 @@
 
 import { useState, useEffect, Suspense, FormEvent } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Eye, EyeOff } from "lucide-react";
 import { signIn } from "next-auth/react";
 import { validateEmail } from "@/lib/validators";
 
 function LoginForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const urlError = searchParams.get("error");
 
@@ -78,11 +77,19 @@ function LoginForm() {
     <div className="w-full max-w-[480px]">
       {/* Brand Logo & Header */}
       <div className="text-center mb-8">
-        <Link href="/" className="inline-block">
+        <Link
+          href="/"
+          className="inline-flex h-[74px] w-[164px] items-center justify-center overflow-hidden"
+        >
           <img
             src="/logo.png"
             alt="Center for Adolescent Girls Health"
-            className="h-14 sm:h-16 w-auto mx-auto object-contain"
+            className="dark:hidden h-[104px] w-auto max-w-none shrink-0 object-contain"
+          />
+          <img
+            src="/logo-dark.png"
+            alt="Center for Adolescent Girls Health"
+            className="hidden dark:block h-[104px] w-auto max-w-none shrink-0 object-contain"
           />
         </Link>
         <h1 className="mt-5 text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
@@ -117,7 +124,7 @@ function LoginForm() {
                 if (error) setError(null);
               }}
               placeholder="name@facility.org"
-              className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-[#194611] focus:ring-2 focus:ring-[#194611]/15"
+              className="w-full rounded-xl border border-slate-300 bg-white dark:bg-[#1b221f] px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-[#194611] dark:focus:border-[#4ade80] focus:ring-2 focus:ring-[#194611]/15 dark:focus:ring-[#4ade80]/20"
             />
           </div>
 
@@ -145,7 +152,7 @@ function LoginForm() {
                   if (error) setError(null);
                 }}
                 placeholder="••••••••"
-                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 pr-12 text-base text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-[#194611] focus:ring-2 focus:ring-[#194611]/15"
+                className="w-full rounded-xl border border-slate-300 bg-white dark:bg-[#1b221f] px-4 py-3 pr-12 text-base text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-[#194611] dark:focus:border-[#4ade80] focus:ring-2 focus:ring-[#194611]/15 dark:focus:ring-[#4ade80]/20"
               />
               <button
                 type="button"

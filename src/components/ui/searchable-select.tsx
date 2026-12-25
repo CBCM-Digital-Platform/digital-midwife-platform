@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useMemo, useId } from "react";
+import React, { useState, useRef, useEffect, useMemo, useId, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { Search, ChevronDown, Check, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -51,11 +52,19 @@ export function SearchableSelect({
   const selectId = id || generatedId;
   const [isOpen, setIsOpen] = useState(false);
   const [openUpward, setOpenUpward] = useState(false);
+  const [usePortal, setUsePortal] = useState(false);
+  const [portalCoords, setPortalCoords] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    openUpward: boolean;
+  } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listboxRef = useRef<HTMLUListElement>(null);
 
@@ -89,17 +98,36 @@ export function SearchableSelect({
     );
   }, [normalizedOptions, searchQuery]);
 
+  const updatePosition = useCallback(() => {
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const shouldOpenUpward = spaceBelow < 260 && rect.top > 260;
+    const inDialog = Boolean(triggerRef.current.closest('[data-slot="dialog-content"]'));
+
+    setOpenUpward(shouldOpenUpward);
+    setUsePortal(!inDialog);
+    setPortalCoords({
+      top: shouldOpenUpward ? rect.top - 4 : rect.bottom + 4,
+      left: rect.left,
+      width: rect.width,
+      openUpward: shouldOpenUpward,
+    });
+  }, []);
+
   // Close dropdown on outside click
   useEffect(() => {
     function handleClickOutside(event: MouseEvent | TouchEvent) {
+      const target = event.target as Node;
       if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
+        containerRef.current?.contains(target) ||
+        dropdownRef.current?.contains(target)
       ) {
-        setIsOpen(false);
-        setSearchQuery("");
-        setHighlightedIndex(-1);
+        return;
       }
+      setIsOpen(false);
+      setSearchQuery("");
+      setHighlightedIndex(-1);
     }
 
     if (isOpen) {
@@ -112,32 +140,44 @@ export function SearchableSelect({
     };
   }, [isOpen]);
 
-  // Auto-focus search input when opened and determine flip direction
+  // Measure dropdown coordinates, flip direction, and focus search input on open
   useEffect(() => {
     if (isOpen) {
-      if (triggerRef.current) {
-        const rect = triggerRef.current.getBoundingClientRect();
-        const spaceBelow = window.innerHeight - rect.bottom;
-        if (spaceBelow < 250 && rect.top > 250) {
-          setOpenUpward(true);
-        } else {
-          setOpenUpward(false);
-        }
-      }
+      updatePosition();
 
       // Find initial highlighted index (selected item or first item)
-      const selectedIdx = filteredOptions.findIndex((opt) => opt.value === value);
+      const selectedIdx = normalizedOptions.findIndex((opt) => opt.value === value);
       setHighlightedIndex(selectedIdx >= 0 ? selectedIdx : 0);
 
       // Focus search input on next frame
       requestAnimationFrame(() => {
         searchInputRef.current?.focus();
       });
+
+      const handleReposition = (event: Event) => {
+        if (
+          event.type === "scroll" &&
+          dropdownRef.current &&
+          event.target instanceof Node &&
+          dropdownRef.current.contains(event.target)
+        ) {
+          return;
+        }
+        updatePosition();
+      };
+
+      window.addEventListener("scroll", handleReposition, true);
+      window.addEventListener("resize", handleReposition);
+      return () => {
+        window.removeEventListener("scroll", handleReposition, true);
+        window.removeEventListener("resize", handleReposition);
+      };
     } else {
       setSearchQuery("");
       setHighlightedIndex(-1);
+      setPortalCoords(null);
     }
-  }, [isOpen, filteredOptions, value]);
+  }, [isOpen, normalizedOptions, value, updatePosition]);
 
   // Scroll highlighted item into view
   useEffect(() => {
@@ -257,7 +297,7 @@ export function SearchableSelect({
       >
         <span
           className={cn(
-            "truncate block pr-2",
+            "flex-1 min-w-0 truncate block pr-2",
             selectedOption ? "text-gray-900 font-normal" : "text-gray-400"
           )}
         >
@@ -286,98 +326,124 @@ export function SearchableSelect({
       </button>
 
       {/* Dropdown Menu */}
-      {isOpen && (
-        <div
-          className={cn(
-            "absolute z-50 left-0 right-0 rounded-lg border border-gray-200 bg-white shadow-xl animate-in fade-in-0 zoom-in-95 duration-100",
-            openUpward ? "bottom-full mb-1 origin-bottom" : "top-full mt-1 origin-top",
-            dropdownClassName
-          )}
-        >
-          {/* Search Box Header */}
-          <div className="p-2 border-b border-gray-100 bg-gray-50/70 rounded-t-lg">
-            <div className="relative flex items-center">
-              <Search className="absolute left-2.5 h-3.5 w-3.5 text-gray-400 pointer-events-none" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setHighlightedIndex(0);
-                }}
-                placeholder={searchPlaceholder}
-                className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-gray-200 rounded-md outline-none text-gray-800 placeholder:text-gray-400 focus:border-[#194611] focus:ring-1 focus:ring-[#194611]"
-                onClick={(e) => e.stopPropagation()}
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSearchQuery("");
-                    searchInputRef.current?.focus();
-                  }}
-                  className="absolute right-2 text-gray-400 hover:text-gray-600 p-0.5 rounded"
-                  aria-label="Clear search"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Options List */}
-          <ul
-            ref={listboxRef}
-            role="listbox"
-            tabIndex={-1}
-            className="max-h-56 overflow-y-auto p-1 text-xs divide-y-0"
-            aria-label={placeholder}
-          >
-            {filteredOptions.length === 0 ? (
-              <li className="py-4 px-3 text-center text-xs text-gray-500">
-                {searchQuery ? `No options matching "${searchQuery}"` : emptyMessage}
-              </li>
-            ) : (
-              filteredOptions.map((opt, idx) => {
-                const isSelected = opt.value === value;
-                const isHighlighted = idx === highlightedIndex;
-
-                return (
-                  <li
-                    key={`${opt.value}-${idx}`}
-                    role="option"
-                    aria-selected={isSelected}
-                    onClick={() => handleSelect(opt.value)}
-                    onMouseEnter={() => setHighlightedIndex(idx)}
-                    className={cn(
-                      "flex items-center justify-between px-2.5 py-2 rounded-md cursor-pointer transition-colors duration-100",
-                      isSelected
-                        ? "bg-green-50 text-[#194611] font-medium"
-                        : isHighlighted
-                        ? "bg-gray-100 text-gray-900"
-                        : "text-gray-700 hover:bg-gray-50"
-                    )}
-                  >
-                    <div className="flex flex-col pr-2">
-                      <span className="truncate">{opt.label}</span>
-                      {opt.description && (
-                        <span className="text-[10px] text-gray-400 mt-0.5 line-clamp-1">
-                          {opt.description}
-                        </span>
-                      )}
-                    </div>
-                    {isSelected && (
-                      <Check className="h-3.5 w-3.5 text-[#194611] shrink-0" />
-                    )}
-                  </li>
-                );
-              })
+      {isOpen && (() => {
+        const dropdownElement = (
+          <div
+            ref={dropdownRef}
+            onKeyDown={handleKeyDown}
+            style={
+              usePortal && portalCoords
+                ? {
+                    position: "fixed",
+                    top: portalCoords.top,
+                    left: portalCoords.left,
+                    width: portalCoords.width,
+                    transform: portalCoords.openUpward ? "translateY(-100%)" : undefined,
+                    zIndex: 9999,
+                  }
+                : undefined
+            }
+            className={cn(
+              "rounded-lg border border-gray-200 dark:border-[#2e3a35] bg-white dark:bg-[#222b27] shadow-xl animate-in fade-in-0 zoom-in-95 duration-100",
+              !usePortal &&
+                cn(
+                  "absolute z-50 left-0 right-0",
+                  openUpward ? "bottom-full mb-1 origin-bottom" : "top-full mt-1 origin-top"
+                ),
+              usePortal && (portalCoords?.openUpward ? "origin-bottom" : "origin-top"),
+              dropdownClassName
             )}
-          </ul>
-        </div>
-      )}
+          >
+            {/* Search Box Header */}
+            <div className="p-2 border-b border-gray-100 dark:border-[#2e3a35] bg-gray-50/70 dark:bg-[#1d2421] rounded-t-lg">
+              <div className="relative flex items-center">
+                <Search className="absolute left-2.5 h-3.5 w-3.5 text-gray-400 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setHighlightedIndex(0);
+                  }}
+                  placeholder={searchPlaceholder}
+                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-white dark:bg-[#171d1b] border border-gray-200 dark:border-[#2e3a35] rounded-md outline-none text-gray-800 dark:text-slate-100 placeholder:text-gray-400 focus:border-[#194611] focus:ring-1 focus:ring-[#194611]"
+                  onClick={(e) => e.stopPropagation()}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSearchQuery("");
+                      searchInputRef.current?.focus();
+                    }}
+                    className="absolute right-2 text-gray-400 hover:text-gray-600 p-0.5 rounded"
+                    aria-label="Clear search"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Options List */}
+            <ul
+              ref={listboxRef}
+              role="listbox"
+              tabIndex={-1}
+              className="max-h-56 overflow-y-auto p-1 text-xs divide-y-0"
+              aria-label={placeholder}
+            >
+              {filteredOptions.length === 0 ? (
+                <li className="py-4 px-3 text-center text-xs text-gray-500">
+                  {searchQuery ? `No options matching "${searchQuery}"` : emptyMessage}
+                </li>
+              ) : (
+                filteredOptions.map((opt, idx) => {
+                  const isSelected = opt.value === value;
+                  const isHighlighted = idx === highlightedIndex;
+
+                  return (
+                    <li
+                      key={`${opt.value}-${idx}`}
+                      role="option"
+                      aria-selected={isSelected}
+                      onClick={() => handleSelect(opt.value)}
+                      onMouseEnter={() => setHighlightedIndex(idx)}
+                      className={cn(
+                        "flex items-center justify-between px-2.5 py-2 rounded-md cursor-pointer transition-colors duration-100",
+                        isSelected
+                          ? "bg-green-50 dark:bg-emerald-500/20 text-[#194611] dark:text-[#6ee7b7] font-medium"
+                          : isHighlighted
+                          ? "bg-gray-100 dark:bg-[#2c3833] text-gray-900 dark:text-white"
+                          : "text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-[#29342f]"
+                      )}
+                    >
+                      <div className="flex flex-col pr-2">
+                        <span className="truncate">{opt.label}</span>
+                        {opt.description && (
+                          <span className="text-[10px] text-gray-400 mt-0.5 line-clamp-1">
+                            {opt.description}
+                          </span>
+                        )}
+                      </div>
+                      {isSelected && (
+                        <Check className="h-3.5 w-3.5 text-[#194611] dark:text-[#6ee7b7] shrink-0" />
+                      )}
+                    </li>
+                  );
+                })
+              )}
+            </ul>
+          </div>
+        );
+
+        if (usePortal && portalCoords && typeof document !== "undefined") {
+          return createPortal(dropdownElement, document.body);
+        }
+        return dropdownElement;
+      })()}
     </div>
   );
 }

@@ -3,7 +3,6 @@
 import React, { useState, useMemo } from "react";
 import { ColumnDef } from "@tanstack/react-table";
 import {
-  SlidersHorizontal,
   Plus,
   Edit2,
   Trash2,
@@ -82,13 +81,13 @@ export function PassingRulesTableClient({
 
     showToast(
       "success",
-      `Assessment passing rule #${savedRule.id} saved successfully.`
+      "Assessment passing rule saved successfully."
     );
   };
 
   const handleDeleted = (deletedRuleId: number) => {
     setRules((prev) => prev.filter((r) => r.id !== deletedRuleId));
-    showToast("success", `Passing rule #${deletedRuleId} deactivated successfully.`);
+    showToast("success", "Passing rule deactivated successfully.");
   };
 
   // Filtered dataset
@@ -112,8 +111,8 @@ export function PassingRulesTableClient({
       ? Math.round(rules.reduce((acc, r) => acc + (r.post_test_threshold ?? r.theory_min_score ?? 0), 0) / total)
       : 0;
     const avgPractical = total > 0
-      ? (rules.reduce((acc, r) => acc + (r.practical_threshold ?? r.practical_min_score ?? 0), 0) / total).toFixed(1)
-      : "0.0";
+      ? Math.round(rules.reduce((acc, r) => acc + (r.practical_threshold ?? r.practical_min_score ?? 0), 0) / total)
+      : 0;
     return { total, active, avgTheory, avgPractical };
   }, [rules]);
 
@@ -121,27 +120,15 @@ export function PassingRulesTableClient({
   const columns = useMemo<ColumnDef<EnrichedPassingRule>[]>(
     () => [
       {
-        accessorKey: "id",
-        header: "Rule ID",
-        cell: ({ row }) => (
-          <span className="font-mono text-xs font-bold text-gray-700 bg-gray-100 px-2 py-0.5 rounded">
-            #{row.original.id}
-          </span>
-        ),
-      },
-      {
         accessorKey: "cycleName",
         header: "Mentorship Cycle",
         cell: ({ row }) => {
           const rule = row.original;
           return (
-            <div className="flex flex-col min-w-0 max-w-[200px]">
-              <span className="font-semibold text-xs text-gray-900 truncate" title={rule.cycleName || `Cycle #${rule.cycle_id}`}>
-                {rule.cycleName || (rule.cycle_id ? `Cycle #${rule.cycle_id}` : "Global Standards")}
+            <div className="flex flex-col min-w-0 max-w-[220px]">
+              <span className="font-semibold text-xs text-gray-900 truncate" title={rule.cycleName || "Global Standards"}>
+                {rule.cycleName || "All Cycles"}
               </span>
-              {rule.cycle_id && (
-                <span className="text-[10px] text-gray-400 font-mono">ID: {rule.cycle_id}</span>
-              )}
             </div>
           );
         },
@@ -173,10 +160,10 @@ export function PassingRulesTableClient({
         accessorKey: "practical_threshold",
         header: "Practical Assessment Min",
         cell: ({ row }) => {
-          const lvl = row.original.practical_threshold ?? row.original.practical_min_score ?? 1;
+          const pct = row.original.practical_threshold ?? row.original.practical_min_score ?? 0;
           return (
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
-              Level {lvl} / 5
+              {pct}%
             </span>
           );
         },
@@ -298,9 +285,9 @@ export function PassingRulesTableClient({
         <div className="p-4 rounded-xl border border-gray-200 bg-white shadow-2xs">
           <div className="flex items-center gap-2 text-xs font-semibold text-gray-500">
             <Layers className="h-4 w-4 text-amber-600" />
-            <span>Avg. Practical Level</span>
+            <span>Avg. Practical Target</span>
           </div>
-          <p className="mt-2 text-2xl font-bold text-amber-900">{stats.avgPractical} / 5</p>
+          <p className="mt-2 text-2xl font-bold text-amber-900">{stats.avgPractical}%</p>
         </div>
       </div>
 

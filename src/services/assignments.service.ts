@@ -52,7 +52,7 @@ function displayName(record: ApiRecord, id: unknown, role: string): string {
     const last = String(record.last_name ?? record.lastName ?? "").trim();
     const fullName = String(record.full_name ?? record.fullName ?? record.name ?? `${first} ${last}`).trim();
     const name = fullName || String(record.username ?? record.user_name ?? "").trim();
-    return name || (id !== undefined && id !== null ? `${role} #${String(id)}` : `${role} unavailable`);
+    return name || role;
 }
 
 function mapAssignment(

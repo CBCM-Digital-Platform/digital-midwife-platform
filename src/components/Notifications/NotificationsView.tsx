@@ -2,18 +2,14 @@
 
 import React, { useState, useMemo } from "react";
 import {
-  Bell,
   CheckCheck,
-  Filter,
   Search,
   RotateCcw,
-  ShieldCheck,
-  Building2,
   Inbox,
   CheckCircle2,
-  AlertCircle,
 } from "lucide-react";
 import { useNotifications } from "@/hooks/useNotifications";
+import { PageHeader } from "@/components/common/PageHeader";
 import { NotificationItem } from "./NotificationItem";
 import type { AppNotification } from "@/types/notification";
 
@@ -92,42 +88,38 @@ export function NotificationsView({
   return (
     <div className="max-w-5xl mx-auto space-y-6">
       {/* 1. HEADER SECTION */}
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-gray-200">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#194611] tracking-tight">
-            Notifications
-          </h1>
-          <p className="text-xs sm:text-sm text-gray-500 mt-1 max-w-2xl">
-            {isSuperAdmin
-              ? "Review facility updates, curriculum changes, and administrative alerts."
-              : "Review assessments, pairing updates, cycle terms, and facility alerts."}
-          </p>
-        </div>
-
-        {/* Global Notification Actions */}
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={refresh}
-            className="p-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-600 transition cursor-pointer shadow-2xs"
-            title="Refresh notifications"
-            aria-label="Refresh notifications"
-          >
-            <RotateCcw className="w-4 h-4" />
-          </button>
-
-          {unreadCount > 0 && (
+      <PageHeader
+        title="Notifications"
+        description={
+          isSuperAdmin
+            ? "Review facility updates, curriculum changes, and administrative alerts."
+            : "Review assessments, pairing updates, cycle terms, and facility alerts."
+        }
+        actions={
+          <>
             <button
               type="button"
-              onClick={handleMarkAllRead}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer"
+              onClick={refresh}
+              className="p-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-600 transition cursor-pointer shadow-2xs"
+              title="Refresh notifications"
+              aria-label="Refresh notifications"
             >
-              <CheckCheck className="w-4 h-4" />
-              <span>Mark all as read</span>
+              <RotateCcw className="w-4 h-4" />
             </button>
-          )}
-        </div>
-      </div>
+
+            {unreadCount > 0 && (
+              <button
+                type="button"
+                onClick={handleMarkAllRead}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold rounded-lg shadow-2xs transition cursor-pointer"
+              >
+                <CheckCheck className="w-4 h-4" />
+                <span>Mark all as read</span>
+              </button>
+            )}
+          </>
+        }
+      />
 
       {/* FEEDBACK BANNER */}
       {feedbackMessage && (

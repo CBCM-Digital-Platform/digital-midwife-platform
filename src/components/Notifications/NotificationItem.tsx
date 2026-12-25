@@ -4,7 +4,6 @@ import React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Bell,
   CheckCircle2,
   AlertTriangle,
   AlertCircle,
@@ -13,9 +12,6 @@ import {
   ArrowRight,
   Check,
   Trash2,
-  Layers,
-  Building2,
-  BookOpen,
   ShieldCheck,
   MessageSquare,
 } from "lucide-react";

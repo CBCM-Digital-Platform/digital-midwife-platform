@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { DEFAULT_LANDING_PAGE_CONTENT } from "@/config/landing-page-defaults";
+import { useTheme } from "@/providers/theme-provider";
+import { LanguageToggle } from "@/components/common/LanguageToggle";
 import { cn } from "@/lib/utils";
 import { getPublicNews, type PublicNewsArticle } from "@/services/news.service";
 import { getPublicLandingPageContent } from "@/services/landing-page.service";
@@ -108,30 +110,7 @@ export default function LandingPage() {
   );
   const [news, setNews] = useState<PublicNewsArticle[]>([]);
   const [isScrolled, setIsScrolled] = useState(false);
-  const [isDark, setIsDark] = useState(false);
-
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem("cbcm_landing_theme");
-      if (saved === "dark") {
-        setIsDark(true);
-      }
-    } catch {
-      // Ignore storage access restrictions
-    }
-  }, []);
-
-  const toggleTheme = () => {
-    setIsDark((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem("cbcm_landing_theme", next ? "dark" : "light");
-      } catch {
-        // Ignore storage access restrictions
-      }
-      return next;
-    });
-  };
+  const { isDark, toggleTheme } = useTheme();
 
   useEffect(() => {
     const onScroll = () => setIsScrolled(window.scrollY > 40);
@@ -147,10 +126,8 @@ export default function LandingPage() {
       .then((result) => {
         if (active) setLandingPageContent(result);
       })
-      .catch((error: unknown) => {
-        if (active) {
-          console.error("Unable to load managed landing page content; showing the default content.", error);
-        }
+      .catch(() => {
+        // Default landing page content is already displayed
       });
 
     return () => {
@@ -165,10 +142,8 @@ export default function LandingPage() {
       .then((result) => {
         if (active) setNews(result.items);
       })
-      .catch((error: unknown) => {
-        if (active) {
-          console.error("Unable to load public news.", error);
-        }
+      .catch(() => {
+        // News section stays hidden when unavailable
       });
 
     return () => {
@@ -341,6 +316,15 @@ export default function LandingPage() {
                 Governance
               </a>
             </div>
+
+            <LanguageToggle
+              className={cn(
+                "h-8.5 rounded-xl px-2.5",
+                isDark
+                  ? "border-white/15 bg-white/10 text-white hover:bg-white/20 hover:text-[#FDD028]"
+                  : "border-slate-300/70 bg-white/65 text-slate-700 hover:bg-white hover:text-[#194611]"
+              )}
+            />
 
             <button
               type="button"

@@ -55,8 +55,7 @@ export default function AssignmentTable({ data, compact = false, onRowClick, onD
                                 </div>
                                 {!compact && (
                                     <p className="text-xs text-gray-500">
-                                        {mentor.subtitle} • ID:{" "}
-                                        <span className="font-medium text-[#194611]">{mentor.code}</span>
+                                        {mentor.subtitle || "Clinical Mentor"}
                                     </p>
                                 )}
                             </div>
@@ -183,7 +182,7 @@ export default function AssignmentTable({ data, compact = false, onRowClick, onD
                                               onClick={() => onDeleteClick(a)}
                                               className="inline-flex items-center justify-center rounded-lg border border-gray-200 bg-white p-1.5 text-gray-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600 transition cursor-pointer"
                                               title="Delete assignment"
-                                              aria-label={`Delete assignment #${a.id}`}
+                                              aria-label={`Delete assignment for ${a.mentor.name}`}
                                           >
                                               <Trash2 className="size-3.5" />
                                           </button>

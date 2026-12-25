@@ -1024,8 +1024,7 @@ export async function assignResourceToMentor(
   resourceId: string | number,
   mentorIds: (string | number)[],
   facilityId?: string | number,
-  instructions?: string,
-  isLearningModule?: boolean
+  instructions?: string
 ): Promise<{ success: boolean; data?: any }> {
   const numericMentorIds = mentorIds
     .map((id) => (isNaN(Number(id)) ? id : Number(id)))

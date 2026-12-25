@@ -8,6 +8,9 @@ export interface MentorOption {
     name: string;
     initials: string;
     specialty: string;
+    thematicAreaId?: string | number;
+    thematicArea?: string;
+    facility?: string;
     currentLoad: number;
     maxLoad: number;
     avatarUrl?: string;
@@ -19,8 +22,20 @@ export interface MenteeOption {
     name: string;
     initials: string;
     specialty: string;
+    thematicAreaId?: string | number;
+    thematicArea?: string;
     facility: string;
     facilityId?: string | number;
+}
+
+export interface MentorMatchSuggestion {
+    mentorId: string;
+    mentorName: string;
+    facilityId?: number;
+    cycleId?: number;
+    thematicAreaId?: number | null;
+    compatibilityScore?: number | null;
+    reason?: string;
 }
 
 export interface CycleOption {

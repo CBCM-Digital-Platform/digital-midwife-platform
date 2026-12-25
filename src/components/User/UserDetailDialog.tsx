@@ -15,14 +15,12 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
-  GraduationCap,
   Loader2,
   Mail,
   MapPin,
   Phone,
   RefreshCw,
   Shield,
-  User,
   Users,
   XCircle,
 } from "lucide-react";
@@ -46,7 +44,6 @@ export function UserDetailDialog({
   const [isLoading, setIsLoading] = useState(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
-  const [targetStatus, setTargetStatus] = useState<string>(user?.status || "active");
 
   // Fetch fresh user data via getUserById whenever the dialog is opened
   useEffect(() => {
@@ -57,7 +54,6 @@ export function UserDetailDialog({
     }
 
     setCurrentUser(user);
-    setTargetStatus(user.status || "active");
     setStatusMessage(null);
 
     let isMounted = true;
@@ -84,7 +80,6 @@ export function UserDetailDialog({
             freshUser.highestQualification = user.highestQualification;
           }
           setCurrentUser(freshUser);
-          setTargetStatus(freshUser.status || "active");
         }
       })
       .catch((err) => {
@@ -147,7 +142,6 @@ export function UserDetailDialog({
       const res = await changeUserStatus(String(currentUser.id), newStatus);
 
       if (res.success) {
-        setTargetStatus(newStatus);
         setCurrentUser((prev) => (prev ? ({ ...prev, status: newStatus as any } as ClinicalUser) : null));
         setStatusMessage({
           type: "success",
@@ -377,23 +371,23 @@ export function UserDetailDialog({
                 </span>
               </div>
 
-              {isMentor ? (
-                <div>
-                  <span className="text-gray-400 block text-[11px]">Primary Thematic Area</span>
-                  <span className="font-bold text-gray-900 flex items-center gap-1.5 flex-wrap">
-                    {resolveThematicAreaName(currentUser.thematicArea) ||
-                    (currentUser.thematicAreaId !== undefined
-                      ? resolveThematicAreaName(currentUser.thematicAreaId)
-                      : undefined) ||
-                    (currentUser.thematicArea && !/^\d+$/.test(currentUser.thematicArea)
-                      ? currentUser.thematicArea
-                      : undefined) || (
-                      <span className="text-gray-400 italic font-normal">Unassigned</span>
-                    )}
-                  </span>
-                </div>
-              ) : (
-                <div>
+              <div>
+                <span className="text-gray-400 block text-[11px]">Primary Thematic Area</span>
+                <span className="font-bold text-gray-900 flex items-center gap-1.5 flex-wrap">
+                  {resolveThematicAreaName(currentUser.thematicArea) ||
+                  (currentUser.thematicAreaId !== undefined
+                    ? resolveThematicAreaName(currentUser.thematicAreaId)
+                    : undefined) ||
+                  (currentUser.thematicArea && !/^\d+$/.test(currentUser.thematicArea)
+                    ? currentUser.thematicArea
+                    : undefined) || (
+                    <span className="text-gray-400 italic font-normal">Unassigned</span>
+                  )}
+                </span>
+              </div>
+
+              {!isMentor && (
+                <div className="col-span-2">
                   <span className="text-gray-400 block text-[11px]">Assigned Mentor</span>
                   <span className="font-bold text-gray-900">
                     {(currentUser as MenteeUser).assignedMentor?.name || "Unassigned"}

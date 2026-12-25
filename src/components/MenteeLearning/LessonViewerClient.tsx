@@ -15,17 +15,12 @@ import {
   ExternalLink,
   CheckCircle2,
   ShieldCheck,
-  AlertCircle,
   Sparkles,
   Award,
   Video,
   Clock,
   ChevronRight,
   MessageSquare,
-  HelpCircle,
-  Share2,
-  Check,
-  X,
   Radio,
 } from "lucide-react";
 import {
@@ -39,7 +34,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
-import { Separator } from "@/components/ui/separator";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Dialog,
@@ -214,7 +208,7 @@ export function LessonViewerClient() {
               </span>
             </div>
 
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-gray-900 leading-tight">
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#194611] leading-tight">
               Active Management of the Third Stage of Labor (AMTSL) & PPH Prevention
             </h1>
             <p className="text-sm text-gray-500 leading-relaxed">

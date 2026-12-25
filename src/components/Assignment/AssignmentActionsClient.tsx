@@ -95,7 +95,7 @@ export default function AssignmentActionsClient({
 
   return (
     <>
-      <div className="mt-5 space-y-3">
+      <div className="mt-3.5 space-y-2.5">
         {items.map((mentee) => {
           const aid = mentee.assignmentId || fallbackAssignmentId;
           const isCancelled =
@@ -103,18 +103,18 @@ export default function AssignmentActionsClient({
           return (
             <div
               key={`${mentee.id}-${aid}`}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-100 bg-gray-50/60 p-3.5 transition hover:bg-gray-50"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-100 bg-gray-50/60 px-3.5 py-2.5 transition hover:bg-gray-50"
             >
               <div className="flex items-center gap-3 min-w-0">
                 <Avatar
                   person={mentee}
-                  className="size-11 text-xs shrink-0 ring-2 ring-emerald-500/10"
+                  className="size-9 text-xs shrink-0 ring-2 ring-emerald-500/10"
                 />
                 <div className="min-w-0">
-                  <p className="font-semibold text-sm text-gray-900 truncate">
+                  <p className="font-semibold text-xs text-gray-900 truncate">
                     {mentee.name}
                   </p>
-                  <p className="text-xs text-gray-500 truncate mt-0.5">
+                  <p className="text-[11px] text-gray-500 truncate">
                     {mentee.subtitle || "Resident Midwife"}
                   </p>
                 </div>
@@ -144,7 +144,7 @@ export default function AssignmentActionsClient({
                     });
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50 transition cursor-pointer"
-                  title={`Delete assignment #${aid}`}
+                  title="Delete assignment"
                 >
                   <Trash2 className="size-3" />
                   Delete

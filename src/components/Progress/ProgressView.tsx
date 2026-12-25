@@ -19,6 +19,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { PageHeader } from "@/components/common/PageHeader";
 import { ProgressChart, type ProgressChartPoint } from "@/components/Progress/ProgressChart";
 import { CompetencyChart } from "@/components/Progress/CompetencyChart";
 import {
@@ -197,31 +198,28 @@ export function ProgressView({ initialData }: { initialData: ProgressPageData })
   return (
     <div className="max-w-7xl mx-auto space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[#194611] tracking-tight">
-            {isMentorOrAdmin
-              ? data.menteeName
-                ? `${data.menteeName} — Module & Course Progress`
-                : "Mentee Learning Progress"
-              : "My Learning Progress"}
-          </h1>
-          <p className="text-sm text-gray-500 mt-1 max-w-2xl">
-            Live module completion, required resource progress, and examination milestones across your clinical courses.
-          </p>
-        </div>
-
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => void handleRefresh()}
-          disabled={isLoading}
-          className="border-gray-200 bg-white text-gray-700 hover:bg-gray-50 cursor-pointer w-fit"
-        >
-          <RefreshCw className={cn("h-4 w-4 mr-1.5", isLoading && "animate-spin")} />
-          {isLoading ? "Updating..." : "Refresh"}
-        </Button>
-      </div>
+      <PageHeader
+        title={
+          isMentorOrAdmin
+            ? data.menteeName
+              ? `${data.menteeName} — Module & Course Progress`
+              : "Mentee Learning Progress"
+            : "My Learning Progress"
+        }
+        description="Live module completion, required resource progress, and examination milestones across your clinical courses."
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void handleRefresh()}
+            disabled={isLoading}
+            className="border-gray-200 bg-white text-gray-700 hover:bg-gray-50 cursor-pointer w-fit"
+          >
+            <RefreshCw className={cn("h-4 w-4 mr-1.5", isLoading && "animate-spin")} />
+            {isLoading ? "Updating..." : "Refresh"}
+          </Button>
+        }
+      />
 
       {/* Feedback & Errors */}
       {feedback && (

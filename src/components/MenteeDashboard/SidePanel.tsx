@@ -72,7 +72,7 @@ export function SidePanel({
         )}
 
         <Link
-          href="/mentee/sessions"
+          href="/sessions"
           className="mt-4 flex items-center justify-center gap-2 rounded-lg bg-[#194611] px-3 py-2 text-sm font-semibold text-white hover:bg-[#0f2f0b]"
         >
           <CalendarDays className="h-4 w-4" />
@@ -100,7 +100,7 @@ export function SidePanel({
             </div>
 
             <Link
-              href={handbook.href || "/mentee/resources"}
+              href={handbook.href || "/learning/hub"}
               className="mt-4 inline-block text-sm font-semibold text-[#194611] hover:underline"
             >
               Open Resource →
@@ -112,7 +112,7 @@ export function SidePanel({
               No handbook or clinical resource has been assigned yet.
             </p>
             <Link
-              href="/mentee/resources"
+              href="/learning/hub"
               className="inline-block text-xs font-semibold text-[#194611] hover:underline"
             >
               Browse Clinical Resources →

@@ -147,11 +147,7 @@ export function EditUserDialog({
         email: email.trim().toLowerCase(),
         phone: phone.trim(),
         highestQualification: highestQualification.trim(),
-        ...(isMentor
-          ? {
-              thematicAreaId: matchedArea ? Number(matchedArea.id) : null,
-            }
-          : {}),
+        thematicAreaId: matchedArea ? Number(matchedArea.id) : null,
         ...(trimmedPassword ? { password: trimmedPassword } : {}),
       });
 
@@ -177,7 +173,7 @@ export function EditUserDialog({
             </DialogTitle>
           </div>
           <DialogDescription className="text-xs text-gray-500">
-            Update contact details, clinical qualification{isMentor ? ", and thematic area" : ""} for{" "}
+            Update contact details, clinical qualification, and thematic area for{" "}
             <span className="font-semibold text-gray-700">{user.name}</span>.
           </DialogDescription>
         </DialogHeader>
@@ -264,21 +260,19 @@ export function EditUserDialog({
             />
           </div>
 
-          {isMentor && (
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-gray-700">
-                Thematic Area
-              </Label>
-              <SearchableSelect
-                options={thematicOptions}
-                value={thematicAreaName}
-                onChange={(val) => setThematicAreaName(val)}
-                placeholder="Select thematic area..."
-                searchPlaceholder="Search thematic area..."
-                size="sm"
-              />
-            </div>
-          )}
+          <div className="space-y-1.5">
+            <Label className="text-xs font-semibold text-gray-700">
+              Thematic Area
+            </Label>
+            <SearchableSelect
+              options={thematicOptions}
+              value={thematicAreaName}
+              onChange={(val) => setThematicAreaName(val)}
+              placeholder="Select thematic area..."
+              searchPlaceholder="Search thematic area..."
+              size="sm"
+            />
+          </div>
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">

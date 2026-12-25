@@ -24,7 +24,7 @@ import { ClinicalUser, MentorUser, MenteeUser } from "@/types/user";
 import { useRouter } from "next/navigation";
 import { apiClient } from "@/lib/api-client";
 import { getFacility } from "@/services/facilities.service";
-import { getThematicAreas, INITIAL_THEMATIC_AREAS, resolveThematicAreaName } from "@/services/thematic-areas.service";
+import { getThematicAreas, resolveThematicAreaName } from "@/services/thematic-areas.service";
 import type { ThematicArea } from "@/types/thematic-area";
 import { saveUserMeta } from "@/services/users.service";
 import {
@@ -172,6 +172,13 @@ function createNewUserFromForm(
     };
     return newMentor;
   } else {
+    const resolvedName =
+      thematicAreaName ||
+      resolveThematicAreaName(thematicAreaId) ||
+      resolveThematicAreaName(formData.thematic_area) ||
+      formData.thematic_area ||
+      undefined;
+
     const newMentee: MenteeUser = {
       id: `mentee-${timestamp}`,
       systemId,
@@ -184,8 +191,8 @@ function createNewUserFromForm(
       highestQualification: formData.highest_qualification,
       facility: facilityName,
       facilityId: activeFacilityId !== undefined ? Number(activeFacilityId) : undefined,
-      thematicArea: undefined,
-      thematicAreaId: undefined,
+      thematicArea: resolvedName,
+      thematicAreaId,
       assignedMentor: {
         status: "unassigned",
       },
@@ -356,17 +363,17 @@ export function AddUserDialog({ role, facilityId, facilityName, onUserCreated, t
   const onSubmit = async (formData: UserFormData) => {
     setSubmitError(null);
     try {
-      if (role === "mentor") {
-        if (!formData.thematic_area || !formData.thematic_area.trim()) {
-          setSubmitError("Primary Thematic Area is required for Mentor registration.");
-          return;
-        }
+      if (!formData.thematic_area || !formData.thematic_area.trim()) {
+        setSubmitError(
+          `Primary Thematic Area is required for ${role === "mentor" ? "Mentor" : "Mentee"} registration.`
+        );
+        return;
       }
 
       const fullName = `${formData.first_name.trim()} ${formData.last_name.trim()}`.trim();
       const assignedFacilityId = effectiveFacilityId;
 
-      // Case-insensitive resolution of thematic area to find its canonical ID and name (mentor only)
+      // Case-insensitive resolution of thematic area to find its canonical ID and name
       const selectedAreaInput = (formData.thematic_area || "").trim().toLowerCase();
       const matchedArea = thematicAreaObjects.find(
         (ta) =>
@@ -375,14 +382,11 @@ export function AddUserDialog({ role, facilityId, facilityName, onUserCreated, t
           String(ta.id) === String(formData.thematic_area)
       );
 
-      const numericThematicAreaId =
-        role === "mentor"
-          ? matchedArea?.id
-            ? Number(matchedArea.id)
-            : !isNaN(Number(formData.thematic_area))
-            ? Number(formData.thematic_area)
-            : undefined
-          : undefined;
+      const numericThematicAreaId = matchedArea?.id
+        ? Number(matchedArea.id)
+        : !isNaN(Number(formData.thematic_area))
+        ? Number(formData.thematic_area)
+        : undefined;
 
       // Construct clean payload strictly adhering to the backend's allowed fields
       const payload: Record<string, any> = {
@@ -400,8 +404,7 @@ export function AddUserDialog({ role, facilityId, facilityName, onUserCreated, t
         payload.facility_id = assignedFacilityId;
       }
 
-      // Backend provides thematic_area_id for mentor role only
-      if (role === "mentor" && numericThematicAreaId !== undefined) {
+      if (numericThematicAreaId !== undefined) {
         payload.thematic_area_id = numericThematicAreaId;
       }
 
@@ -580,7 +583,7 @@ export function AddUserDialog({ role, facilityId, facilityName, onUserCreated, t
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {/* Highest Qualification */}
-                <div className={role === "mentor" ? "" : "sm:col-span-2"}>
+                <div>
                   <Label className="block text-xs font-semibold text-gray-700 mb-1">
                     Highest Qualification <span className="text-red-500">*</span>
                   </Label>
@@ -600,28 +603,26 @@ export function AddUserDialog({ role, facilityId, facilityName, onUserCreated, t
                   )}
                 </div>
 
-                {/* Thematic Area (Mentor only) */}
-                {role === "mentor" && (
-                  <div>
-                    <Label className="block text-xs font-semibold text-gray-700 mb-1">
-                      Primary Thematic Area <span className="text-red-500">*</span>
-                    </Label>
-                    <SearchableSelect
-                      options={dynamicThematicAreas}
-                      value={watchedThematicArea}
-                      onChange={(val) =>
-                        setValue("thematic_area", val, { shouldValidate: true })
-                      }
-                      placeholder="Select primary thematic area"
-                      searchPlaceholder="Search thematic area..."
-                      size="sm"
-                      error={errors.thematic_area?.message}
-                    />
-                    {errors.thematic_area && (
-                      <p className="text-red-500 text-xs mt-1">{errors.thematic_area.message}</p>
-                    )}
-                  </div>
-                )}
+                {/* Primary Thematic Area (Mentor & Mentee) */}
+                <div>
+                  <Label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Primary Thematic Area <span className="text-red-500">*</span>
+                  </Label>
+                  <SearchableSelect
+                    options={dynamicThematicAreas}
+                    value={watchedThematicArea}
+                    onChange={(val) =>
+                      setValue("thematic_area", val, { shouldValidate: true })
+                    }
+                    placeholder="Select primary thematic area"
+                    searchPlaceholder="Search thematic area..."
+                    size="sm"
+                    error={errors.thematic_area?.message}
+                  />
+                  {errors.thematic_area && (
+                    <p className="text-red-500 text-xs mt-1">{errors.thematic_area.message}</p>
+                  )}
+                </div>
               </div>
             </div>
 

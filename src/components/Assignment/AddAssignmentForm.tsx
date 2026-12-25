@@ -1,10 +1,10 @@
 "use client";
 
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Info, AlertTriangle, ExternalLink, CheckCircle2 } from "lucide-react";
-import { createAssignment } from "@/services/assignment-form.service";
+import { createAssignment, findMentorMatches } from "@/services/assignment-form.service";
 import {
     MAX_MENTEES_PER_ASSIGNMENT,
     type AssignmentFormOptions,
@@ -13,6 +13,7 @@ import MenteePicker from "./MenteePicker";
 import MentorPicker from "./MentorPicker";
 import ThematicAreaInput from "./ThematicAreaInput";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { PageHeader } from "@/components/common/PageHeader";
 
 interface AddAssignmentFormProps {
     options: AssignmentFormOptions;
@@ -56,11 +57,102 @@ export default function AddAssignmentForm({ options }: AddAssignmentFormProps) {
     const [errors, setErrors] = useState<FormErrors>({});
     const [submitting, setSubmitting] = useState(false);
     const [submitError, setSubmitError] = useState("");
+    const [matchScores, setMatchScores] = useState<
+        Record<string, { score?: number | null; reason?: string }>
+    >({});
 
     const selectedCycle = useMemo(
         () => options.cycles.find((c) => c.id === cycleId),
         [options.cycles, cycleId]
     );
+
+    const selectedAreaName = thematicAreas[0] || "";
+    const selectedThematicArea = useMemo(() => {
+        if (!selectedAreaName) return undefined;
+        const lower = selectedAreaName.trim().toLowerCase();
+        return options.thematicAreaItems?.find(
+            (a) => a.name.trim().toLowerCase() === lower || String(a.id) === selectedAreaName
+        );
+    }, [options.thematicAreaItems, selectedAreaName]);
+
+    const matchesSelectedThematicArea = (
+        areaId?: string | number,
+        areaName?: string
+    ): boolean => {
+        if (!selectedAreaName) return false;
+        if (selectedThematicArea?.id && areaId !== undefined && areaId !== null) {
+            if (String(areaId) === String(selectedThematicArea.id)) return true;
+        }
+        if (areaName) {
+            return areaName.trim().toLowerCase() === selectedAreaName.trim().toLowerCase();
+        }
+        return false;
+    };
+
+    const selectedFacilityId = useMemo(() => {
+        const firstMentee = options.mentees.find((m) => menteeIds.includes(m.id));
+        if (firstMentee?.facilityId !== undefined) return firstMentee.facilityId;
+        const firstMentor = options.mentors.find((m) => mentorIds.includes(m.id));
+        return firstMentor?.facilityId;
+    }, [options.mentees, options.mentors, menteeIds, mentorIds]);
+
+    const filteredMentors = useMemo(() => {
+        if (!selectedAreaName) return [];
+        const byArea = options.mentors.filter((m) =>
+            matchesSelectedThematicArea(m.thematicAreaId, m.thematicArea)
+        );
+        const firstMenteeFac = options.mentees.find((m) => menteeIds.includes(m.id))?.facilityId;
+        if (firstMenteeFac !== undefined) {
+            return byArea.filter(
+                (m) => m.facilityId === undefined || String(m.facilityId) === String(firstMenteeFac)
+            );
+        }
+        return byArea;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [options.mentors, options.mentees, selectedAreaName, selectedThematicArea, menteeIds]);
+
+    const filteredMentees = useMemo(() => {
+        if (!selectedAreaName) return [];
+        const byArea = options.mentees.filter((m) =>
+            matchesSelectedThematicArea(m.thematicAreaId, m.thematicArea)
+        );
+        const firstMentorFac = options.mentors.find((m) => mentorIds.includes(m.id))?.facilityId;
+        if (firstMentorFac !== undefined) {
+            return byArea.filter(
+                (m) => m.facilityId === undefined || String(m.facilityId) === String(firstMentorFac)
+            );
+        }
+        return byArea;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [options.mentees, options.mentors, selectedAreaName, selectedThematicArea, mentorIds]);
+
+    useEffect(() => {
+        let active = true;
+        if (!cycleId || !selectedThematicArea?.id || selectedFacilityId === undefined) {
+            setMatchScores({});
+            return;
+        }
+        findMentorMatches({
+            cycleId,
+            facilityId: selectedFacilityId,
+            menteeId: menteeIds[0],
+            thematicAreaId: selectedThematicArea.id,
+        })
+            .then((matches) => {
+                if (!active) return;
+                const map: Record<string, { score?: number | null; reason?: string }> = {};
+                for (const m of matches) {
+                    map[m.mentorId] = { score: m.compatibilityScore, reason: m.reason };
+                }
+                setMatchScores(map);
+            })
+            .catch(() => {
+                if (active) setMatchScores({});
+            });
+        return () => {
+            active = false;
+        };
+    }, [cycleId, selectedThematicArea?.id, selectedFacilityId, menteeIds]);
 
     const overloadedMentors = useMemo(() => {
         const incoming = Math.max(menteeIds.length, 1);
@@ -84,6 +176,8 @@ export default function AddAssignmentForm({ options }: AddAssignmentFormProps) {
     function handleCycleChange(id: string) {
         setCycleId(id);
         setThematicAreas([]);
+        setMentorIds([]);
+        setMenteeIds([]);
         setErrors((prev) => ({
             ...prev,
             cycleId: undefined,
@@ -157,18 +251,19 @@ export default function AddAssignmentForm({ options }: AddAssignmentFormProps) {
 
     return (
         <form onSubmit={handleSubmit} noValidate className="mx-auto max-w-2xl space-y-5 pb-8">
-            <div className="pb-3 border-b border-gray-100">
-                <nav aria-label="Breadcrumb" className="mb-2 text-xs text-gray-500">
-                    <Link href="/assignments" className="hover:underline">
-                        Assignments
-                    </Link>{" "}
-                    &gt; <span className="font-medium text-[#194611]">Add Assignment</span>
-                </nav>
-                <h1 className="text-2xl font-bold text-gray-900">New Assignment</h1>
-                <p className="mt-1 text-xs text-gray-500">
-                    Pair mentors and mentees under a mentorship cycle and thematic area.
-                </p>
-            </div>
+            <PageHeader
+                title="New Assignment"
+                description="Pair mentors and mentees under a mentorship cycle and thematic area."
+                className="pb-3"
+                eyebrow={
+                    <nav aria-label="Breadcrumb" className="text-xs text-gray-500">
+                        <Link href="/assignments" className="hover:underline">
+                            Assignments
+                        </Link>{" "}
+                        &gt; <span className="font-medium text-[#194611]">Add Assignment</span>
+                    </nav>
+                }
+            />
 
             {/* 1. Cycle & Thematic Area */}
             <Section title="1. Cycle & Thematic Area">
@@ -244,6 +339,8 @@ export default function AddAssignmentForm({ options }: AddAssignmentFormProps) {
                         value={thematicAreas}
                         onChange={(val) => {
                             setThematicAreas(val);
+                            setMentorIds([]);
+                            setMenteeIds([]);
                             if (errors.thematicAreas) {
                                 setErrors((prev) => ({ ...prev, thematicAreas: undefined }));
                             }
@@ -268,10 +365,16 @@ export default function AddAssignmentForm({ options }: AddAssignmentFormProps) {
             <Section title="2. Select Mentor & Mentees">
                 <Field label="Mentor" error={errors.mentorIds}>
                     <MentorPicker
-                        mentors={options.mentors}
+                        mentors={filteredMentors}
                         selectedIds={mentorIds}
                         onToggle={toggleMentor}
                         invalid={!!errors.mentorIds}
+                        matchScores={matchScores}
+                        emptyMessage={
+                            !selectedAreaName
+                                ? "Select a mentorship cycle and thematic area above to view matching mentors."
+                                : `No mentors assigned to ${selectedAreaName} found.`
+                        }
                     />
                 </Field>
 
@@ -302,11 +405,16 @@ export default function AddAssignmentForm({ options }: AddAssignmentFormProps) {
                     error={errors.menteeIds}
                 >
                     <MenteePicker
-                        mentees={options.mentees}
+                        mentees={filteredMentees}
                         selectedIds={menteeIds}
                         onToggle={toggleMentee}
                         max={MAX_MENTEES_PER_ASSIGNMENT}
                         invalid={!!errors.menteeIds}
+                        emptyMessage={
+                            !selectedAreaName
+                                ? "Select a mentorship cycle and thematic area above to view matching mentees."
+                                : `No mentees assigned to ${selectedAreaName} found.`
+                        }
                     />
                 </Field>
             </Section>

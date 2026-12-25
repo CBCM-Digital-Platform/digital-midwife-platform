@@ -4,7 +4,6 @@ import {
     ArrowUpDown,
     Calendar,
     CalendarPlus,
-    CheckCircle2,
     ChevronDown,
     Clock,
     Eye,

@@ -16,7 +16,6 @@ import { Badge } from "@/components/ui/badge";
 import {
   createResource,
   updateResource,
-  createDocumentPdfFile,
   detectBackendResourceType,
   isAllowedResourceFile,
   RESOURCE_ALLOWED_ERROR_MESSAGE,
@@ -29,7 +28,6 @@ import type { ThematicArea } from "@/types/thematic-area";
 import {
   createPracticalChecklist,
   uploadChecklistReferenceFile,
-  type PracticalChecklistItem,
 } from "@/services/practical-checklists.service";
 import type { LearningModule, ModuleContent } from "@/types/learning";
 import type {
@@ -44,12 +42,10 @@ import {
   X,
   Loader2,
   AlertCircle,
-  AlertTriangle,
   BookOpen,
   ShieldAlert,
   ClipboardCheck,
   CheckCircle2,
-  Lock,
   ArrowRight,
   ArrowLeft,
   Sparkles,
@@ -175,7 +171,6 @@ export function ResourceFormDialog({
   const [availableModules, setAvailableModules] = useState<LearningModule[]>([]);
   const [selectedModuleId, setSelectedModuleId] = useState<string>("");
   const [moduleTopics, setModuleTopics] = useState<ModuleContent[]>([]);
-  const [isLoadingTopics, setIsLoadingTopics] = useState<boolean>(false);
   const [selectedTopicId, setSelectedTopicId] = useState<string>("");
   const [customTopicName, setCustomTopicName] = useState<string>("");
 
@@ -233,7 +228,6 @@ export function ResourceFormDialog({
       setSelectedTopicId("");
       return;
     }
-    setIsLoadingTopics(true);
     getModuleContents(selectedModuleId)
       .then((contents) => {
         if (Array.isArray(contents)) {
@@ -255,8 +249,7 @@ export function ResourceFormDialog({
           setModuleTopics(trainingTopics);
         }
       })
-      .catch(() => setModuleTopics([]))
-      .finally(() => setIsLoadingTopics(false));
+      .catch(() => setModuleTopics([]));
   }, [selectedModuleId]);
 
   const resolveScopeTitle = (
@@ -316,25 +309,12 @@ export function ResourceFormDialog({
         setAddedResourcesCount(0);
       } else {
         const initialCat: WizardMaterialCategory = defaultCategory || "PARTICIPANT_MANUAL";
-        const defaultAreaId = defaultThematicAreaId
-          ? String(defaultThematicAreaId)
-          : availableThematicAreas.length > 0
-          ? String(availableThematicAreas[0].id)
-          : getModuleThematicAreaId(availableModules[0]);
-        const defaultAreaName =
-          availableThematicAreas.find((a) => String(a.id) === defaultAreaId)?.name || "";
-        const matchingModule =
-          availableModules.find((m) => getModuleThematicAreaId(m) === defaultAreaId) ||
-          availableModules[0];
-        const defaultModuleId = matchingModule ? String(matchingModule.id) : "";
-        const scopeTitle = isThematicAreaOnlyCategory(initialCat)
-          ? defaultAreaName
-          : matchingModule?.title;
+        const defaultAreaId = defaultThematicAreaId ? String(defaultThematicAreaId) : "";
 
         setIsTitleCustomized(false);
         setSelectedThematicAreaId(defaultAreaId);
-        setSelectedModuleId(defaultModuleId);
-        setTitle(getDefaultResourceTitle(initialCat, scopeTitle));
+        setSelectedModuleId("");
+        setTitle("");
         setDescription("");
         setResourceType(initialCat === "POWERPOINT_PRESENTATION" ? "presentation" : "document");
         setSelectedTopicId("");
@@ -357,25 +337,14 @@ export function ResourceFormDialog({
     setMaterialCategory(newCat);
     setErrors({});
 
-    let nextModuleId = selectedModuleId;
     if (!isThematicAreaOnlyCategory(newCat)) {
       const matchingMods = selectedThematicAreaId
         ? availableModules.filter((m) => getModuleThematicAreaId(m) === String(selectedThematicAreaId))
         : availableModules;
       const stillValid = matchingMods.some((m) => String(m.id) === String(selectedModuleId));
       if (!stillValid) {
-        nextModuleId = matchingMods[0] ? String(matchingMods[0].id) : "";
-        setSelectedModuleId(nextModuleId);
+        setSelectedModuleId("");
       }
-    }
-
-    if (!isTitleCustomized || !title.trim()) {
-      setTitle(
-        getDefaultResourceTitle(
-          newCat,
-          resolveScopeTitle(newCat, selectedThematicAreaId, nextModuleId)
-        )
-      );
     }
 
     if (newCat === "POWERPOINT_PRESENTATION") {
@@ -570,12 +539,7 @@ export function ResourceFormDialog({
 
   const resetFormForNextResource = () => {
     setIsTitleCustomized(false);
-    setTitle(
-      getDefaultResourceTitle(
-        materialCategory,
-        resolveScopeTitle(materialCategory, selectedThematicAreaId, selectedModuleId)
-      )
-    );
+    setTitle("");
     setDescription("");
     setSelectedFile(null);
     setExistingFileName(null);
@@ -894,19 +858,7 @@ export function ResourceFormDialog({
                 onChange={(e) => {
                   const nextAreaId = e.target.value;
                   setSelectedThematicAreaId(nextAreaId);
-                  const matchingMods = nextAreaId
-                    ? availableModules.filter((m) => getModuleThematicAreaId(m) === String(nextAreaId))
-                    : availableModules;
-                  const nextModId = matchingMods[0] ? String(matchingMods[0].id) : "";
-                  setSelectedModuleId(nextModId);
-                  if (!isEditing && (!isTitleCustomized || !title.trim())) {
-                    setTitle(
-                      getDefaultResourceTitle(
-                        materialCategory,
-                        resolveScopeTitle(materialCategory, nextAreaId, nextModId)
-                      )
-                    );
-                  }
+                  setSelectedModuleId("");
                   if (errors.thematicAreaId) {
                     setErrors((prev) => ({ ...prev, thematicAreaId: undefined, moduleId: undefined }));
                   }
@@ -974,12 +926,6 @@ export function ResourceFormDialog({
                   onChange={(e) => {
                     const nextModId = e.target.value;
                     setSelectedModuleId(nextModId);
-                    if (!isEditing && (!isTitleCustomized || !title.trim())) {
-                      const modTitle = availableModules.find(
-                        (m) => String(m.id) === String(nextModId)
-                      )?.title;
-                      setTitle(getDefaultResourceTitle(materialCategory, modTitle));
-                    }
                     if (errors.moduleId) setErrors((prev) => ({ ...prev, moduleId: undefined }));
                   }}
                   className={cn(
@@ -999,7 +945,7 @@ export function ResourceFormDialog({
                     : availableModules
                   ).map((mod) => (
                     <option key={mod.id} value={mod.id}>
-                      #{mod.id} - {mod.title}
+                      {mod.title}
                     </option>
                   ))}
                 </select>
@@ -1100,29 +1046,12 @@ export function ResourceFormDialog({
 
               {/* Title Input */}
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <Label htmlFor="res-title" className="text-xs font-semibold text-gray-700">
-                    {materialCategory === "PRACTICAL_ASSESSMENT"
-                      ? "Checklist Title"
-                      : "Resource Title"}{" "}
-                    <span className="text-red-500">*</span>
-                  </Label>
-                  {isTitleCustomized && !isEditing && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const linkedModTitle = availableModules.find(
-                          (m) => String(m.id) === String(selectedModuleId)
-                        )?.title;
-                        setIsTitleCustomized(false);
-                        setTitle(getDefaultResourceTitle(materialCategory, linkedModTitle));
-                      }}
-                      className="text-[11px] font-semibold text-[#194611] hover:underline cursor-pointer"
-                    >
-                      Reset to category default
-                    </button>
-                  )}
-                </div>
+                <Label htmlFor="res-title" className="text-xs font-semibold text-gray-700">
+                  {materialCategory === "PRACTICAL_ASSESSMENT"
+                    ? "Checklist Title"
+                    : "Resource Title"}{" "}
+                  <span className="text-red-500">*</span>
+                </Label>
                 <Input
                   id="res-title"
                   placeholder="e.g., Postpartum Hemorrhage Clinical Guidelines"

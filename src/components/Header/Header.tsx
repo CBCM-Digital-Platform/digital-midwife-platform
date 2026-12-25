@@ -10,13 +10,15 @@ import {
   MessageSquare,
   CheckCheck,
   CheckCircle2,
-  Clock,
   ArrowRight,
   ShieldCheck,
   Info,
   AlertTriangle,
 } from "lucide-react";
 import { useNotifications } from "@/hooks/useNotifications";
+import { ThemeToggle } from "@/components/common/ThemeToggle";
+import { LanguageToggle } from "@/components/common/LanguageToggle";
+import { useLanguage } from "@/providers/language-provider";
 import type { AppNotification } from "@/types/notification";
 
 interface HeaderProps {
@@ -45,6 +47,7 @@ function formatRelativeTime(isoDate: string): string {
 
 export function Header({ role, onToggleMobileMenu }: HeaderProps) {
   const router = useRouter();
+  const { t } = useLanguage();
   const normalizedRole = (role || "").toLowerCase().replace(/[-_\s]/g, "");
   const canDirectMessage = normalizedRole === "mentor" || normalizedRole === "mentee";
   const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications(role);
@@ -106,7 +109,7 @@ export function Header({ role, onToggleMobileMenu }: HeaderProps) {
   };
 
   return (
-    <header className="h-16 sm:h-20 bg-[#f9fafb] flex items-center justify-between px-4 sm:px-6 lg:px-8 border-b border-gray-100 shrink-0 relative">
+    <header className="h-16 sm:h-20 bg-[#f9fafb] dark:bg-[#171d1b] flex items-center justify-between px-4 sm:px-6 lg:px-8 border-b border-gray-100 dark:border-transparent shrink-0 relative transition-colors">
       <div className="flex items-center gap-3 sm:gap-6">
         {/* Mobile menu trigger button */}
         <button
@@ -126,13 +129,16 @@ export function Header({ role, onToggleMobileMenu }: HeaderProps) {
               title="Open Direct Messages"
             >
               <MessageSquare className="w-4 h-4 text-[#194611]" />
-              <span className="hidden sm:inline">Direct Messages</span>
+              <span className="hidden sm:inline">{t("Direct Messages")}</span>
             </Link>
           </div>
         )}
       </div>
 
-      <div className="flex items-center gap-3 sm:gap-6">
+      <div className="flex items-center gap-2.5 sm:gap-3.5">
+        <LanguageToggle />
+        <ThemeToggle showLabel />
+
         {/* Notification Bell with live unread badge and Dropdown */}
         <div className="relative" ref={dropdownRef}>
           <button
@@ -156,10 +162,10 @@ export function Header({ role, onToggleMobileMenu }: HeaderProps) {
               {/* Header */}
               <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 bg-[#fafbf9]">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-bold text-gray-900">Notifications</h3>
+                  <h3 className="text-sm font-bold text-gray-900">{t("Notifications")}</h3>
                   {unreadCount > 0 && (
                     <span className="px-2 py-0.5 rounded-full bg-[#194611] text-[10px] font-bold text-white">
-                      {unreadCount} new
+                      {t(`${unreadCount} new`)}
                     </span>
                   )}
                 </div>
@@ -170,7 +176,7 @@ export function Header({ role, onToggleMobileMenu }: HeaderProps) {
                     className="inline-flex items-center gap-1 text-xs text-[#194611] hover:underline font-semibold"
                   >
                     <CheckCheck className="w-3.5 h-3.5" />
-                    <span>Mark all read</span>
+                    <span>{t("Mark all read")}</span>
                   </button>
                 )}
               </div>
@@ -204,7 +210,7 @@ export function Header({ role, onToggleMobileMenu }: HeaderProps) {
                               {n.title}
                             </p>
                             <span className="text-[10px] text-gray-400 shrink-0">
-                              {formatRelativeTime(n.createdAt)}
+                              {t(formatRelativeTime(n.createdAt))}
                             </span>
                           </div>
                           <p className="text-xs text-gray-500 line-clamp-2 leading-relaxed">
@@ -212,7 +218,7 @@ export function Header({ role, onToggleMobileMenu }: HeaderProps) {
                           </p>
                           {isMsg && (
                             <span className="inline-flex items-center gap-1 mt-1 text-[11px] font-semibold text-[#194611]">
-                              <span>Open in Chat</span>
+                              <span>{t("Open in Chat")}</span>
                               <ArrowRight className="w-3 h-3" />
                             </span>
                           )}
@@ -225,7 +231,7 @@ export function Header({ role, onToggleMobileMenu }: HeaderProps) {
                   })
                 ) : (
                   <div className="p-8 text-center text-xs text-gray-400">
-                    No notifications yet.
+                    {t("No notifications yet.")}
                   </div>
                 )}
               </div>
@@ -237,19 +243,13 @@ export function Header({ role, onToggleMobileMenu }: HeaderProps) {
                   onClick={() => setIsOpen(false)}
                   className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-[#194611] hover:underline py-1 w-full"
                 >
-                  <span>View all notifications</span>
+                  <span>{t("View all notifications")}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
               </div>
             </div>
           )}
         </div>
-
-        <button className="flex items-center gap-1.5 sm:gap-2 bg-red-600 text-white px-3 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-medium hover:bg-red-700 transition cursor-pointer shrink-0">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span className="hidden sm:inline">Emergency Support</span>
-          <span className="sm:hidden">Emergency</span>
-        </button>
       </div>
     </header>
   );

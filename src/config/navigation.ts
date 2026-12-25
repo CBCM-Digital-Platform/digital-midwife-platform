@@ -9,7 +9,7 @@ export const superAdminNavLinks: NavItem[] = [
   { name: "Learning Materials", href: "/learning/modules", icon: "learning" },
   { name: "Passing Rules", href: "/assessment-passing-rules", icon: "passing-rules" },
   { name: "Reports", href: "/reports", icon: "reports" },
-  { name: "Landing Page", href: "/super-admin/landing-page", icon: "landing-page" },
+  { name: "Landing Page", href: "/landing-page", icon: "landing-page" },
   { name: "Settings", href: "/settings", icon: "settings" },
 ];
 
@@ -40,7 +40,7 @@ export const menteeNavLinks: NavItem[] = [
   { name: "Learning Materials", href: "/learning/modules", icon: "learning" },
   { name: "Certificates", href: "/certificates", icon: "certificates" },
   { name: "Clinical Assistant", href: "/ai-assistant", icon: "assistant" },
-  { name: "Sessions", href: "/mentee/sessions", icon: "sessions" },
+  { name: "Sessions", href: "/sessions", icon: "sessions" },
   { name: "Settings", href: "/settings", icon: "settings" },
 ];
 

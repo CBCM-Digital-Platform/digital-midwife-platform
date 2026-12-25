@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { AlertCircle, Loader2, Newspaper, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/common/PageHeader";
 import { NewsEditorDialog } from "@/components/News/NewsEditorDialog";
 import newsManagement from "@/lib/news-management";
 import {
@@ -166,20 +167,22 @@ export function NewsManagement() {
 
   return (
     <section className="space-y-6">
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <div className="mb-2 flex items-center gap-2 text-[#194611]">
+      <PageHeader
+        title="News"
+        description="Create, publish, schedule, and manage news articles."
+        eyebrow={
+          <div className="flex items-center gap-2 text-[#194611]">
             <Newspaper className="h-5 w-5" aria-hidden="true" />
             <span className="text-sm font-semibold">Content management</span>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900">News</h1>
-          <p className="mt-1 text-sm text-gray-600">Create, publish, schedule, and manage news articles.</p>
-        </div>
-        <Button type="button" onClick={openCreateForm}>
-          <Plus aria-hidden="true" />
-          Add News
-        </Button>
-      </header>
+        }
+        actions={
+          <Button type="button" onClick={openCreateForm}>
+            <Plus aria-hidden="true" />
+            Add News
+          </Button>
+        }
+      />
 
       <form
         className="flex flex-col gap-3 rounded-xl border border-gray-200 bg-white p-4 sm:flex-row"

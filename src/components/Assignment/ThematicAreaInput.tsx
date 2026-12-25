@@ -106,7 +106,7 @@ export default function ThematicAreaInput({
                     setIsOpen(true);
                     inputRef.current?.focus();
                 }}
-                className={`flex min-h-11 flex-wrap items-center gap-1.5 rounded-lg border px-3 py-1.5 transition shadow-2xs ${
+                className={`relative flex min-h-11 flex-wrap items-center gap-1.5 rounded-lg border pl-3 pr-9 py-1.5 transition shadow-2xs ${
                     disabled
                         ? "cursor-not-allowed border-gray-200 bg-gray-50/80 opacity-70"
                         : invalid
@@ -178,7 +178,7 @@ export default function ThematicAreaInput({
                             e.stopPropagation();
                             setIsOpen((prev) => !prev);
                         }}
-                        className="ml-auto text-gray-400 hover:text-gray-700 cursor-pointer p-1"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer p-1"
                         aria-label="Toggle options menu"
                     >
                         <ChevronDown className={`size-4 transition-transform ${isOpen ? "rotate-180" : ""}`} />

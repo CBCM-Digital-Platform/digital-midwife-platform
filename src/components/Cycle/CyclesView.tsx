@@ -25,6 +25,7 @@ import {
     transitionCycleStatus,
 } from "@/services/cycle-data.service";
 import { DataTable } from "@/components/common/DataTable";
+import { PageHeader } from "@/components/common/PageHeader";
 import { ActionMenu, ActionMenuItem } from "@/components/common/ActionMenu";
 import { StatCard } from "@/components/common/StatCard";
 import { buttonVariants } from "@/components/ui/button";
@@ -60,7 +61,6 @@ function formatRange(start?: string, end?: string): string {
 
 export default function CyclesView({
     cycles,
-    isFacilityAdmin = false,
     loadError = null,
 }: {
     cycles: Cycle[];
@@ -322,27 +322,22 @@ export default function CyclesView({
     return (
         <div className="space-y-6">
             {/* Page Header matching Super Admin / Facility Admin tables */}
-            <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-gray-100">
-                <div>
-                    <h1 className="text-2xl font-bold tracking-tight text-gray-900">
-                        Mentorship Cycles
-                    </h1>
-                    <p className="mt-1 text-sm text-gray-500 max-w-2xl">
-                        Plan, launch, and monitor mentorship cohorts, thematic focus areas, and assigned clinical teams.
-                    </p>
-                </div>
-
-                <Link
-                    href="/cycles/new"
-                    className={cn(
-                        buttonVariants({ size: "default" }),
-                        "bg-[#194611] hover:bg-[#14380e] text-white font-semibold rounded-xl h-10 px-4 text-sm shadow-xs inline-flex items-center gap-2 shrink-0"
-                    )}
-                >
-                    <Plus className="h-4 w-4 text-[#FDD028]" />
-                    <span>Create New Cycle</span>
-                </Link>
-            </header>
+            <PageHeader
+                title="Mentorship Cycles"
+                description="Plan, launch, and monitor mentorship cohorts, thematic focus areas, and assigned clinical teams."
+                actions={
+                    <Link
+                        href="/cycles/new"
+                        className={cn(
+                            buttonVariants({ size: "default" }),
+                            "bg-[#194611] hover:bg-[#14380e] text-white font-semibold rounded-xl h-10 px-4 text-sm shadow-xs inline-flex items-center gap-2 shrink-0"
+                        )}
+                    >
+                        <Plus className="h-4 w-4 text-[#FDD028]" />
+                        <span>Create New Cycle</span>
+                    </Link>
+                }
+            />
 
             {feedback && (
                 <div

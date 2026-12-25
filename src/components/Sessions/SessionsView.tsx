@@ -4,7 +4,6 @@ import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
     Calendar,
-    CheckCircle2,
     Clock,
     FileText,
     MapPin,
@@ -15,9 +14,7 @@ import {
     X,
     Play,
     Check,
-    Stethoscope,
     AlertCircle,
-    User,
     Pencil,
 } from "lucide-react";
 import type {
@@ -28,6 +25,7 @@ import type {
     SessionStatus,
 } from "@/types/clinical-session";
 import type { MyMentee } from "@/types/my-mentee";
+import { PageHeader } from "@/components/common/PageHeader";
 import {
     addSessionNote,
     createSession,
@@ -117,20 +115,15 @@ export function SessionsView({
             );
             if (matched) return matched.assignmentId;
         }
-        return assignmentOptions[0]?.assignmentId ?? "";
+        return "";
     });
     const [mode, setMode] = useState<SessionMode>(
         initialScheduleRequest?.mode ?? "in_person"
     );
-    const [scheduledAt, setScheduledAt] = useState(() =>
-        initialScheduleRequest?.open ? getDefaultScheduleTime() : ""
-    );
-    const [durationMinutes, setDurationMinutes] = useState(45);
+    const [scheduledAt, setScheduledAt] = useState("");
+    const [durationMinutes, setDurationMinutes] = useState("");
     const [clinicalSetting, setClinicalSetting] = useState(
-        initialScheduleRequest?.clinicalSetting ||
-            (initialScheduleRequest?.mode === "virtual"
-                ? "Tele-mentorship Video Room"
-                : "Labor & Delivery Ward")
+        initialScheduleRequest?.clinicalSetting ?? ""
     );
     const [sessionGoals, setSessionGoals] = useState(
         initialScheduleRequest?.sessionGoals ?? ""
@@ -199,7 +192,8 @@ export function SessionsView({
             return;
         }
 
-        if (!durationMinutes || durationMinutes < 15 || durationMinutes > 240) {
+        const numericDuration = Number(durationMinutes);
+        if (!durationMinutes || Number.isNaN(numericDuration) || numericDuration < 15 || numericDuration > 240) {
             setScheduleError("Duration must be between 15 and 240 minutes.");
             return;
         }
@@ -211,7 +205,7 @@ export function SessionsView({
 
         const assignmentId = Number(selectedAssignmentId);
         if (!editingSession && (!Number.isInteger(assignmentId) || assignmentId <= 0)) {
-            setScheduleError("The selected mentee assignment has an invalid ID.");
+            setScheduleError("Please select a resident mentee.");
             return;
         }
 
@@ -220,7 +214,7 @@ export function SessionsView({
             const values = {
                 mode,
                 scheduledAt: new Date(scheduledAt).toISOString(),
-                durationMinutes,
+                durationMinutes: numericDuration,
                 clinicalSetting: clinicalSetting.trim(),
                 sessionGoals: sessionGoals.trim(),
             };
@@ -277,7 +271,7 @@ export function SessionsView({
             setEditingSession(session);
             setMode(session.mode);
             setScheduledAt(toLocalDateTimeInput(session.scheduledAt));
-            setDurationMinutes(session.durationMinutes);
+            setDurationMinutes(String(session.durationMinutes ?? ""));
             setClinicalSetting(session.clinicalSetting ?? "");
             setSessionGoals(session.sessionGoals ?? "");
             if (session.assignmentId !== undefined) {
@@ -358,35 +352,31 @@ export function SessionsView({
     return (
         <div className="mx-auto max-w-6xl space-y-6">
             {/* Header */}
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                    <h1 className="text-2xl font-bold tracking-tight text-gray-900 sm:text-3xl">
-                        Clinical Mentoring Sessions
-                    </h1>
-                    <p className="mt-1 text-sm text-gray-500">
-                        Schedule, supervise, and document direct clinical encounters with assigned midwives.
-                    </p>
-                </div>
-
-                <button
-                    type="button"
-                    onClick={() => {
-                        setEditingSession(null);
-                        setScheduledAt(getDefaultScheduleTime());
-                        setMode("in_person");
-                        setDurationMinutes(45);
-                        setClinicalSetting("Labor & Delivery Ward");
-                        setSessionGoals("");
-                        setScheduleError(null);
-                        setIsScheduleOpen(true);
-                    }}
-                    disabled={assignmentOptions.length === 0}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[#194611] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#12330c]"
-                >
-                    <Plus className="h-4 w-4" />
-                    Schedule Clinical Session
-                </button>
-            </div>
+            <PageHeader
+                title="Clinical Mentoring Sessions"
+                description="Schedule, supervise, and document direct clinical encounters with assigned midwives."
+                actions={
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setEditingSession(null);
+                            setSelectedAssignmentId("");
+                            setScheduledAt("");
+                            setMode("in_person");
+                            setDurationMinutes("");
+                            setClinicalSetting("");
+                            setSessionGoals("");
+                            setScheduleError(null);
+                            setIsScheduleOpen(true);
+                        }}
+                        disabled={assignmentOptions.length === 0}
+                        className="inline-flex items-center gap-2 rounded-xl bg-[#194611] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#12330c]"
+                    >
+                        <Plus className="h-4 w-4" />
+                        Schedule Clinical Session
+                    </button>
+                }
+            />
 
             {actionError && (
                 <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -631,7 +621,7 @@ export function SessionsView({
                         <form onSubmit={handleCreateSession} className="space-y-4">
                             {initialScheduleRequest?.fromAssessment && !editingSession && (
                                 <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
-                                    Scheduling session for your new Practical Assessment{initialScheduleRequest.assessmentId ? ` (#${initialScheduleRequest.assessmentId})` : ""}. After creating this session, you will return to your Assessments list.
+                                    Scheduling session for your new Practical Assessment. After creating this session, you will return to your Assessments list.
                                 </div>
                             )}
                             {scheduleError && (
@@ -650,9 +640,10 @@ export function SessionsView({
                                             disabled={assignmentOptions.length === 0}
                                             className="mt-1 w-full rounded-lg border border-gray-300 bg-white p-2.5 text-xs outline-none focus:border-[#194611]"
                                         >
-                                            {assignmentOptions.length === 0 ? (
-                                                <option value="">No active mentee assignments</option>
-                                            ) : assignmentOptions.map(({ assignmentId, mentee }) => (
+                                            <option value="">
+                                                {assignmentOptions.length === 0 ? "No active mentee assignments" : "Select resident mentee..."}
+                                            </option>
+                                            {assignmentOptions.map(({ assignmentId, mentee }) => (
                                                 <option key={`${assignmentId}-${mentee.id}`} value={assignmentId}>
                                                     {mentee.name} ({mentee.title || "Resident"})
                                                 </option>
@@ -685,10 +676,11 @@ export function SessionsView({
                                     <input
                                         type="number"
                                         min="15"
-                                        max="180"
+                                        max="240"
                                         step="15"
+                                        placeholder="e.g. 45"
                                         value={durationMinutes}
-                                        onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                                        onChange={(e) => setDurationMinutes(e.target.value)}
                                         className="mt-1 w-full rounded-lg border border-gray-300 p-2.5 text-xs outline-none focus:border-[#194611]"
                                     />
                                 </div>

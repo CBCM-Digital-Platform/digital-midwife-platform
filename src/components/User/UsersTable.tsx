@@ -14,7 +14,6 @@ import {
 import {
   Clock,
   Link2Off,
-  MapPin,
 } from "lucide-react";
 import { ClinicalUser, MentorUser, MenteeUser } from "@/types/user";
 import { changeUserStatus, resolveThematicAreaName, getStoredUserMeta } from "@/services/users.service";
@@ -225,18 +224,6 @@ export function UsersTable({
       },
     };
 
-    // Affiliated Facility
-    const facilityCol: ColumnDef<ClinicalUser> = {
-      accessorKey: "facility",
-      header: "FACILITY",
-      cell: ({ row }) => (
-        <div className="flex items-center gap-1.5 text-xs text-gray-700 max-w-[200px]">
-          <MapPin className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-          <span className="font-medium truncate">{row.original.facility || "Regional Health Facility"}</span>
-        </div>
-      ),
-    };
-
     // Role-specific: MENTEE Assigned Mentor
     const assignedMentorCol: ColumnDef<ClinicalUser> = {
       id: "assignedMentor",
@@ -292,7 +279,7 @@ export function UsersTable({
         if (!displayName) {
           return (
             <span className="text-xs text-gray-400 italic">
-              {role === "mentee" ? "Assigned via Cycle" : "Unassigned"}
+              Unassigned
             </span>
           );
         }
@@ -429,7 +416,7 @@ export function UsersTable({
     if (role === "mentor") {
       return [identityCol, qualificationCol, thematicAreaCol, loadCol, statusCol, actionsCol];
     } else {
-      return [identityCol, qualificationCol, assignedMentorCol, knowledgeScoreCol, statusCol, actionsCol];
+      return [identityCol, qualificationCol, thematicAreaCol, assignedMentorCol, knowledgeScoreCol, statusCol, actionsCol];
     }
   }, [role, activeMenuUserId, updatingStatusUserId]);
 

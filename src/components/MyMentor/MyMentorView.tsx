@@ -24,6 +24,7 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/common/PageHeader";
 import {
   Dialog,
   DialogContent,
@@ -264,32 +265,31 @@ export function MyMentorView({ initialData }: MyMentorViewProps) {
   return (
     <div className="space-y-6">
       {/* Page Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#194611]">Mentors</h1>
-          <p className="mt-1 text-sm text-gray-600">
-            {data.assignments.length > 0
-              ? `Assigned to ${uniqueMentorCount} clinical ${
-                  uniqueMentorCount === 1 ? "mentor" : "mentors"
-                } across ${data.assignments.length} mentorship ${
-                  data.assignments.length === 1 ? "placement" : "placements"
-                }.`
-              : "View your assigned clinical mentors, placement details, and supervision sessions."}
-          </p>
-        </div>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={handleRefresh}
-          disabled={isRefreshing}
-          className="w-fit border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
-        >
-          <RefreshCw className={`mr-2 h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`} />
-          Refresh
-        </Button>
-      </div>
+      <PageHeader
+        title="Mentors"
+        description={
+          data.assignments.length > 0
+            ? `Assigned to ${uniqueMentorCount} clinical ${
+                uniqueMentorCount === 1 ? "mentor" : "mentors"
+              } across ${data.assignments.length} mentorship ${
+                data.assignments.length === 1 ? "placement" : "placements"
+              }.`
+            : "View your assigned clinical mentors, placement details, and supervision sessions."
+        }
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleRefresh}
+            disabled={isRefreshing}
+            className="w-fit border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
+          >
+            <RefreshCw className={`mr-2 h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+        }
+      />
 
       {/* Error Banner */}
       {data.error && (

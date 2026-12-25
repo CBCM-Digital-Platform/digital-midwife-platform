@@ -884,7 +884,7 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
         details: detailParts.join(" • ") || "Assigned Clinical Resource",
         href: preferred.modId
           ? `/learning/modules/${preferred.modId}`
-          : "/mentee/resources",
+          : "/learning/hub",
         offlineCached: false,
       };
     }

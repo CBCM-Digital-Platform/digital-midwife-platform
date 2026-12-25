@@ -2,16 +2,13 @@
 
 import React, { useState } from "react";
 import {
-  ShieldCheck,
   Building2,
   Mail,
   Phone,
   Save,
   User,
   Sliders,
-  Bell,
   Lock,
-  Globe,
   CheckCircle2,
   AlertCircle,
   Camera,
@@ -20,7 +17,6 @@ import {
   MapPin,
   Calendar,
 } from "lucide-react";
-import { formatWelcomeName } from "@/lib/utils";
 import {
   validatePhone,
   validateName,
@@ -193,7 +189,7 @@ export function SuperAdminSettingsView({
             </div>
 
             <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-gray-900">{fullName}</h1>
+              <h1 className="text-xl sm:text-2xl font-bold text-[#194611]">{fullName}</h1>
               <p className="text-xs text-gray-600 mt-0.5 font-medium flex items-center gap-1.5">
                 <Building2 className="w-3.5 h-3.5 text-[#194611]" />
                 {organization} • {department}

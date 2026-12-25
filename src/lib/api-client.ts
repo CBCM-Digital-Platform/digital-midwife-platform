@@ -223,9 +223,33 @@ export async function apiClient<T = any>(
     }
   }
 
-  // 3. Ensure Accept header defaults to application/json
+  // 3. Ensure Accept and Accept-Language headers are forwarded
   if (!headers.has("Accept")) {
     headers.set("Accept", "application/json");
+  }
+  if (!headers.has("Accept-Language")) {
+    let activeLang = "en";
+    try {
+      if (typeof window !== "undefined") {
+        const stored = window.localStorage.getItem("cbcm_lang");
+        if (stored === "am" || stored === "en") {
+          activeLang = stored;
+        } else {
+          const match = document.cookie.match(/(?:^|;\s*)cbcm_lang=(am|en)\b/);
+          if (match) activeLang = match[1];
+        }
+      } else {
+        const { cookies } = await import("next/headers");
+        const cookieStore = await cookies();
+        const cookieLang = cookieStore.get("cbcm_lang")?.value;
+        if (cookieLang === "am" || cookieLang === "en") {
+          activeLang = cookieLang;
+        }
+      }
+    } catch {
+      // Fallback safely to English outside request/browser contexts
+    }
+    headers.set("Accept-Language", activeLang);
   }
 
   // 4. Execute fetch with safe timeout (extended for multipart video/document uploads)

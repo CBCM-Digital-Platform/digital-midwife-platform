@@ -85,10 +85,10 @@ export function SuperAdminDashboardView({
   return (
     <div className="max-w-7xl mx-auto space-y-8">
       {/* 1. HEADER SECTION */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-200 dark:border-transparent">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-[#194611] tracking-tight">
-            Welcome back, {firstName}!
+            {`Welcome back, ${firstName}!`}
           </h1>
           <p className="text-xs sm:text-sm text-gray-500 mt-1 max-w-2xl">
             Manage health facilities, facility administrators, and clinical thematic areas.
@@ -128,7 +128,7 @@ export function SuperAdminDashboardView({
           value={totalFacilitiesCount}
           subtext={
             <span className="text-xs text-emerald-700 font-semibold">
-              {activeFacilitiesCount} Active Network
+              {`${activeFacilitiesCount} Active Network`}
             </span>
           }
           icon={Building2}
@@ -145,7 +145,7 @@ export function SuperAdminDashboardView({
           value={facilityAdmins.length}
           subtext={
             <span className="text-xs text-blue-700 font-semibold">
-              {activeAdminsCount} Appointed Supervisors
+              {`${activeAdminsCount} Appointed Supervisors`}
             </span>
           }
           icon={ShieldCheck}
@@ -162,7 +162,7 @@ export function SuperAdminDashboardView({
           value={areas.length}
           subtext={
             <span className="text-xs text-purple-700 font-semibold">
-              {totalModules} Modules • {totalCompetencies} Checklists
+              {`${totalModules} Modules • ${totalCompetencies} Checklists`}
             </span>
           }
           icon={Layers}
@@ -179,7 +179,7 @@ export function SuperAdminDashboardView({
           value={totalClinicians}
           subtext={
             <span className="text-xs text-amber-700 font-semibold">
-              {totalMentors} Mentors • {totalMentees} Mentees
+              {`${totalMentors} Mentors • ${totalMentees} Mentees`}
             </span>
           }
           icon={Users}
@@ -214,7 +214,7 @@ export function SuperAdminDashboardView({
                 href="/facilities"
                 className="text-xs font-semibold text-[#194611] hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
-                View All ({facilities.length})
+                {`View All (${facilities.length})`}
                 <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>
@@ -244,9 +244,6 @@ export function SuperAdminDashboardView({
                             <span className="text-sm font-semibold text-gray-900 truncate">
                               {facility.name}
                             </span>
-                            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">
-                              {facility.type || "Hospital"}
-                            </span>
                           </div>
                           <div className="flex items-center gap-3 text-xs text-gray-500 mt-0.5">
                             <span className="inline-flex items-center gap-1">
@@ -256,7 +253,7 @@ export function SuperAdminDashboardView({
                             </span>
                             {assignedAdmin && (
                               <span className="text-emerald-700 font-medium">
-                                • Admin: {assignedAdmin.name}
+                                {`• Admin: ${assignedAdmin.name}`}
                               </span>
                             )}
                           </div>
@@ -306,7 +303,7 @@ export function SuperAdminDashboardView({
                 href="/facility-admins"
                 className="text-xs font-semibold text-[#194611] hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
-                Manage All ({facilityAdmins.length})
+                {`Manage All (${facilityAdmins.length})`}
                 <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>
@@ -414,11 +411,11 @@ export function SuperAdminDashboardView({
                   <div className="flex items-center justify-between text-[11px] text-gray-500 pt-1">
                     <span className="inline-flex items-center gap-1">
                       <Award className="w-3 h-3 text-gray-400" />
-                      {area.competenciesCount ?? 0} Checklists
+                      {`${area.competenciesCount ?? 0} Checklists`}
                     </span>
                     <span className="inline-flex items-center gap-1">
                       <BookOpen className="w-3 h-3 text-gray-400" />
-                      {area.modulesCount ?? 0} Modules
+                      {`${area.modulesCount ?? 0} Modules`}
                     </span>
                   </div>
                 </div>
@@ -429,7 +426,7 @@ export function SuperAdminDashboardView({
               href="/thematic-areas"
               className="mt-4 block text-center py-2 px-3 rounded-lg border border-gray-200 hover:border-[#194611] hover:text-[#194611] text-xs font-semibold text-gray-700 transition"
             >
-              View All Thematic Areas ({areas.length}) →
+              {`View All Thematic Areas (${areas.length}) →`}
             </Link>
           </div>
 

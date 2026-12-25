@@ -10,6 +10,7 @@ import type { ThematicArea } from "@/types/thematic-area";
 import { getThematicAreas } from "@/services/thematic-areas.service";
 import { createCycle } from "@/services/cycle-data.service";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { PageHeader } from "@/components/common/PageHeader";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -120,30 +121,26 @@ export default function CreateCycleForm({
 
     return (
         <div className="max-w-2xl mx-auto space-y-5 pb-10">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
-                <div>
-                    <h1 className="text-2xl font-bold tracking-tight text-gray-900">
-                        Create Mentorship Cycle
-                    </h1>
-                    <p className="text-xs text-gray-500 mt-1">
-                        Set the cycle name, schedule dates, and thematic area.
-                    </p>
-                </div>
-
-                <Link
-                    href="/cycles"
-                    className={cn(
-                        buttonVariants({ variant: "outline", size: "sm" }),
-                        "border-gray-200 text-gray-600 hover:text-gray-900 h-9 text-xs shrink-0"
-                    )}
-                >
-                    <ArrowLeft className="w-3.5 h-3.5 mr-1.5" />
-                    Back to Cycles
-                </Link>
-            </div>
+            <PageHeader
+                title="Create Mentorship Cycle"
+                description="Set the cycle name, schedule dates, and thematic area."
+                className="pb-3"
+                actions={
+                    <Link
+                        href="/cycles"
+                        className={cn(
+                            buttonVariants({ variant: "outline", size: "sm" }),
+                            "border-gray-200 text-gray-600 hover:text-gray-900 h-9 text-xs shrink-0"
+                        )}
+                    >
+                        <ArrowLeft className="w-3.5 h-3.5 mr-1.5" />
+                        Back to Cycles
+                    </Link>
+                }
+            />
 
             <form onSubmit={handleSubmit(onSubmit)} noValidate>
-                <Card className="border-gray-200 shadow-2xs bg-white overflow-hidden">
+                <Card className="border-gray-200 shadow-2xs bg-white overflow-visible">
                     <CardContent className="p-5 sm:p-6 space-y-4">
                         <Field label="Cycle Name" required error={errors.name?.message}>
                             <Input
@@ -218,7 +215,7 @@ export default function CreateCycleForm({
                         )}
                     </CardContent>
 
-                    <CardFooter className="py-3.5 px-5 sm:px-6 bg-gray-50/70 border-t border-gray-100 flex items-center justify-end gap-3">
+                    <CardFooter className="py-3.5 px-5 sm:px-6 bg-gray-50/70 border-t border-gray-100 rounded-b-xl flex items-center justify-end gap-3">
                         <Button
                             type="button"
                             variant="outline"

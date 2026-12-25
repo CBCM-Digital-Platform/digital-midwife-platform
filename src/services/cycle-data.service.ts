@@ -314,7 +314,7 @@ export async function getCycles(options?: {
  */
 export async function getCycleById(id: string | number): Promise<Cycle | null> {
     try {
-        const [cycleRes, facRes, areaRes, assignmentsRes, assessmentsRes, mentorsRes, menteesRes, facilitiesRes] = await Promise.all([
+        const [cycleRes, facRes, areaRes, assignmentsRes, assessmentsRes, mentorsRes, menteesRes, facilitiesRes, allAreasRes] = await Promise.all([
             apiClient<any>(ENDPOINTS.CYCLES.DETAIL(id)),
             apiClient<any>(ENDPOINTS.CYCLES.FACILITIES(id)).catch(() => null),
             apiClient<any>(ENDPOINTS.CYCLES.THEMATIC_AREAS(id)).catch(() => null),
@@ -323,6 +323,7 @@ export async function getCycleById(id: string | number): Promise<Cycle | null> {
             apiClient<any>("/api/v1/users?role=mentor&limit=100").catch(() => null),
             apiClient<any>("/api/v1/users?role=mentee&limit=100").catch(() => null),
             apiClient<any>("/api/v1/facilities?limit=100").catch(() => null),
+            apiClient<any>(ENDPOINTS.THEMATIC_AREAS.BASE, { params: { limit: 100 } }).catch(() => null),
         ]);
 
         const raw = cycleRes?.data || cycleRes;
@@ -349,13 +350,21 @@ export async function getCycleById(id: string | number): Promise<Cycle | null> {
             }
         });
 
+        const allThematicAreas = extractList(allAreasRes, ["items", "thematic_areas", "thematicAreas"]);
+        const areaNameMap = new Map<string, string>();
+        allThematicAreas.forEach((ta: any) => {
+            if (ta?.id !== undefined && (ta?.name || ta?.title)) {
+                areaNameMap.set(String(ta.id), String(ta.name || ta.title));
+            }
+        });
+
         const rawAreaList = extractList(areaRes, ["items", "thematic_areas"]);
         const thematicAreaList: CycleThematicArea[] = rawAreaList
             .map((a: any) => {
                 const nested = a.thematic_area || a.thematicArea || {};
                 const areaId = Number(nested.id || a.thematic_area_id || a.thematicAreaId || a.id);
                 const name = String(
-                    nested.name || a.thematic_area_name || a.name || a.title || `Thematic Area #${areaId}`
+                    nested.name || a.thematic_area_name || a.name || a.title || areaNameMap.get(String(areaId)) || "Clinical Thematic Area"
                 );
                 const code = String(nested.code || a.thematic_area_code || a.code || "");
                 return { id: areaId, name, code };
@@ -406,7 +415,7 @@ export async function getCycleById(id: string | number): Promise<Cycle | null> {
 
                 return {
                     id: u?.id ?? mentorId,
-                    name: u?.full_name || u?.name || assignmentMatch?.mentor_name || assignmentMatch?.mentorName || `Mentor #${mentorId}`,
+                    name: u?.full_name || u?.name || assignmentMatch?.mentor_name || assignmentMatch?.mentorName || "Assigned Mentor",
                     email: u?.email || "",
                     phone: u?.phone || u?.phone_number || "",
                     highestQualification: u?.highest_qualification || u?.highestQualification || "",
@@ -441,7 +450,7 @@ export async function getCycleById(id: string | number): Promise<Cycle | null> {
 
                 return {
                     id: u?.id ?? menteeId,
-                    name: u?.full_name || u?.name || pairing?.mentee_name || pairing?.menteeName || `Mentee #${menteeId}`,
+                    name: u?.full_name || u?.name || pairing?.mentee_name || pairing?.menteeName || "Assigned Mentee",
                     email: u?.email || "",
                     phone: u?.phone || u?.phone_number || "",
                     cadreLevel: u?.highest_qualification || u?.highestQualification || u?.training_status || "",

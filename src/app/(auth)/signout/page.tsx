@@ -22,11 +22,19 @@ export default function SignOutPage() {
     <div className="w-full max-w-[480px]">
       {/* Brand Logo & Header */}
       <div className="text-center mb-8">
-        <Link href="/" className="inline-block">
+        <Link
+          href="/"
+          className="inline-flex h-[74px] w-[164px] items-center justify-center overflow-hidden"
+        >
           <img
             src="/logo.png"
             alt="Center for Adolescent Girls Health"
-            className="h-14 sm:h-16 w-auto mx-auto object-contain"
+            className="dark:hidden h-[104px] w-auto max-w-none shrink-0 object-contain"
+          />
+          <img
+            src="/logo-dark.png"
+            alt="Center for Adolescent Girls Health"
+            className="hidden dark:block h-[104px] w-auto max-w-none shrink-0 object-contain"
           />
         </Link>
         <h1 className="mt-5 text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">

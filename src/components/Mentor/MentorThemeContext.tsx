@@ -1,7 +1,8 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { LucideIcon, Sun, Moon, Laptop, Trees } from "lucide-react";
+import { useTheme } from "@/providers/theme-provider";
 
 export type MentorTheme = "light" | "dark" | "gray" | "forest";
 
@@ -108,49 +109,49 @@ export const MENTOR_THEMES: Record<MentorTheme, ThemeConfig> = {
 
   dark: {
     id: "dark",
-    name: "Black Mode",
-    description: "Deep obsidian dark mode for nighttime & low eye fatigue",
+    name: "Dark Slate",
+    description: "Balanced dark mode for nighttime & low eye fatigue",
     icon: Moon,
-    swatchBg: "bg-[#09090b]",
-    swatchBorder: "border-neutral-700",
+    swatchBg: "bg-[#171d1b]",
+    swatchBorder: "border-[#2f3b36]",
 
-    pageBg: "bg-[#090a0f]",
-    pageText: "text-white",
-    pageSubtitle: "text-neutral-400",
+    pageBg: "bg-[#171d1b]",
+    pageText: "text-[#f1f5f3]",
+    pageSubtitle: "text-slate-300",
     pageAccent: "text-emerald-400",
 
-    cardBg: "bg-[#12131a]",
-    cardBorder: "border-[#22232f]",
-    cardShadow: "shadow-lg shadow-black/40",
-    cardText: "text-white",
-    cardTextMuted: "text-neutral-400",
-    subtleBg: "bg-[#1c1d27]",
-    divider: "divide-[#1f202c]",
+    cardBg: "bg-[#222b27]",
+    cardBorder: "border-white/10",
+    cardShadow: "shadow-md shadow-black/25",
+    cardText: "text-[#f1f5f3]",
+    cardTextMuted: "text-slate-300",
+    subtleBg: "bg-[#2b3631]",
+    divider: "divide-white/10",
 
-    primaryBtn: "bg-emerald-600 text-white hover:bg-emerald-500 shadow-md shadow-emerald-950/40",
+    primaryBtn: "bg-emerald-600 text-white hover:bg-emerald-500 shadow-md shadow-emerald-950/30",
     accentText: "text-emerald-400 hover:text-emerald-300",
-    badgeActiveBg: "bg-emerald-950/70 border-emerald-700/50",
+    badgeActiveBg: "bg-emerald-500/15 border-emerald-400/30",
     badgeActiveText: "text-emerald-300",
 
-    statTrendBg: "bg-[#1d1e2a]",
-    statTrendText: "text-neutral-300",
-    statDecorativeBar: "bg-[#252737]",
+    statTrendBg: "bg-[#2b3631]",
+    statTrendText: "text-slate-200",
+    statDecorativeBar: "bg-[#34423c]",
     statIconLightFilter: true,
 
     scheduleTimelineDot: "bg-emerald-400 ring-4 ring-emerald-950/60",
     scheduleTimelineLine: "bg-emerald-600/40",
-    scheduleActiveCard: "bg-[#181924] border-[#2d2f42] border-l-4 border-l-emerald-500 shadow-md text-white",
-    scheduleInactiveCard: "bg-[#0d0e14] text-neutral-400 border border-[#1b1c26]",
+    scheduleActiveCard: "bg-[#26322d] border-emerald-500/30 border-l-4 border-l-emerald-400 shadow-md text-white",
+    scheduleInactiveCard: "bg-[#1d2522] text-slate-300 border border-white/10",
     scheduleActiveTitle: "text-white",
-    scheduleActiveSubtext: "text-neutral-300",
-    scheduleInactiveTitle: "text-neutral-300",
-    scheduleInactiveSubtext: "text-neutral-500",
+    scheduleActiveSubtext: "text-slate-300",
+    scheduleInactiveTitle: "text-slate-200",
+    scheduleInactiveSubtext: "text-slate-400",
 
-    activityQuoteBg: "bg-[#171822]",
-    activityQuoteBorder: "border-[#27293a]",
-    activityQuoteText: "text-neutral-300",
+    activityQuoteBg: "bg-[#1d2522]",
+    activityQuoteBorder: "border-white/10",
+    activityQuoteText: "text-slate-200",
     activityActorText: "text-white",
-    activityBodyText: "text-neutral-300",
+    activityBodyText: "text-slate-300",
   },
 
   gray: {
@@ -269,8 +270,10 @@ export function MentorThemeProvider({
   children: React.ReactNode;
   defaultTheme?: MentorTheme;
 }) {
+  const { isDark, mounted: globalMounted } = useTheme();
   const [theme, setThemeState] = useState<MentorTheme>(defaultTheme);
   const [mounted, setMounted] = useState(false);
+  const prevGlobalDark = useRef<boolean | null>(null);
 
   useEffect(() => {
     try {
@@ -283,6 +286,27 @@ export function MentorThemeProvider({
     }
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (!globalMounted || !mounted) return;
+    if (prevGlobalDark.current === null) {
+      prevGlobalDark.current = isDark;
+      if (isDark && theme === "light") {
+        setThemeState("dark");
+      }
+      return;
+    }
+    if (prevGlobalDark.current !== isDark) {
+      prevGlobalDark.current = isDark;
+      const next: MentorTheme = isDark ? "dark" : "light";
+      setThemeState(next);
+      try {
+        localStorage.setItem(STORAGE_KEY, next);
+      } catch {
+        // LocalStorage unavailable
+      }
+    }
+  }, [isDark, globalMounted, mounted, theme]);
 
   const setTheme = (next: MentorTheme) => {
     setThemeState(next);

@@ -13,11 +13,17 @@ import { cn } from "@/lib/utils";
 
 interface MenteesTableProps {
     mentees: MyMentee[];
+    onSelectMentee?: (mentee: MyMentee) => void;
     onSelectAssessment?: (assessment: MentorAssessment, mentee: MyMentee) => void;
     highlightMenteeId?: string | null;
 }
 
-export function MenteesTable({ mentees, onSelectAssessment, highlightMenteeId }: MenteesTableProps) {
+export function MenteesTable({
+    mentees,
+    onSelectMentee,
+    onSelectAssessment,
+    highlightMenteeId,
+}: MenteesTableProps) {
     return (
         <div className="overflow-x-auto">
             <table className="w-full min-w-[840px] text-left text-sm">
@@ -51,13 +57,15 @@ export function MenteesTable({ mentees, onSelectAssessment, highlightMenteeId }:
                                     onClick={(e) => {
                                         const target = e.target as HTMLElement;
                                         if (target.closest("button, a, input, select, textarea")) return;
-                                        if (assigned && onSelectAssessment) {
+                                        if (onSelectMentee) {
+                                            onSelectMentee(m);
+                                        } else if (assigned && onSelectAssessment) {
                                             onSelectAssessment(assigned, m);
                                         }
                                     }}
                                     className={cn(
                                         "transition-colors duration-150 hover:bg-gray-50/80",
-                                        assigned && onSelectAssessment && "cursor-pointer",
+                                        (onSelectMentee || (assigned && onSelectAssessment)) && "cursor-pointer",
                                         isHighlighted && "bg-emerald-50/80 ring-2 ring-emerald-500/30"
                                     )}
                                 >
@@ -67,14 +75,23 @@ export function MenteesTable({ mentees, onSelectAssessment, highlightMenteeId }:
                                             <MenteeAvatar name={m.name} avatarUrl={m.avatarUrl} />
                                             <div>
                                                 <div className="flex items-center gap-2">
-                                                    <p className="font-semibold text-gray-900">{m.name}</p>
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            onSelectMentee?.(m);
+                                                        }}
+                                                        className="font-semibold text-gray-900 hover:text-[#194611] hover:underline text-left cursor-pointer"
+                                                    >
+                                                        {m.name}
+                                                    </button>
                                                     {isHighlighted && (
                                                         <span className="rounded-full bg-[#194611] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white shadow-2xs">
                                                             New Assignment
                                                         </span>
                                                     )}
                                                 </div>
-                                                <p className="text-xs text-gray-500">ID: {m.code}</p>
+                                                <p className="text-xs text-gray-500">{m.title || "Resident Midwife"}</p>
                                             </div>
                                         </div>
                                     </td>

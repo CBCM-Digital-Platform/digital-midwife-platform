@@ -11,6 +11,7 @@ import {
     RotateCcw,
 } from "lucide-react";
 import type { ReportPeriod, ReportsData } from "@/types/report";
+import { PageHeader } from "@/components/common/PageHeader";
 import ReportKpiCards from "./ReportKpiCards";
 import MonthlyTrends from "./MonthlyTrends";
 import CohortTable from "./CohortTable";
@@ -55,34 +56,30 @@ export default function ReportsView({ data }: { data: ReportsData }) {
     const pill =
         "flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm";
     const selectClass =
-        "appearance-none bg-transparent pr-1 text-sm font-medium text-gray-800 outline-none";
+        "bg-transparent pr-8 text-sm font-medium text-gray-800 outline-none cursor-pointer";
 
     return (
         <div className="space-y-6">
-            {/* Title row */}
-            <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
-                <div>
-                    <h1 className="text-2xl font-bold tracking-tight text-gray-900">Reports</h1>
-                    <p className="mt-1 text-sm text-gray-500 max-w-2xl">
-                        Generate, audit, and export mentorship performance and clinical cohort records.
-                    </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                    <span className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs text-gray-500">
-                        Refreshed:{" "}
-                        <span className="font-semibold text-gray-900">{data.refreshedAt}</span>
-                    </span>
-                    <button
-                        type="button"
-                        className="flex items-center justify-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-800 hover:bg-gray-50 cursor-pointer"
-                    // TODO: open schedule automated delivery dialog
-                    >
-                        <CalendarClock className="h-4 w-4 text-[#0B5D3B]" />
-                        Schedule Delivery
-                    </button>
-                </div>
-            </header>
+            <PageHeader
+                title="Reports"
+                description="Generate, audit, and export mentorship performance and clinical cohort records."
+                actions={
+                    <>
+                        <span className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs text-gray-500">
+                            Refreshed:{" "}
+                            <span className="font-semibold text-gray-900">{data.refreshedAt}</span>
+                        </span>
+                        <button
+                            type="button"
+                            className="flex items-center justify-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-800 hover:bg-gray-50 cursor-pointer"
+                        // TODO: open schedule automated delivery dialog
+                        >
+                            <CalendarClock className="h-4 w-4 text-[#0B5D3B]" />
+                            Schedule Delivery
+                        </button>
+                    </>
+                }
+            />
 
             {/* Filters + export */}
             <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">

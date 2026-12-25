@@ -133,7 +133,7 @@ export function ActivityAndSchedule({
             </div>
           </div>
           <Link
-            href="/mentee/sessions"
+            href="/sessions"
             className="text-xs font-semibold text-[#194611] hover:underline"
           >
             All Sessions →
@@ -146,7 +146,7 @@ export function ActivityAndSchedule({
               No upcoming mentorship or assessment sessions scheduled.
             </p>
             <Link
-              href="/mentee/sessions"
+              href="/sessions"
               className="inline-block text-xs font-semibold text-[#194611] hover:underline"
             >
               Open Sessions Calendar
@@ -157,7 +157,7 @@ export function ActivityAndSchedule({
             {upcomingSessions.slice(0, 5).map((session) => (
               <Link
                 key={session.id}
-                href="/mentee/sessions"
+                href="/sessions"
                 className={cn(
                   "block rounded-xl border p-3.5 transition hover:border-[#194611]/40",
                   session.isActiveNow

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { CalendarDays, Clock3, MapPin, Video, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/common/PageHeader";
 import { joinSession, MenteeSessionItem } from "@/services/mentee.service";
 
 interface MenteeSessionsViewProps {
@@ -48,12 +49,10 @@ export function MenteeSessionsView({
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <header>
-        <h1 className="text-2xl font-bold text-gray-900">My Sessions</h1>
-        <p className="mt-1 text-sm text-gray-600">
-          Mentoring sessions scheduled by your assigned mentor.
-        </p>
-      </header>
+      <PageHeader
+        title="My Sessions"
+        description="Mentoring sessions scheduled by your assigned mentor."
+      />
 
       {loadError && (
         <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">

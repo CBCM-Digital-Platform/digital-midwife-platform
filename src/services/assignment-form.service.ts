@@ -7,6 +7,7 @@ import type {
     CycleOption,
     MentorOption,
     MenteeOption,
+    MentorMatchSuggestion,
     NewAssignmentInput,
     ThematicAreaOptionItem,
 } from "@/types/assignment-form";
@@ -174,25 +175,42 @@ export async function getAssignmentFormOptions(): Promise<AssignmentFormOptions>
             })
         );
 
-        const mentors: MentorOption[] = mentorsList.map((m) => ({
-            id: String(m.id),
-            name: m.name || m.email,
-            initials: getInitials(m.name),
-            specialty: m.highestQualification || m.thematicArea || "Clinical Mentorship",
-            currentLoad: m.assignedMenteesCount || 0,
-            maxLoad: 3,
-            avatarUrl: m.avatarUrl || undefined,
-            facilityId: m.facilityId,
-        }));
+        const mentors: MentorOption[] = mentorsList.map((m) => {
+            const areaId = m.thematicAreaId;
+            const resolvedArea =
+                (areaId !== undefined ? thematicAreaById.get(String(areaId))?.name : undefined) ||
+                m.thematicArea;
+            return {
+                id: String(m.id),
+                name: m.name || m.email,
+                initials: getInitials(m.name),
+                specialty: m.highestQualification || resolvedArea || "Clinical Mentorship",
+                thematicAreaId: areaId,
+                thematicArea: resolvedArea,
+                facility: facilityMap.get(Number(m.facilityId)) || m.facility || undefined,
+                currentLoad: m.assignedMenteesCount || 0,
+                maxLoad: 3,
+                avatarUrl: m.avatarUrl || undefined,
+                facilityId: m.facilityId,
+            };
+        });
 
-        const mentees: MenteeOption[] = menteesList.map((me) => ({
-            id: String(me.id),
-            name: me.name || me.email,
-            initials: getInitials(me.name),
-            specialty: me.highestQualification || "Clinical Mentee",
-            facility: facilityMap.get(Number(me.facilityId)) || me.facility || "Facility unavailable",
-            facilityId: me.facilityId,
-        }));
+        const mentees: MenteeOption[] = menteesList.map((me) => {
+            const areaId = me.thematicAreaId;
+            const resolvedArea =
+                (areaId !== undefined ? thematicAreaById.get(String(areaId))?.name : undefined) ||
+                me.thematicArea;
+            return {
+                id: String(me.id),
+                name: me.name || me.email,
+                initials: getInitials(me.name),
+                specialty: me.highestQualification || "Clinical Mentee",
+                thematicAreaId: areaId,
+                thematicArea: resolvedArea,
+                facility: facilityMap.get(Number(me.facilityId)) || me.facility || "Facility unavailable",
+                facilityId: me.facilityId,
+            };
+        });
 
         // Use real accredited thematic areas from the database
         const activeThematicAreas = thematicAreasList;
@@ -216,6 +234,51 @@ export async function getAssignmentFormOptions(): Promise<AssignmentFormOptions>
         console.error("Failed to fetch assignment form options from backend:", err);
         throw err;
     }
+}
+
+/**
+ * POST /api/v1/assignments/matching
+ * Queries backend mentor match suggestions for a facility, cycle, and thematic area.
+ */
+export async function findMentorMatches(criteria: {
+    cycleId: number | string;
+    facilityId: number | string;
+    menteeId?: number | string;
+    thematicAreaId?: number | string;
+}): Promise<MentorMatchSuggestion[]> {
+    const cycleIdNum = parsePositiveInt(criteria.cycleId);
+    const facilityIdNum = parsePositiveInt(criteria.facilityId);
+    const menteeIdNum = parsePositiveInt(criteria.menteeId);
+    const thematicAreaIdNum = parsePositiveInt(criteria.thematicAreaId);
+
+    if (!cycleIdNum || !facilityIdNum) return [];
+
+    const body: Record<string, number> = {
+        cycle_id: cycleIdNum,
+        facility_id: facilityIdNum,
+    };
+    if (menteeIdNum) body.mentee_id = menteeIdNum;
+    if (thematicAreaIdNum) body.thematic_area_id = thematicAreaIdNum;
+
+    const response = await apiClient.post<unknown>(ENDPOINTS.ASSIGNMENTS.MATCHING, body);
+    const rawMatches = getApiList(response, ["matches", "items", "results"]);
+    return rawMatches
+        .map((m) => ({
+            mentorId: String(m.mentor_id ?? m.mentorId ?? ""),
+            mentorName: String(m.mentor_name ?? m.mentorName ?? ""),
+            facilityId: typeof m.facility_id === "number" ? m.facility_id : undefined,
+            cycleId: typeof m.cycle_id === "number" ? m.cycle_id : undefined,
+            thematicAreaId:
+                m.thematic_area_id === null
+                    ? null
+                    : typeof m.thematic_area_id === "number"
+                      ? m.thematic_area_id
+                      : undefined,
+            compatibilityScore:
+                typeof m.compatibility_score === "number" ? m.compatibility_score : null,
+            reason: typeof m.reason === "string" ? m.reason : undefined,
+        }))
+        .filter((m) => m.mentorId !== "");
 }
 
 /**

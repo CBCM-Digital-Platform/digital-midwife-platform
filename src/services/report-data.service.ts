@@ -1,6 +1,6 @@
 import { apiClient } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
-import type { ReportsData, CohortRecord, DomainBreakdown, MonthlyTrend } from "@/types/report";
+import type { ReportsData, CohortRecord, DomainBreakdown } from "@/types/report";
 
 /**
  * Builds the standard reports view from backend API data.
@@ -68,11 +68,6 @@ export async function getReportsData(): Promise<ReportsData> {
             : Array.isArray(areasRes)
             ? areasRes
             : []);
-        const _areasListLegacy = Array.isArray(areasRes?.data)
-            ? areasRes.data
-            : Array.isArray(areasRes)
-            ? areasRes
-            : [];
 
         const assessmentsList = Array.isArray(assessmentsRes?.data)
             ? assessmentsRes.data

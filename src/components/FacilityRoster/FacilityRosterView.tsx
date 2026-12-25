@@ -7,6 +7,7 @@ import type { MyMentee } from "@/types/my-mentee";
 import { LEVEL_LABEL, formatSessionDate } from "@/components/MyMentees/MenteeParts";
 import { MenteesTable } from "@/components/MyMentees/MenteesTable";
 import { MenteesPagination } from "@/components/MyMentees/MenteesPagination";
+import { PageHeader } from "@/components/common/PageHeader";
 import { FacilityDropdown } from "./FacilityDropdown";
 import { RosterCards } from "./RosterCards";
 
@@ -112,22 +113,20 @@ export function FacilityRosterView({
 
     return (
         <div className="mx-auto max-w-7xl space-y-6">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                    <h1 className="text-3xl font-bold tracking-tight text-gray-900">Mentee Roster</h1>
-                    <p className="mt-1 text-sm text-gray-600">
-                        Manage and track progress for your assigned clinical mentees.
-                    </p>
-                </div>
-                <button
-                    type="button"
-                    onClick={() => downloadList(filtered)}
-                    className="flex shrink-0 items-center gap-2 rounded-lg border border-[#194611] bg-white px-4 py-2.5 text-sm font-semibold text-[#194611] hover:bg-green-50"
-                >
-                    <Download className="h-4 w-4" />
-                    Export List
-                </button>
-            </div>
+            <PageHeader
+                title="Mentee Roster"
+                description="Manage and track progress for your assigned clinical mentees."
+                actions={
+                    <button
+                        type="button"
+                        onClick={() => downloadList(filtered)}
+                        className="flex shrink-0 items-center gap-2 rounded-lg border border-[#194611] bg-white px-4 py-2.5 text-sm font-semibold text-[#194611] hover:bg-green-50"
+                    >
+                        <Download className="h-4 w-4" />
+                        Export List
+                    </button>
+                }
+            />
 
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white p-4 shadow-xs">
                 <div className="flex flex-wrap items-center gap-3">
