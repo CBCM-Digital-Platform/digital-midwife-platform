@@ -76,7 +76,7 @@ export function ThematicAreaDetailDialog({
           <div className="p-3 rounded-lg border border-gray-100 bg-white col-span-2 sm:col-span-1">
             <div className="flex items-center gap-1.5 text-gray-500 font-medium">
               <Calendar className="h-3.5 w-3.5 text-gray-400" />
-              Thematic Area ID
+              Created
             </div>
             <div className="text-xs font-semibold text-gray-900 mt-1 truncate">
               {thematicArea.createdAt
@@ -84,7 +84,7 @@ export function ThematicAreaDetailDialog({
                     year: "numeric",
                     month: "short",
                   })
-                : `#${thematicArea.id}`}
+                : "—"}
             </div>
           </div>
         </div>

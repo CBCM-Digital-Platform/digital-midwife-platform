@@ -511,6 +511,9 @@ function normalizeExamEntries(rawPayload: unknown): ExamSummary[] {
         ? asBoolean(s.isAuthorized ?? s.is_authorized)
         : base.isAuthorized;
     const setId = parsePositiveInt(s.id ?? s.questionSetId ?? s.question_set_id);
+    if (!setId && qsCount <= 0) {
+      continue;
+    }
     const durationMin = asNumber(s.durationMinutes ?? s.duration_minutes) ?? base.durationMinutes ?? null;
 
     const existing = byStage.get(stageVal);
@@ -885,7 +888,13 @@ export async function importExamFromCsv(input: ImportExamCsvInput): Promise<Impo
   const qSetRec = asRecord(rec.questionSet ?? rec.question_set);
   const importSummary = asRecord(rec.importSummary);
 
-  const summary = normalizeExamSummary(Object.keys(examRec).length > 0 ? examRec : data);
+  const summarySource = Object.keys(examRec).length > 0
+    ? examRec
+    : {
+        ...rec,
+        id: rec.examId ?? rec.exam_id ?? rec.id,
+      };
+  const summary = normalizeExamSummary(summarySource);
   if (!summary) {
     throw new Error("Failed to parse imported examination response.");
   }

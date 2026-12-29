@@ -242,6 +242,7 @@ export function AddUserDialog({ role, facilityId, facilityName, onUserCreated, t
     register,
     handleSubmit,
     reset,
+    setError,
     setValue,
     getValues,
     watch,
@@ -256,7 +257,6 @@ export function AddUserDialog({ role, facilityId, facilityName, onUserCreated, t
       highest_qualification: "",
       thematic_area: "",
       primary_facility: defaultFacilityName,
-      username: "",
       password: "",
       force_password_change: true,
     },
@@ -274,19 +274,9 @@ export function AddUserDialog({ role, facilityId, facilityName, onUserCreated, t
     if (open) {
       const initialPassword = generateSecurePassword();
       setValue("password", initialPassword, { shouldValidate: true });
-      const currentFirst = getValues("first_name");
-      const currentLast = getValues("last_name");
-      if (currentFirst || currentLast) {
-        setValue("username", generateUsername(currentFirst || "", currentLast || "", role), {
-          shouldValidate: true,
-        });
-      }
     }
-  }, [open, role, setValue, getValues]);
+  }, [open, setValue]);
 
-  // Auto-generate username from first_name and last_name
-  const watchedFirstName = watch("first_name");
-  const watchedLastName = watch("last_name");
   const watchedHighestQualification = watch("highest_qualification");
   const watchedThematicArea = watch("thematic_area");
   const [dynamicThematicAreas, setDynamicThematicAreas] = useState<string[]>(() => {
@@ -310,17 +300,6 @@ export function AddUserDialog({ role, facilityId, facilityName, onUserCreated, t
     register("highest_qualification");
     register("thematic_area");
   }, [register]);
-  useEffect(() => {
-    if (watchedFirstName || watchedLastName) {
-      setValue(
-        "username",
-        generateUsername(watchedFirstName || "", watchedLastName || "", role),
-        { shouldValidate: true }
-      );
-    } else {
-      setValue("username", "");
-    }
-  }, [watchedFirstName, watchedLastName, role, setValue]);
 
   // Auto-dismiss toast
   useEffect(() => {
@@ -453,13 +432,35 @@ export function AddUserDialog({ role, facilityId, facilityName, onUserCreated, t
       );
       router.refresh();
     } catch (err: any) {
-      console.error("Failed to register user:", err);
-      const message =
+      const rawMessage = String(
         err?.message ||
-        err?.data?.message ||
-        err?.data?.error?.message ||
-        "Failed to register clinician. Please verify details and try again.";
-      setSubmitError(message);
+          err?.data?.message ||
+          err?.data?.error?.message ||
+          ""
+      ).trim();
+      const lowerMsg = rawMessage.toLowerCase();
+      const isEmailConflict =
+        err?.status === 409 ||
+        (lowerMsg.includes("email") &&
+          (lowerMsg.includes("already exists") ||
+            lowerMsg.includes("already registered") ||
+            lowerMsg.includes("taken") ||
+            lowerMsg.includes("duplicate")));
+
+      if (isEmailConflict) {
+        const friendlyEmailMsg =
+          "An account with this email already exists. Please use a different email address.";
+        setError("email", {
+          type: "server",
+          message: friendlyEmailMsg,
+        });
+        setSubmitError(friendlyEmailMsg);
+      } else {
+        setSubmitError(
+          rawMessage ||
+            "Failed to register clinician. Please verify details and try again."
+        );
+      }
     }
   };
 
@@ -633,21 +634,7 @@ export function AddUserDialog({ role, facilityId, facilityName, onUserCreated, t
                 <span>Account Creation & Credentials</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {/* Username (Disabled / Read-only) */}
-                <div>
-                  <Label className="block text-xs font-semibold text-gray-700 mb-1">
-                    Generated Username
-                  </Label>
-                  <Input
-                    {...register("username")}
-                    readOnly
-                    disabled
-                    className="w-full bg-gray-100 text-gray-700 font-mono text-xs cursor-not-allowed"
-                  />
-                  <p className="text-[11px] text-gray-400 mt-1">Auto-derived from name</p>
-                </div>
-
+              <div>
                 {/* Password with Regenerate & Copy */}
                 <div>
                   <Label className="block text-xs font-semibold text-gray-700 mb-1">

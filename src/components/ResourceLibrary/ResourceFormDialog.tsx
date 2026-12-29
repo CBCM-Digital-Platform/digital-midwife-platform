@@ -17,19 +17,23 @@ import {
   createResource,
   updateResource,
   detectBackendResourceType,
+  getUploadChoiceErrorMessage,
   isAllowedResourceFile,
+  isFileValidForUploadChoice,
+  RESOURCE_ACCEPT_BY_CHOICE,
   RESOURCE_ALLOWED_ERROR_MESSAGE,
   RESOURCE_FILE_ACCEPT_STANDARD,
-  RESOURCE_FILE_ACCEPT_TRAINING,
+  type UploadResourceChoice,
 } from "@/services/resources.service";
-import { getModules, getModuleContents } from "@/services/learning.service";
+import { UploadTypeSelector } from "@/components/LearningModules/UploadTypeSelector";
+import { getModules } from "@/services/learning.service";
 import { getThematicAreas } from "@/services/thematic-areas.service";
 import type { ThematicArea } from "@/types/thematic-area";
 import {
   createPracticalChecklist,
   uploadChecklistReferenceFile,
 } from "@/services/practical-checklists.service";
-import type { LearningModule, ModuleContent } from "@/types/learning";
+import type { LearningModule } from "@/types/learning";
 import type {
   AdminResource,
   AdminResourceType,
@@ -65,7 +69,6 @@ export type WizardMaterialCategory =
 export interface ChecklistRowItem {
   id: string;
   item_text: string;
-  weight: number;
   is_critical: boolean;
 }
 
@@ -78,43 +81,13 @@ interface ResourceFormDialogProps {
   onSuccess: (resource: AdminResource) => void;
 }
 
-const DEFAULT_OSCE_PRESETS: ChecklistRowItem[] = [
-  {
-    id: "preset-1",
-    item_text:
-      "Verifies patient identity, reviews clinical history, and explains the procedure to obtain verbal/written informed consent.",
-    weight: 10,
+function createEmptyChecklistRow(): ChecklistRowItem {
+  return {
+    id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    item_text: "",
     is_critical: false,
-  },
-  {
-    id: "preset-2",
-    item_text:
-      "Performs hand hygiene according to WHO protocol and dons sterile gloves and appropriate personal protective equipment (PPE).",
-    weight: 15,
-    is_critical: true,
-  },
-  {
-    id: "preset-3",
-    item_text:
-      "Prepares all required sterile instruments, uterotonics, and resuscitation equipment in advance of the clinical intervention.",
-    weight: 15,
-    is_critical: true,
-  },
-  {
-    id: "preset-4",
-    item_text:
-      "Executes the standardized clinical intervention according to national guidelines while actively communicating with the patient.",
-    weight: 40,
-    is_critical: true,
-  },
-  {
-    id: "preset-5",
-    item_text:
-      "Safely disposes of sharps and biohazardous waste, cleans instruments, washes hands, and documents findings in the patient chart.",
-    weight: 20,
-    is_critical: false,
-  },
-];
+  };
+}
 
 function getDefaultResourceTitle(cat: WizardMaterialCategory, scopeTitle?: string): string {
   const isAreaOnly = cat === "PARTICIPANT_MANUAL" || cat === "FACILITATOR_GUIDE";
@@ -165,19 +138,17 @@ export function ResourceFormDialog({
   const [materialCategory, setMaterialCategory] =
     useState<WizardMaterialCategory>("PARTICIPANT_MANUAL");
 
-  // Thematic Areas, Modules & Topics under the Module
+  // Thematic Areas & Modules
   const [availableThematicAreas, setAvailableThematicAreas] = useState<ThematicArea[]>([]);
   const [selectedThematicAreaId, setSelectedThematicAreaId] = useState<string>("");
   const [availableModules, setAvailableModules] = useState<LearningModule[]>([]);
   const [selectedModuleId, setSelectedModuleId] = useState<string>("");
-  const [moduleTopics, setModuleTopics] = useState<ModuleContent[]>([]);
-  const [selectedTopicId, setSelectedTopicId] = useState<string>("");
-  const [customTopicName, setCustomTopicName] = useState<string>("");
 
   // Practical Assessment Fields
   const [procedureName, setProcedureName] = useState("");
-  const [practicalBenchmark, setPracticalBenchmark] = useState("Level 3 (Competent Benchmark)");
-  const [checklistItems, setChecklistItems] = useState<ChecklistRowItem[]>(DEFAULT_OSCE_PRESETS);
+  const [checklistItems, setChecklistItems] = useState<ChecklistRowItem[]>(() => [
+    createEmptyChecklistRow(),
+  ]);
 
   // General Metadata Fields
   const [title, setTitle] = useState("");
@@ -187,7 +158,7 @@ export function ResourceFormDialog({
   const [isRequired, setIsRequired] = useState(true);
 
   // Upload Fields for Page 2
-  const [trainingUploadMethod, setTrainingUploadMethod] = useState<"file" | "link">("file");
+  const [uploadChoice, setUploadChoice] = useState<UploadResourceChoice>("pdf");
   const [externalUrl, setExternalUrl] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [existingFileName, setExistingFileName] = useState<string | null>(null);
@@ -220,37 +191,6 @@ export function ResourceFormDialog({
       })
       .catch(() => {});
   }, []);
-
-  // When selectedModuleId changes, fetch module topics / resources
-  useEffect(() => {
-    if (!selectedModuleId) {
-      setModuleTopics([]);
-      setSelectedTopicId("");
-      return;
-    }
-    getModuleContents(selectedModuleId)
-      .then((contents) => {
-        if (Array.isArray(contents)) {
-          const trainingTopics = contents.filter((item) => {
-            const cat = String(item.category || "").toUpperCase();
-            const title = String(item.title || "").toLowerCase();
-            return (
-              cat !== "PARTICIPANT_MANUAL" &&
-              cat !== "FACILITATOR_GUIDE" &&
-              cat !== "EXAMINATION" &&
-              cat !== "ANSWER_KEY" &&
-              cat !== "PRACTICAL_ASSESSMENT" &&
-              !title.includes("participant manual") &&
-              !title.includes("facilitator guide") &&
-              !title.includes("practical assessment") &&
-              !title.includes("osce")
-            );
-          });
-          setModuleTopics(trainingTopics);
-        }
-      })
-      .catch(() => setModuleTopics([]));
-  }, [selectedModuleId]);
 
   const resolveScopeTitle = (
     cat: WizardMaterialCategory,
@@ -296,12 +236,21 @@ export function ResourceFormDialog({
             : "PARTICIPANT_MANUAL";
         setMaterialCategory(cat);
 
+        const hasExternalLink =
+          Boolean(resource.url) &&
+          /^https?:\/\//i.test(resource.url || "") &&
+          !String(resource.url).includes("/api/v1/");
+        const initialChoice: UploadResourceChoice = hasExternalLink
+          ? "link"
+          : resource.type === "presentation"
+            ? "presentation"
+            : resource.type === "video"
+              ? "video"
+              : resource.type === "audio"
+                ? "audio"
+                : "pdf";
+        setUploadChoice(initialChoice);
         setExternalUrl(resource.url || "");
-        setTrainingUploadMethod(
-          resource.url && /^https?:\/\//i.test(resource.url) && !resource.url.includes("/api/v1/")
-            ? "link"
-            : "file"
-        );
         setExistingFileName(
           resource.fileName || (resource.fileId ? `Attached File (ID: ${resource.fileId})` : null)
         );
@@ -317,16 +266,14 @@ export function ResourceFormDialog({
         setTitle("");
         setDescription("");
         setResourceType(initialCat === "POWERPOINT_PRESENTATION" ? "presentation" : "document");
-        setSelectedTopicId("");
-        setCustomTopicName("");
         setProcedureName("");
         setMaterialCategory(initialCat);
         setIsRequired(initialCat !== "FACILITATOR_GUIDE");
-        setTrainingUploadMethod("file");
+        setUploadChoice(initialCat === "POWERPOINT_PRESENTATION" ? "presentation" : "pdf");
         setExternalUrl("");
         setExistingFileName(null);
         setSelectedFile(null);
-        setChecklistItems(DEFAULT_OSCE_PRESETS);
+        setChecklistItems([createEmptyChecklistRow()]);
         setAddedResourcesCount(0);
       }
     }
@@ -349,30 +296,22 @@ export function ResourceFormDialog({
 
     if (newCat === "POWERPOINT_PRESENTATION") {
       setResourceType("presentation");
+      setUploadChoice("presentation");
       setIsRequired(true);
     } else if (newCat === "FACILITATOR_GUIDE") {
       setResourceType("document");
+      setUploadChoice("pdf");
       setIsRequired(false);
     } else if (newCat === "PRACTICAL_ASSESSMENT") {
       setResourceType("document");
+      setUploadChoice("pdf");
       setIsRequired(true);
     } else {
       setResourceType("document");
+      setUploadChoice("pdf");
       setIsRequired(true);
     }
-  };
-
-  // Handle Topic Selection under the Module
-  const handleTopicChange = (topicVal: string) => {
-    setSelectedTopicId(topicVal);
-    if (topicVal && topicVal !== "__custom__") {
-      const foundTopic = moduleTopics.find((t) => String(t.id) === topicVal || t.title === topicVal);
-      const chosenTitle = foundTopic ? foundTopic.title : topicVal;
-      setProcedureName(chosenTitle);
-      setTitle(`${chosenTitle} - OSCE Practical Checklist`);
-    } else if (topicVal === "__custom__") {
-      setProcedureName(customTopicName);
-    }
+    setSelectedFile(null);
   };
 
   // Validate Page 1
@@ -396,11 +335,8 @@ export function ResourceFormDialog({
       errs.moduleId = "Please select an associated learning module.";
     }
 
-    if (materialCategory === "PRACTICAL_ASSESSMENT") {
-      const effProcedure = selectedTopicId === "__custom__" ? customTopicName : procedureName;
-      if (!effProcedure.trim()) {
-        errs.procedure = "Please select or specify the clinical topic/procedure under this module.";
-      }
+    if (materialCategory === "PRACTICAL_ASSESSMENT" && !procedureName.trim()) {
+      errs.procedure = "Clinical procedure / practical skill is required.";
     }
 
     setErrors(errs);
@@ -426,7 +362,7 @@ export function ResourceFormDialog({
           errs.checklist = "All checklist steps must have a task description.";
         }
       }
-    } else if (materialCategory === "POWERPOINT_PRESENTATION" && trainingUploadMethod === "link") {
+    } else if (uploadChoice === "link") {
       const trimmedUrl = externalUrl.trim();
       if (!trimmedUrl) {
         errs.fileOrUrl = "Please enter a valid video or external training URL (e.g., YouTube link).";
@@ -435,7 +371,7 @@ export function ResourceFormDialog({
       }
     } else {
       if (!isEditing && !selectedFile) {
-        errs.fileOrUrl = "Please select or upload a document file for this resource.";
+        errs.fileOrUrl = `Please select or upload a ${uploadChoice === "pdf" ? "PDF" : uploadChoice} file for this resource.`;
       }
     }
 
@@ -445,16 +381,22 @@ export function ResourceFormDialog({
 
   // OSCE Row Handlers
   const handleAddChecklistRow = () => {
+    const nextId = `step-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setChecklistItems((prev) => [
       ...prev,
       {
-        id: `step-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+        id: nextId,
         item_text: "",
-        weight: 10,
         is_critical: false,
       },
     ]);
     setErrors((prev) => ({ ...prev, checklist: undefined }));
+    window.requestAnimationFrame(() => {
+      const rowEl = document.querySelector(`[data-checklist-step-id="${nextId}"]`);
+      rowEl?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      const textarea = rowEl?.querySelector("textarea") as HTMLTextAreaElement | null;
+      textarea?.focus();
+    });
   };
 
   const handleRemoveChecklistRow = (id: string) => {
@@ -472,22 +414,32 @@ export function ResourceFormDialog({
     );
   };
 
-  const handleLoadPresets = () => {
-    setChecklistItems(DEFAULT_OSCE_PRESETS);
-  };
-
   // File Handlers
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      if (!isAllowedResourceFile(file)) {
-        e.target.value = "";
-        setSelectedFile(null);
-        setErrors((prev) => ({
-          ...prev,
-          fileOrUrl: RESOURCE_ALLOWED_ERROR_MESSAGE,
-        }));
-        return;
+      if (materialCategory === "PRACTICAL_ASSESSMENT") {
+        if (!isAllowedResourceFile(file)) {
+          e.target.value = "";
+          setSelectedFile(null);
+          setErrors((prev) => ({
+            ...prev,
+            fileOrUrl: RESOURCE_ALLOWED_ERROR_MESSAGE,
+          }));
+          return;
+        }
+      } else {
+        const activeChoice: Exclude<UploadResourceChoice, "link"> =
+          uploadChoice === "link" ? "video" : uploadChoice;
+        if (!isFileValidForUploadChoice(file, activeChoice)) {
+          e.target.value = "";
+          setSelectedFile(null);
+          setErrors((prev) => ({
+            ...prev,
+            fileOrUrl: getUploadChoiceErrorMessage(activeChoice),
+          }));
+          return;
+        }
       }
       setSelectedFile(file);
       setExistingFileName(null);
@@ -507,34 +459,50 @@ export function ResourceFormDialog({
     setIsDragOver(false);
   }, []);
 
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
+  const handleDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDragOver(false);
 
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const file = e.dataTransfer.files[0];
-      if (!isAllowedResourceFile(file)) {
-        setSelectedFile(null);
-        setErrors((prev) => ({
-          ...prev,
-          fileOrUrl: RESOURCE_ALLOWED_ERROR_MESSAGE,
-        }));
-        return;
+      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        const file = e.dataTransfer.files[0];
+        if (materialCategory === "PRACTICAL_ASSESSMENT") {
+          if (!isAllowedResourceFile(file)) {
+            setSelectedFile(null);
+            setErrors((prev) => ({
+              ...prev,
+              fileOrUrl: RESOURCE_ALLOWED_ERROR_MESSAGE,
+            }));
+            return;
+          }
+        } else {
+          const activeChoice: Exclude<UploadResourceChoice, "link"> =
+            uploadChoice === "link" ? "video" : uploadChoice;
+          if (!isFileValidForUploadChoice(file, activeChoice)) {
+            setSelectedFile(null);
+            setErrors((prev) => ({
+              ...prev,
+              fileOrUrl: getUploadChoiceErrorMessage(activeChoice),
+            }));
+            return;
+          }
+        }
+        setSelectedFile(file);
+        setExistingFileName(null);
+        setErrors((prev) => ({ ...prev, fileOrUrl: undefined }));
       }
-      setSelectedFile(file);
-      setExistingFileName(null);
-      setErrors((prev) => ({ ...prev, fileOrUrl: undefined }));
-    }
-  }, []);
+    },
+    [materialCategory, uploadChoice]
+  );
 
   const getAcceptedExtensions = (): string => {
-    switch (materialCategory) {
-      case "POWERPOINT_PRESENTATION":
-        return RESOURCE_FILE_ACCEPT_TRAINING;
-      default:
-        return RESOURCE_FILE_ACCEPT_STANDARD;
+    if (materialCategory === "PRACTICAL_ASSESSMENT") {
+      return RESOURCE_FILE_ACCEPT_STANDARD;
     }
+    const activeChoice: Exclude<UploadResourceChoice, "link"> =
+      uploadChoice === "link" ? "video" : uploadChoice;
+    return RESOURCE_ACCEPT_BY_CHOICE[activeChoice];
   };
 
   const resetFormForNextResource = () => {
@@ -544,8 +512,8 @@ export function ResourceFormDialog({
     setSelectedFile(null);
     setExistingFileName(null);
     setExternalUrl("");
-    setTrainingUploadMethod("file");
-    setChecklistItems(DEFAULT_OSCE_PRESETS);
+    setUploadChoice(materialCategory === "POWERPOINT_PRESENTATION" ? "presentation" : "pdf");
+    setChecklistItems([createEmptyChecklistRow()]);
     setErrors({});
     setPage(1);
   };
@@ -568,10 +536,7 @@ export function ResourceFormDialog({
         1;
       const effectiveModuleId =
         !isAreaOnly && selectedModuleId ? Number(selectedModuleId) : undefined;
-      const effectiveProcedure =
-        selectedTopicId === "__custom__"
-          ? customTopicName.trim()
-          : procedureName.trim() || title.trim();
+      const effectiveProcedure = procedureName.trim() || title.trim();
 
       if (materialCategory === "PRACTICAL_ASSESSMENT") {
         if (!effectiveModuleId) {
@@ -593,7 +558,6 @@ export function ResourceFormDialog({
             item_text: item.item_text.trim(),
             is_required: true,
             is_critical: item.is_critical,
-            weight: item.weight,
           })),
         });
 
@@ -626,8 +590,7 @@ export function ResourceFormDialog({
         }
       } else {
         const targetCategory = materialCategory as LearningMaterialCategory;
-        const isUsingTrainingLink =
-          materialCategory === "POWERPOINT_PRESENTATION" && trainingUploadMethod === "link";
+        const isUsingTrainingLink = uploadChoice === "link";
 
         const resourceFile = isUsingTrainingLink
           ? undefined
@@ -635,9 +598,7 @@ export function ResourceFormDialog({
 
         const detectedBackend = detectBackendResourceType(resourceType, resourceFile);
         const effectiveType: AdminResourceType = isUsingTrainingLink
-          ? /youtube\.com|youtu\.be|vimeo\.com/i.test(externalUrl.trim())
-            ? "video"
-            : "link"
+          ? "video"
           : detectedBackend === "pdf"
             ? "document"
             : detectedBackend;
@@ -645,7 +606,6 @@ export function ResourceFormDialog({
         if (isEditing && resource) {
           const updated = await updateResource(resource.id, {
             title: title.trim(),
-            description: description.trim() || undefined,
             type: effectiveType,
             url: isUsingTrainingLink ? externalUrl.trim() : undefined,
             file: resourceFile,
@@ -659,7 +619,6 @@ export function ResourceFormDialog({
         } else {
           const created = await createResource({
             title: title.trim(),
-            description: description.trim() || undefined,
             type: effectiveType,
             url: isUsingTrainingLink ? externalUrl.trim() : undefined,
             file: resourceFile,
@@ -690,7 +649,6 @@ export function ResourceFormDialog({
     await saveResourceSubmission(true);
   };
 
-  const totalPoints = checklistItems.reduce((acc, i) => acc + (Number(i.weight) || 0), 0);
   const totalCritical = checklistItems.filter((i) => i.is_critical).length;
 
   return (
@@ -766,7 +724,7 @@ export function ResourceFormDialog({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <Label className="text-xs font-bold text-gray-900 uppercase tracking-wider block">
-                  Resource Category <span className="text-red-500">*</span>
+                  Category <span className="text-red-500">*</span>
                 </Label>
                 <span className="text-[11px] text-gray-500">
                   Thematic Area Level vs Module Level
@@ -850,7 +808,7 @@ export function ResourceFormDialog({
             {/* ASSOCIATED THEMATIC AREA SELECTOR (REQUIRED FOR ALL CATEGORIES) */}
             <div className="space-y-1.5 pt-1">
               <Label htmlFor="res-thematic-area" className="text-xs font-semibold text-gray-700">
-                Associated Thematic Area <span className="text-red-500">*</span>
+                Thematic Area <span className="text-red-500">*</span>
               </Label>
               <select
                 id="res-thematic-area"
@@ -918,7 +876,7 @@ export function ResourceFormDialog({
             ) : (
               <div className="space-y-1.5 pt-1">
                 <Label htmlFor="res-module" className="text-xs font-semibold text-gray-700">
-                  Associated Learning Module <span className="text-red-500">*</span>
+                  Module <span className="text-red-500">*</span>
                 </Label>
                 <select
                   id="res-module"
@@ -966,91 +924,36 @@ export function ResourceFormDialog({
             {/* DYNAMIC FIELDS CONDITIONALLY RENDERED */}
             <div className="pt-2 border-t border-gray-100 space-y-4">
 
-              {/* CASE 3: PRACTICAL ASSESSMENT (LINKED TO SPECIFIC TOPIC/RESOURCE UNDER MODULE) */}
+              {/* CASE 3: PRACTICAL ASSESSMENT PROCEDURE */}
               {materialCategory === "PRACTICAL_ASSESSMENT" && (
-                <div className="p-4 rounded-xl bg-rose-50/70 border border-rose-200 space-y-3.5">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-rose-900 text-xs font-bold">
-                      <ClipboardCheck className="w-4 h-4 text-rose-700" />
-                      <span>Topic / Resource Practical Skill Scope</span>
-                    </div>
-                    <Badge className="bg-rose-600 text-white text-[9px]">Assessment Checklist</Badge>
-                  </div>
-
-                  {/* Topic / Resource under the Module */}
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-bold text-gray-800">
-                      Evaluate Topic / Resource under this Module <span className="text-red-500">*</span>
-                    </Label>
-                    <select
-                      value={selectedTopicId}
-                      onChange={(e) => handleTopicChange(e.target.value)}
-                      className="h-9 w-full rounded-md border border-gray-200 bg-white px-3 text-xs"
-                    >
-                      <option value="">Select topic/resource under this module...</option>
-                      {moduleTopics.map((topic) => (
-                        <option key={topic.id} value={topic.title}>
-                          Topic: {topic.title}
-                        </option>
-                      ))}
-                      <option value="__custom__">+ Custom Clinical Topic / Procedure...</option>
-                    </select>
-                    <p className="text-[10px] text-gray-500">
-                      Links this practical checklist to the specific topic or skill taught in this module.
-                    </p>
-                  </div>
-
-                  {/* Custom Procedure Input if selected or no existing topic picked */}
-                  {(selectedTopicId === "__custom__" || moduleTopics.length === 0) && (
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-bold text-gray-800">
-                        Clinical Procedure / Practical Skill Name <span className="text-red-500">*</span>
-                      </Label>
-                      <Input
-                        type="text"
-                        placeholder="e.g., Active Management of Third Stage of Labor (AMTSL)"
-                        value={selectedTopicId === "__custom__" ? customTopicName : procedureName}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (selectedTopicId === "__custom__") setCustomTopicName(val);
-                          setProcedureName(val);
-                          if (errors.procedure) setErrors((prev) => ({ ...prev, procedure: undefined }));
-                        }}
-                        className="h-9 text-xs bg-white"
-                      />
-                      {errors.procedure && (
-                        <p className="text-[11px] font-medium text-red-600">{errors.procedure}</p>
-                      )}
-                    </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-bold text-gray-800">
+                    Procedure <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    type="text"
+                    placeholder="e.g., Active Management of Third Stage of Labor (AMTSL)"
+                    value={procedureName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setProcedureName(val);
+                      if (!isTitleCustomized && val.trim()) {
+                        setTitle(`${val.trim()} - OSCE Practical Checklist`);
+                      }
+                      if (errors.procedure) setErrors((prev) => ({ ...prev, procedure: undefined }));
+                    }}
+                    className="h-9 text-xs bg-white"
+                  />
+                  {errors.procedure && (
+                    <p className="text-[11px] font-medium text-red-600">{errors.procedure}</p>
                   )}
-
-                  {/* Benchmark Level */}
-                  <div className="space-y-1">
-                    <Label className="text-xs font-bold text-gray-800">
-                      Target Competency Benchmark
-                    </Label>
-                    <select
-                      value={practicalBenchmark}
-                      onChange={(e) => setPracticalBenchmark(e.target.value)}
-                      className="h-9 w-full rounded-md border border-gray-200 bg-white px-3 text-xs"
-                    >
-                      <option value="Level 1 (Novice)">Level 1 (Novice)</option>
-                      <option value="Level 2 (Advanced Beginner)">Level 2 (Advanced Beginner)</option>
-                      <option value="Level 3 (Competent Benchmark)">Level 3 (Competent — National Benchmark)</option>
-                      <option value="Level 4 (Proficient)">Level 4 (Proficient)</option>
-                      <option value="Level 5 (Master / Expert)">Level 5 (Master / Expert)</option>
-                    </select>
-                  </div>
                 </div>
               )}
 
               {/* Title Input */}
               <div className="space-y-1.5">
                 <Label htmlFor="res-title" className="text-xs font-semibold text-gray-700">
-                  {materialCategory === "PRACTICAL_ASSESSMENT"
-                    ? "Checklist Title"
-                    : "Resource Title"}{" "}
-                  <span className="text-red-500">*</span>
+                  Title <span className="text-red-500">*</span>
                 </Label>
                 <Input
                   id="res-title"
@@ -1072,20 +975,22 @@ export function ResourceFormDialog({
                 )}
               </div>
 
-              {/* Description Input */}
-              <div className="space-y-1.5">
-                <Label htmlFor="res-desc" className="text-xs font-semibold text-gray-700">
-                  Instructions / Guidance (Optional)
-                </Label>
-                <Textarea
-                  id="res-desc"
-                  rows={2}
-                  placeholder="Instructions for preceptors and mentees..."
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  className="text-xs bg-white border-gray-200 focus-visible:ring-[#194611]"
-                />
-              </div>
+              {/* Description Input (only supported on Practical Checklists) */}
+              {materialCategory === "PRACTICAL_ASSESSMENT" && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="res-desc" className="text-xs font-semibold text-gray-700">
+                    Description (Optional)
+                  </Label>
+                  <Textarea
+                    id="res-desc"
+                    rows={2}
+                    placeholder="Clinical instructions for preceptors conducting this observation session..."
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    className="text-xs bg-white border-gray-200 focus-visible:ring-[#194611]"
+                  />
+                </div>
+              )}
 
               {/* Required Completion Checkbox */}
               {materialCategory !== "PRACTICAL_ASSESSMENT" && (
@@ -1162,51 +1067,22 @@ export function ResourceFormDialog({
             {/* VIEW 1: OSCE PRACTICAL CHECKLIST BUILDER */}
             {materialCategory === "PRACTICAL_ASSESSMENT" ? (
               <div className="space-y-4">
-                {/* Header with Procedure & Presets */}
-                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div>
-                    <p className="text-xs font-bold text-rose-950">
-                      Topic: {selectedTopicId === "__custom__" ? customTopicName : procedureName}
-                    </p>
-                    <p className="text-[11px] text-rose-800">
-                      Benchmark: {practicalBenchmark}
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleLoadPresets}
-                    className="bg-white border-rose-300 text-rose-900 hover:bg-rose-100 text-xs h-7"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 mr-1 text-rose-600" />
-                    Load Standard Midwifery Steps
-                  </Button>
+                {/* Header with Procedure */}
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200">
+                  <p className="text-xs font-bold text-rose-950">
+                    Procedure: {procedureName}
+                  </p>
                 </div>
 
                 {/* Summary Metrics */}
-                <div className="space-y-2">
-                  <div className="grid grid-cols-3 gap-2 p-2.5 bg-gray-50 rounded-lg border text-center text-xs">
-                    <div>
-                      <span className="text-[10px] text-gray-500">Steps:</span>{" "}
-                      <strong>{checklistItems.length}</strong>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-gray-500">Total Points:</span>{" "}
-                      <strong className="text-emerald-800">{totalPoints} pts</strong>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-gray-500">Critical:</span>{" "}
-                      <strong className="text-amber-800">{totalCritical}</strong>
-                    </div>
+                <div className="grid grid-cols-2 gap-2 p-2.5 bg-gray-50 rounded-lg border text-center text-xs">
+                  <div>
+                    <span className="text-[10px] text-gray-500">Steps:</span>{" "}
+                    <strong>{checklistItems.length}</strong>
                   </div>
-                  <div className="flex justify-end">
-                    <Badge
-                      variant="outline"
-                      className="bg-white text-[10px] font-semibold text-[#194611] border-emerald-200"
-                    >
-                      Composite Score Breakdown: Theory Weight + Practical Weight = 100%
-                    </Badge>
+                  <div>
+                    <span className="text-[10px] text-gray-500">Critical:</span>{" "}
+                    <strong className="text-amber-800">{totalCritical}</strong>
                   </div>
                 </div>
 
@@ -1215,6 +1091,7 @@ export function ResourceFormDialog({
                   {checklistItems.map((item, index) => (
                     <div
                       key={item.id}
+                      data-checklist-step-id={item.id}
                       className={cn(
                         "p-3 rounded-xl border space-y-2",
                         item.is_critical ? "bg-amber-50/50 border-amber-300" : "bg-white border-gray-200"
@@ -1237,24 +1114,6 @@ export function ResourceFormDialog({
 
                           <div className="flex items-center justify-between gap-3 pt-1">
                             <div className="flex items-center gap-3">
-                              <div className="flex items-center gap-1">
-                                <span className="text-[11px] text-gray-600">Points:</span>
-                                <Input
-                                  type="number"
-                                  min="1"
-                                  max="100"
-                                  value={item.weight}
-                                  onChange={(e) =>
-                                    handleUpdateChecklistItem(
-                                      item.id,
-                                      "weight",
-                                      Number(e.target.value) || 0
-                                    )
-                                  }
-                                  className="h-7 w-16 text-xs text-center bg-white"
-                                />
-                              </div>
-
                               <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
                                 <input
                                   type="checkbox"
@@ -1320,63 +1179,39 @@ export function ResourceFormDialog({
                   </div>
                 )}
 
-                {materialCategory === "POWERPOINT_PRESENTATION" && (
-                  <div className="space-y-2">
-                    <Label className="text-xs font-bold text-gray-800">
-                      Upload Method <span className="text-red-500">*</span>
-                    </Label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTrainingUploadMethod("file");
-                          setErrors((prev) => ({ ...prev, fileOrUrl: undefined }));
-                        }}
-                        className={cn(
-                          "p-3 rounded-xl border-2 text-left transition cursor-pointer flex items-start gap-2.5",
-                          trainingUploadMethod === "file"
-                            ? "border-[#194611] bg-emerald-50/60"
-                            : "border-gray-200 bg-white hover:border-gray-300"
-                        )}
-                      >
-                        <UploadCloud className="w-4 h-4 text-[#194611] shrink-0 mt-0.5" />
-                        <div>
-                          <div className="text-xs font-bold text-gray-900">Upload File</div>
-                          <p className="text-[11px] text-gray-500">
-                            Slides (.ppt/.pptx), PDF, Video (.mp4), or Audio
-                          </p>
-                        </div>
-                      </button>
+                <UploadTypeSelector
+                  value={uploadChoice}
+                  compact
+                  allowedChoices={
+                    materialCategory === "POWERPOINT_PRESENTATION"
+                      ? ["pdf", "presentation", "video", "audio", "link"]
+                      : ["pdf", "presentation"]
+                  }
+                  onChange={(choice) => {
+                    setUploadChoice(choice);
+                    setResourceType(
+                      choice === "pdf"
+                        ? "document"
+                        : choice === "link"
+                          ? "link"
+                          : choice
+                    );
+                    setErrors((prev) => ({ ...prev, fileOrUrl: undefined }));
+                    if (
+                      choice !== "link" &&
+                      selectedFile &&
+                      !isFileValidForUploadChoice(selectedFile, choice)
+                    ) {
+                      setSelectedFile(null);
+                      setExistingFileName(null);
+                    }
+                  }}
+                />
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTrainingUploadMethod("link");
-                          setErrors((prev) => ({ ...prev, fileOrUrl: undefined }));
-                        }}
-                        className={cn(
-                          "p-3 rounded-xl border-2 text-left transition cursor-pointer flex items-start gap-2.5",
-                          trainingUploadMethod === "link"
-                            ? "border-[#194611] bg-emerald-50/60"
-                            : "border-gray-200 bg-white hover:border-gray-300"
-                        )}
-                      >
-                        <ExternalLink className="w-4 h-4 text-purple-700 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="text-xs font-bold text-gray-900">Video / External Link</div>
-                          <p className="text-[11px] text-gray-500">
-                            YouTube, Vimeo, or external clinical training link
-                          </p>
-                        </div>
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {materialCategory === "POWERPOINT_PRESENTATION" && trainingUploadMethod === "link" ? (
+                {uploadChoice === "link" ? (
                   <div className="space-y-2">
                     <Label htmlFor="res-external-url" className="text-xs font-bold text-gray-800">
-                      Training Video / External URL <span className="text-red-500">*</span>
+                      Video URL <span className="text-red-500">*</span>
                     </Label>
                     <div className="relative">
                       <Video className="w-4 h-4 text-gray-400 absolute left-3 top-3" />
@@ -1406,9 +1241,13 @@ export function ResourceFormDialog({
                 <div className="space-y-2">
                   <Label className="text-xs font-bold text-gray-800">
                     Upload{" "}
-                    {materialCategory === "POWERPOINT_PRESENTATION"
-                      ? "Training Materials (Slides, Video, or Audio)"
-                      : "Document"}{" "}
+                    {uploadChoice === "pdf"
+                      ? "PDF Document"
+                      : uploadChoice === "presentation"
+                        ? "Presentation Slides"
+                        : uploadChoice === "video"
+                          ? "Video File"
+                          : "Audio Recording"}{" "}
                     <span className="text-red-500">*</span>
                   </Label>
 
@@ -1438,12 +1277,16 @@ export function ResourceFormDialog({
                       <UploadCloud className="w-8 h-8 text-[#194611]" />
                       <div>
                         <p className="text-xs font-semibold text-gray-900">
-                          Click to browse or drag and drop file here
+                          Click to browse or drag and drop {uploadChoice === "pdf" ? "PDF" : uploadChoice} file here
                         </p>
                         <p className="text-[10px] text-gray-500 mt-0.5">
-                          {materialCategory === "POWERPOINT_PRESENTATION"
-                            ? "PPT, PPTX, PDF, Video, or Audio files"
-                            : "PDF or PowerPoint (.ppt, .pptx) files"}
+                          {uploadChoice === "pdf"
+                            ? "PDF (.pdf) files only"
+                            : uploadChoice === "presentation"
+                              ? "PowerPoint (.ppt, .pptx, .odp) files only"
+                              : uploadChoice === "video"
+                                ? "Video (.mp4, .webm, .mov, .mkv) files"
+                                : "Audio (.mp3, .wav, .m4a, .ogg) files"}
                         </p>
                       </div>
                     </div>

@@ -993,7 +993,7 @@ export function TheoreticalExamsPanel({
                           </CardTitle>
                           <CardDescription className="text-xs text-gray-600 mt-0.5">
                             {exam.isMentorSummary
-                              ? `Thematic Area Exam${exam.cycleId ? ` · Cycle #${exam.cycleId}` : ""} · Questions hidden`
+                              ? "Thematic Area Exam · Questions hidden"
                               : `Thematic Area Exam · ${exam.totalQuestions} questions · ${exam.totalMarks} total marks · v${exam.version} · Questions hidden`}
                           </CardDescription>
                         </div>

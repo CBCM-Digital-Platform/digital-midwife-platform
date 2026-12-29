@@ -65,7 +65,7 @@ export function FacilityAdminDetailDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Facility Administrator Profile"
-      description={`System ID: #${admin.id} • Registered via Central Ministry Portal`}
+      description="Registered via Central Ministry Portal"
       maxWidth="sm:max-w-[520px]"
     >
       <div className="space-y-5">

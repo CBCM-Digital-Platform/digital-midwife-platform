@@ -97,6 +97,134 @@ export interface MenteeCourseFlowContext {
   examsNotice: string | null;
 }
 
+const COURSE_FLOW_CACHE_PREFIX = "cbcm_mentee_course_flow_v1_";
+const MODULE_FLOW_CACHE_PREFIX = "cbcm_mentee_module_flow_v1_";
+const FLOW_CACHE_OWNER_KEY = "cbcm_mentee_flow_owner_v1";
+
+function ensureSessionFlowOwner(menteeId?: number | null): void {
+  if (typeof window === "undefined" || !menteeId) return;
+  try {
+    const nextOwner = String(menteeId);
+    const prevOwner = window.sessionStorage.getItem(FLOW_CACHE_OWNER_KEY);
+    if (prevOwner && prevOwner !== nextOwner) {
+      clearAllMenteeFlowCache();
+    }
+    window.sessionStorage.setItem(FLOW_CACHE_OWNER_KEY, nextOwner);
+  } catch {
+    // Ignore sessionStorage errors
+  }
+}
+
+export function clearAllMenteeFlowCache(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i++) {
+      const k = window.sessionStorage.key(i);
+      if (
+        k &&
+        (k.startsWith(COURSE_FLOW_CACHE_PREFIX) ||
+          k.startsWith(MODULE_FLOW_CACHE_PREFIX) ||
+          k === FLOW_CACHE_OWNER_KEY)
+      ) {
+        keysToRemove.push(k);
+      }
+    }
+    for (const k of keysToRemove) {
+      window.sessionStorage.removeItem(k);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function invalidateMenteeFlowCache(opts?: {
+  thematicAreaId?: string | number | null;
+  moduleId?: string | number | null;
+}): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (!opts || (!opts.thematicAreaId && !opts.moduleId)) {
+      clearAllMenteeFlowCache();
+      return;
+    }
+    if (opts.thematicAreaId) {
+      window.sessionStorage.removeItem(
+        `${COURSE_FLOW_CACHE_PREFIX}${String(opts.thematicAreaId)}`
+      );
+    }
+    if (opts.moduleId) {
+      window.sessionStorage.removeItem(
+        `${MODULE_FLOW_CACHE_PREFIX}${String(opts.moduleId)}`
+      );
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function saveCachedMenteeCourseFlow(
+  ctx: MenteeCourseFlowContext | null | undefined
+): void {
+  if (typeof window === "undefined" || !ctx || !ctx.thematicAreaId) return;
+  try {
+    ensureSessionFlowOwner(ctx.menteeId);
+    window.sessionStorage.setItem(
+      `${COURSE_FLOW_CACHE_PREFIX}${String(ctx.thematicAreaId)}`,
+      JSON.stringify(ctx)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getCachedMenteeCourseFlow(
+  thematicAreaId?: string | number | null
+): MenteeCourseFlowContext | null {
+  if (typeof window === "undefined" || !thematicAreaId) return null;
+  try {
+    const raw = window.sessionStorage.getItem(
+      `${COURSE_FLOW_CACHE_PREFIX}${String(thematicAreaId)}`
+    );
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as MenteeCourseFlowContext;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedMenteeModuleFlow(
+  ctx: MenteeModuleFlowContext | null | undefined
+): void {
+  if (typeof window === "undefined" || !ctx || !ctx.moduleId) return;
+  try {
+    ensureSessionFlowOwner(ctx.menteeId);
+    window.sessionStorage.setItem(
+      `${MODULE_FLOW_CACHE_PREFIX}${String(ctx.moduleId)}`,
+      JSON.stringify(ctx)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getCachedMenteeModuleFlow(
+  moduleId?: string | number | null
+): MenteeModuleFlowContext | null {
+  if (typeof window === "undefined" || !moduleId) return null;
+  try {
+    const raw = window.sessionStorage.getItem(
+      `${MODULE_FLOW_CACHE_PREFIX}${String(moduleId)}`
+    );
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as MenteeModuleFlowContext;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 type RawRecord = Record<string, unknown>;
 
 function asRecord(value: unknown): RawRecord {
@@ -1083,7 +1211,7 @@ export async function getMenteeModuleFlowContext(
     stage = 2;
   }
 
-  return {
+  const moduleFlowResult: MenteeModuleFlowContext = {
     moduleId,
     cycleId,
     thematicAreaId,
@@ -1107,6 +1235,8 @@ export async function getMenteeModuleFlowContext(
     completionPercentage,
     examsNotice,
   };
+  saveCachedMenteeModuleFlow(moduleFlowResult);
+  return moduleFlowResult;
 }
 
 export async function markModuleMaterialComplete(
@@ -1163,10 +1293,12 @@ export async function markModuleMaterialComplete(
         undefined,
         reqOpts
       );
+      invalidateMenteeFlowCache({ moduleId: numericModuleId ?? undefined });
       return { success: true };
     }
     throw err;
   }
+  invalidateMenteeFlowCache({ moduleId: numericModuleId ?? undefined });
   return { success: true };
 }
 
@@ -1199,6 +1331,7 @@ export async function confirmModuleTrainingCompletion(
   try {
     const res = await callConfirm();
     const rec = asRecord(res);
+    invalidateMenteeFlowCache({ moduleId: numericModuleId });
     return {
       success: true,
       message:
@@ -1546,7 +1679,7 @@ export async function getMenteeCourseFlowContext(
     stage = 2;
   }
 
-  return {
+  const courseFlowResult: MenteeCourseFlowContext = {
     thematicAreaId,
     cycleId,
     menteeId,
@@ -1567,4 +1700,6 @@ export async function getMenteeCourseFlowContext(
     moduleProgressMap,
     examsNotice,
   };
+  saveCachedMenteeCourseFlow(courseFlowResult);
+  return courseFlowResult;
 }

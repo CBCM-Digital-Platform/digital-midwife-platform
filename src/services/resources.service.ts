@@ -353,6 +353,21 @@ export async function getResourcesByThematicArea(
 export const RESOURCE_ALLOWED_ERROR_MESSAGE =
   "Only PDF, PowerPoint, audio, and video files are allowed.";
 
+export type UploadResourceChoice = "pdf" | "presentation" | "video" | "audio" | "link";
+
+export const RESOURCE_ACCEPT_BY_CHOICE: Record<
+  Exclude<UploadResourceChoice, "link">,
+  string
+> = {
+  pdf: ".pdf,application/pdf",
+  presentation:
+    ".ppt,.pptx,.odp,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.oasis.opendocument.presentation",
+  video:
+    ".mp4,.webm,.mov,.m4v,.avi,.mkv,.mpeg,.mpg,.ogv,.3gp,.wmv,video/*",
+  audio:
+    ".mp3,.wav,.m4a,.ogg,.oga,.aac,.flac,.weba,.wma,audio/*",
+};
+
 export const RESOURCE_FILE_ACCEPT_STANDARD =
   ".pdf,.ppt,.pptx,.odp,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.oasis.opendocument.presentation";
 
@@ -360,6 +375,29 @@ export const RESOURCE_FILE_ACCEPT_TRAINING =
   ".pdf,.ppt,.pptx,.odp,.mp4,.webm,.mov,.m4v,.avi,.mkv,.mpeg,.mpg,.ogv,.3gp,.wmv,.mp3,.wav,.m4a,.ogg,.oga,.aac,.flac,.weba,.wma,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.oasis.opendocument.presentation,video/*,audio/*";
 
 export const RESOURCE_FILE_ACCEPT_ALL = RESOURCE_FILE_ACCEPT_TRAINING;
+
+export function getUploadChoiceErrorMessage(
+  choice: Exclude<UploadResourceChoice, "link">
+): string {
+  switch (choice) {
+    case "pdf":
+      return "Please select a valid PDF (.pdf) file.";
+    case "presentation":
+      return "Please select a valid PowerPoint (.ppt, .pptx, .odp) file.";
+    case "video":
+      return "Please select a valid video file (.mp4, .webm, .mov, etc.).";
+    case "audio":
+      return "Please select a valid audio file (.mp3, .wav, .m4a, etc.).";
+  }
+}
+
+export function isFileValidForUploadChoice(
+  file: File | null | undefined,
+  choice: Exclude<UploadResourceChoice, "link">
+): boolean {
+  if (!isAllowedResourceFile(file)) return false;
+  return detectBackendResourceType(undefined, file) === choice;
+}
 
 const RESOURCE_EXTENSION_MIME_MAP: Record<string, string> = {
   ".pdf": "application/pdf",
@@ -582,10 +620,15 @@ export async function createResource(
 
   const isMock = await isMockUserSession();
 
+  const trimmedUrl = input.url?.trim() || "";
+  const isExternalVideoUrl =
+    Boolean(trimmedUrl) &&
+    (input.type === "video" || input.type === "link");
+
   // Handle file upload if a File instance is provided, or auto-generate a clinical PDF
-  // so the backend requirement for file_id is always satisfied.
+  // only when neither a file/fileId nor an external video URL is supplied.
   let fileToUpload = input.file;
-  if (!fileToUpload && !fileId) {
+  if (!fileToUpload && !fileId && !isExternalVideoUrl) {
     fileToUpload = createDocumentPdfFile(
       input.title,
       input.description ? [input.description] : ["Clinical Mentorship Resource"]
@@ -616,7 +659,9 @@ export async function createResource(
   }
 
   const parsedModuleId = input.moduleId ? parsePositiveInt(input.moduleId) : null;
-  const backendType = detectBackendResourceType(input.type, fileToUpload, fileName);
+  const backendType = isExternalVideoUrl
+    ? "video"
+    : detectBackendResourceType(input.type, fileToUpload, fileName);
   const category = input.category || "PARTICIPANT_MANUAL";
   if (category === "PRACTICAL_ASSESSMENT") {
     throw new Error(
@@ -631,11 +676,16 @@ export async function createResource(
   const payload: Record<string, any> = {
     title: input.title.trim(),
     type: backendType,
-    file_id: fileId ? Number(fileId) : null,
     thematic_area_id: input.thematicAreaId ? Number(input.thematicAreaId) : null,
     category: backendCategory,
     is_required: isNonRequiredCategory ? false : (input.isRequired ?? true),
   };
+
+  if (fileId) {
+    payload.file_id = Number(fileId);
+  } else if (!isExternalVideoUrl) {
+    payload.file_id = null;
+  }
 
   // Backend CreateResourceRequest oneOf requires examination_stage strictly for EXAMINATION
   // and forbids sending it for all other categories.

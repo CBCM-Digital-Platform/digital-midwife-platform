@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import {
     Building2,
     Calendar,
-    CalendarClock,
     FileSpreadsheet,
     FileText,
     Layers,
@@ -64,20 +63,10 @@ export default function ReportsView({ data }: { data: ReportsData }) {
                 title="Reports"
                 description="Generate, audit, and export mentorship performance and clinical cohort records."
                 actions={
-                    <>
-                        <span className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs text-gray-500">
-                            Refreshed:{" "}
-                            <span className="font-semibold text-gray-900">{data.refreshedAt}</span>
-                        </span>
-                        <button
-                            type="button"
-                            className="flex items-center justify-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-800 hover:bg-gray-50 cursor-pointer"
-                        // TODO: open schedule automated delivery dialog
-                        >
-                            <CalendarClock className="h-4 w-4 text-[#0B5D3B]" />
-                            Schedule Delivery
-                        </button>
-                    </>
+                    <span className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs text-gray-500">
+                        Refreshed:{" "}
+                        <span className="font-semibold text-gray-900">{data.refreshedAt}</span>
+                    </span>
                 }
             />
 

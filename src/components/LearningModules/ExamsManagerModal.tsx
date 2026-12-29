@@ -154,24 +154,41 @@ function mergeStageExamEntries(
   }
 
   const backendIds = new Set(backendList.map((ex) => ex.id));
+  const seenKeys = new Set(
+    backendList.map(
+      (ex) =>
+        `${ex.stage}:${ex.title.trim().toLowerCase()}:${ex.thematicAreaId ?? 0}:${ex.cycleId ?? 0}`
+    )
+  );
   for (const cached of readKnownStageEntries()) {
+    if (!cached.title || (cached.totalQuestions ?? 0) <= 0) continue;
     const key = `${cached.id}:${cached.stage}`;
+    const composite = `${cached.stage}:${cached.title.trim().toLowerCase()}:${cached.thematicAreaId ?? 0}:${cached.cycleId ?? 0}`;
     // Only keep cached stage entries if the exam ID exists on the backend (or matches recentlyImported)
     if (
       !merged.has(key) &&
+      !seenKeys.has(composite) &&
       (backendIds.has(cached.id) || recentlyImported?.id === cached.id)
     ) {
       merged.set(key, cached);
+      seenKeys.add(composite);
     }
   }
 
-  if (recentlyImported) {
+  if (recentlyImported && recentlyImported.title && (recentlyImported.totalQuestions ?? 0) > 0) {
     const key = `${recentlyImported.id}:${recentlyImported.stage}`;
+    const composite = `${recentlyImported.stage}:${recentlyImported.title.trim().toLowerCase()}:${recentlyImported.thematicAreaId ?? 0}:${recentlyImported.cycleId ?? 0}`;
     const existing = merged.get(key);
-    merged.set(key, {
-      ...(existing ?? recentlyImported),
-      ...recentlyImported,
-    });
+    if (existing) {
+      merged.set(key, {
+        ...recentlyImported,
+        ...existing,
+        durationMinutes: existing.durationMinutes ?? recentlyImported.durationMinutes,
+        questionSetId: existing.questionSetId ?? recentlyImported.questionSetId,
+      });
+    } else if (!seenKeys.has(composite)) {
+      merged.set(key, recentlyImported);
+    }
   }
 
   return Array.from(merged.values());
@@ -315,10 +332,11 @@ export function ExamsManagerModal({
           stagesByExamId.set(item.id, set);
         }
 
+        // Only probe complementary stage via answer-key for legacy records lacking ExamSummary.questionSets
         const singleStageExams = Array.from(stagesByExamId.entries())
           .filter(([, stageSet]) => stageSet.size === 1)
           .map(([id]) => baseList.find((item) => item.id === id)!)
-          .filter(Boolean);
+          .filter((item) => Boolean(item) && !item.questionSetId);
 
         if (singleStageExams.length > 0) {
           const discovered = await Promise.allSettled(
@@ -326,6 +344,10 @@ export function ExamsManagerModal({
               const otherStage: ExamStage = ex.stage === "PRE_TEST" ? "POST_TEST" : "PRE_TEST";
               const keyRes = await getExamAnswerKey(ex.id, otherStage);
               if (!keyRes.questions || keyRes.questions.length === 0) return null;
+              const hasRealQuestionText = keyRes.questions.some(
+                (q) => q.text && !/^Question #\d+$/i.test(q.text)
+              );
+              if (!hasRealQuestionText) return null;
               const otherMarks = keyRes.questions.reduce(
                 (sum, q) => sum + (Number(q.marks) || 1),
                 0
@@ -456,11 +478,7 @@ export function ExamsManagerModal({
             ? String(exam.durationMinutes)
             : ""
         );
-        warnings.push(
-          detailRes.reason instanceof Error
-            ? `Question details unavailable: ${detailRes.reason.message}`
-            : "Question details could not be loaded."
-        );
+        warnings.push("Could not load the questions for this exam right now. Please try again.");
       }
 
       if (keyRes.status === "fulfilled") {
@@ -468,11 +486,7 @@ export function ExamsManagerModal({
         setSelectedAnswerKey(keyRes.value);
       } else {
         setSelectedAnswerKey(null);
-        warnings.push(
-          keyRes.reason instanceof Error
-            ? `Answer key unavailable: ${keyRes.reason.message}`
-            : "Answer key could not be loaded."
-        );
+        warnings.push("Could not load the answer key for this exam right now.");
       }
 
       const selections: Record<number, number> = {};
@@ -916,9 +930,9 @@ export function ExamsManagerModal({
         type: durationWarning ? "error" : "success",
         text:
           durationWarning ??
-          `Imported "${result.title}" (v${result.version}, ${result.questionsCreated} questions${
+          `Imported "${result.title}" (${formatStageLabel(stage)}, ${result.questionsCreated} questions${
             configuredDuration ? `, ${configuredDuration} min` : ""
-          }). Review questions and answers on the right, then Publish & Authorize.`,
+          }). Review questions and answers on the right, then click Publish & Authorize.`,
       });
     } catch (err: unknown) {
       setFeedback({
@@ -1397,10 +1411,10 @@ export function ExamsManagerModal({
                 ) : (
                   filteredExams.map((exam) => {
                     const areaLabel = exam.thematicAreaId
-                      ? `${areaNameMap.get(exam.thematicAreaId) ?? `Area`} (#${exam.thematicAreaId})`
+                      ? areaNameMap.get(exam.thematicAreaId) ?? "Thematic Area"
                       : null;
                     const cycleLabel = exam.cycleId
-                      ? `${cycleNameMap.get(exam.cycleId) ?? `Cycle`} (#${exam.cycleId})`
+                      ? cycleNameMap.get(exam.cycleId) ?? "Cycle"
                       : null;
                     const rowKey = `${exam.id}-${exam.stage}`;
                     const isSelected =

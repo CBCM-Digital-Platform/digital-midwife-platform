@@ -80,7 +80,10 @@ import {
   type ExamSummary,
 } from "@/services/exams.service";
 import {
+  getCachedMenteeCourseFlow,
   getMenteeCourseFlowContext,
+  invalidateMenteeFlowCache,
+  saveCachedMenteeCourseFlow,
   type MenteeCourseFlowContext,
   type StageExamBank,
 } from "@/services/mentee-module-flow.service";
@@ -184,7 +187,14 @@ export function LearningModulesListClient({
   const [activeTab, setActiveTab] = useState<AreaHierarchyTab>("all");
   const [openingResourceId, setOpeningResourceId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [areaAccessNotice, setAreaAccessNotice] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!actionSuccess) return;
+    const timer = window.setTimeout(() => setActionSuccess(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [actionSuccess]);
 
   // Course-level Mentee progression & inline Exam state
   const [courseFlow, setCourseFlow] = useState<MenteeCourseFlowContext | null>(() =>
@@ -240,6 +250,13 @@ export function LearningModulesListClient({
   const isSuperAdmin = rawRole === "superadmin" || rawRole === "admin";
   const isMentor = rawRole === "mentor";
   const isMentee = rawRole === "mentee" || (!isSuperAdmin && !isMentor && !isFacilityAdmin);
+
+  useEffect(() => {
+    if (!isMentee) return;
+    for (const ctx of Object.values(initialCourseFlows)) {
+      saveCachedMenteeCourseFlow(ctx);
+    }
+  }, [isMentee, initialCourseFlows]);
 
   useEffect(() => {
     if (isFacilityAdmin) {
@@ -572,26 +589,43 @@ export function LearningModulesListClient({
 
   // Load Mentee course-level flow (Pre-Exam, All-Modules completion, Post-Exam, Answer Key) when viewing a Thematic Area
   const loadCourseFlowForArea = useCallback(
-    async (area: AreaSummaryEntry | null, knownExamIds: number[] = []) => {
+    async (
+      area: AreaSummaryEntry | null,
+      knownExamIds: number[] = [],
+      forceRefresh = false
+    ) => {
       if (!isMentee || !area || (!area.id && area.modules.length === 0)) {
         setCourseFlow(null);
         return;
       }
-      const cached = courseFlowByAreaKey[area.key];
+      const sessionCached = getCachedMenteeCourseFlow(area.id);
+      const cached = courseFlowByAreaKey[area.key] ?? sessionCached;
       if (cached && knownExamIds.length === 0) {
         setCourseFlow(cached);
+        setCourseFlowByAreaKey((prev) =>
+          prev[area.key] ? prev : { ...prev, [area.key]: cached }
+        );
+        // Once the mentee's pre-exam status is already known in session cache, don't re-show the checking spinner
+        if (!forceRefresh && cached.stage >= 2) {
+          return;
+        }
       }
-      setIsLoadingCourseFlow(true);
+      if (!cached) {
+        setIsLoadingCourseFlow(true);
+      }
       try {
         const ctx = await getMenteeCourseFlowContext(
           area.id ?? 0,
           area.modules.map((m) => m.id),
           { knownExamIds }
         );
+        saveCachedMenteeCourseFlow(ctx);
         setCourseFlow(ctx);
         setCourseFlowByAreaKey((prev) => ({ ...prev, [area.key]: ctx }));
       } catch {
-        setCourseFlow(null);
+        if (!cached) {
+          setCourseFlow(null);
+        }
       } finally {
         setIsLoadingCourseFlow(false);
       }
@@ -604,13 +638,29 @@ export function LearningModulesListClient({
   useEffect(() => {
     if (!isMentee || selectedArea || areaEntries.length === 0) return;
     let active = true;
+    const preCached: Record<string, MenteeCourseFlowContext> = {};
+    const areasNeedingFetch: AreaSummaryEntry[] = [];
+    for (const area of areaEntries) {
+      const existing = courseFlowByAreaKey[area.key] ?? getCachedMenteeCourseFlow(area.id);
+      if (existing) {
+        preCached[area.key] = existing;
+      } else {
+        areasNeedingFetch.push(area);
+      }
+    }
+    if (Object.keys(preCached).length > 0) {
+      setCourseFlowByAreaKey((prev) => ({ ...prev, ...preCached }));
+    }
+    if (areasNeedingFetch.length === 0) return;
+
     (async () => {
       const results = await Promise.allSettled(
-        areaEntries.map(async (area) => {
+        areasNeedingFetch.map(async (area) => {
           const ctx = await getMenteeCourseFlowContext(
             area.id ?? 0,
             area.modules.map((m) => m.id)
           );
+          saveCachedMenteeCourseFlow(ctx);
           return [area.key, ctx] as const;
         })
       );
@@ -628,6 +678,7 @@ export function LearningModulesListClient({
     return () => {
       active = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isMentee, selectedArea, areaEntries]);
 
   useEffect(() => {
@@ -803,21 +854,24 @@ export function LearningModulesListClient({
   };
 
   const handleExamAttemptFinalized = async (
-    _bank: StageExamBank,
+    bank: StageExamBank,
     result: ExamStageResult
   ): Promise<void> => {
     setExamSubmitResult(result);
-    await loadCourseFlowForArea(selectedArea);
+    invalidateMenteeFlowCache({ thematicAreaId: selectedArea?.id ?? bank.thematicAreaId });
+    await loadCourseFlowForArea(selectedArea, [bank.id], true);
   };
 
   const handleConfirmDeleteResource = async () => {
     if (!deletingResource) return;
+    const deletedTitle = deletingResource.title;
     setIsDeletingResource(true);
     setActionError(null);
     try {
       await deleteResource(deletingResource.id);
       setResources((prev) => prev.filter((r) => r.id !== deletingResource.id));
       setDeletingResource(null);
+      setActionSuccess(`"${deletedTitle}" deleted successfully.`);
       await loadCurriculumData();
     } catch (err) {
       setActionError(
@@ -1006,6 +1060,22 @@ export function LearningModulesListClient({
           )}
         </div>
       </div>
+
+      {actionSuccess && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{actionSuccess}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionSuccess(null)}
+            className="text-emerald-700 hover:text-emerald-950 font-bold cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {actionError && (
         <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center justify-between gap-2">
@@ -2213,7 +2283,11 @@ export function LearningModulesListClient({
             resource={editingResource}
             defaultCategory={resourceModalCategory}
             defaultThematicAreaId={resourceModalAreaId}
-            onSuccess={() => {
+            onSuccess={(savedRes) => {
+              const actionWord = editingResource ? "updated" : "added";
+              setActionSuccess(
+                `Resource "${savedRes.title}" ${actionWord} successfully.`
+              );
               void loadCurriculumData();
             }}
           />

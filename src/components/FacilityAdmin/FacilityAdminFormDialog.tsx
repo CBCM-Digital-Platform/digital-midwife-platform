@@ -275,10 +275,27 @@ export function FacilityAdminFormDialog({
       onOpenChange(false);
       onSuccess(saved);
     } catch (err: any) {
-      setErrorMessage(
-        err?.message ||
-          `Failed to ${isEditing ? "update" : "create"} facility administrator. Please check inputs and try again.`
-      );
+      const rawMsg = String(err?.message || "").trim();
+      const lowerMsg = rawMsg.toLowerCase();
+      const isEmailConflict =
+        err?.status === 409 ||
+        (lowerMsg.includes("email") &&
+          (lowerMsg.includes("already exists") ||
+            lowerMsg.includes("already registered") ||
+            lowerMsg.includes("taken") ||
+            lowerMsg.includes("duplicate")));
+
+      if (isEmailConflict) {
+        const friendlyEmailMsg =
+          "An account with this email already exists. Please use a different email address.";
+        setEmailError(friendlyEmailMsg);
+        setErrorMessage(friendlyEmailMsg);
+      } else {
+        setErrorMessage(
+          rawMsg ||
+            `Failed to ${isEditing ? "update" : "create"} facility administrator. Please check inputs and try again.`
+        );
+      }
     } finally {
       setIsSubmitting(false);
     }

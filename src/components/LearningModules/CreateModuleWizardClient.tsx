@@ -28,11 +28,15 @@ import {
 } from "@/services/practical-checklists.service";
 import {
   detectBackendResourceType,
+  getUploadChoiceErrorMessage,
   isAllowedResourceFile,
+  isFileValidForUploadChoice,
+  RESOURCE_ACCEPT_BY_CHOICE,
   RESOURCE_ALLOWED_ERROR_MESSAGE,
   RESOURCE_FILE_ACCEPT_STANDARD,
-  RESOURCE_FILE_ACCEPT_TRAINING,
+  type UploadResourceChoice,
 } from "@/services/resources.service";
+import { UploadTypeSelector } from "@/components/LearningModules/UploadTypeSelector";
 import type { ThematicArea } from "@/types/thematic-area";
 import type { LearningMaterialCategory } from "@/types/resource";
 import {
@@ -67,7 +71,6 @@ export type WizardMaterialCategory =
 export interface ChecklistRowItem {
   id: string;
   item_text: string;
-  weight: number;
   is_critical: boolean;
 }
 
@@ -83,43 +86,13 @@ interface CreateModuleWizardClientProps {
   initialThematicAreaId?: string;
 }
 
-const DEFAULT_OSCE_PRESETS: ChecklistRowItem[] = [
-  {
-    id: "preset-1",
-    item_text:
-      "Verifies patient identity, reviews clinical history, and explains the procedure to obtain verbal/written informed consent.",
-    weight: 10,
+function createEmptyChecklistRow(): ChecklistRowItem {
+  return {
+    id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    item_text: "",
     is_critical: false,
-  },
-  {
-    id: "preset-2",
-    item_text:
-      "Performs hand hygiene according to WHO protocol and dons sterile gloves and appropriate personal protective equipment (PPE).",
-    weight: 15,
-    is_critical: true,
-  },
-  {
-    id: "preset-3",
-    item_text:
-      "Prepares all required sterile instruments, uterotonics, and resuscitation equipment in advance of the clinical intervention.",
-    weight: 15,
-    is_critical: true,
-  },
-  {
-    id: "preset-4",
-    item_text:
-      "Executes the standardized clinical intervention according to national guidelines while actively communicating with the patient.",
-    weight: 40,
-    is_critical: true,
-  },
-  {
-    id: "preset-5",
-    item_text:
-      "Safely disposes of sharps and biohazardous waste, cleans instruments, washes hands, and documents findings in the patient chart.",
-    weight: 20,
-    is_critical: false,
-  },
-];
+  };
+}
 
 export function CreateModuleWizardClient({
   thematicAreas,
@@ -152,10 +125,10 @@ export function CreateModuleWizardClient({
   const [step2SubmitError, setStep2SubmitError] = useState<string | null>(null);
 
   // Practical Assessment Fields
-  const [moduleTopicName, setModuleTopicName] = useState("");
   const [procedureName, setProcedureName] = useState("");
-  const [practicalBenchmark, setPracticalBenchmark] = useState("Level 3 (Competent Benchmark)");
-  const [checklistItems, setChecklistItems] = useState<ChecklistRowItem[]>(DEFAULT_OSCE_PRESETS);
+  const [checklistItems, setChecklistItems] = useState<ChecklistRowItem[]>(() => [
+    createEmptyChecklistRow(),
+  ]);
 
   // General Metadata Fields
   const [materialType, setMaterialType] = useState<MaterialTypeOption>("presentation");
@@ -224,18 +197,23 @@ export function CreateModuleWizardClient({
 
     if (newCat === "POWERPOINT_PRESENTATION") {
       setMaterialType("presentation");
+      setTrainingUploadMethod("file");
       setIsRequired(true);
     } else if (newCat === "FACILITATOR_GUIDE") {
       setMaterialType("pdf");
+      setTrainingUploadMethod("file");
       setIsRequired(false); // Mentor only, not required for mentee completion
     } else if (newCat === "PRACTICAL_ASSESSMENT") {
       setMaterialType("pdf");
+      setTrainingUploadMethod("file");
       setIsRequired(true);
     } else {
       // PARTICIPANT_MANUAL
       setMaterialType("pdf");
+      setTrainingUploadMethod("file");
       setIsRequired(true);
     }
+    setSelectedFile(null);
   };
 
   // Validate Step 1
@@ -332,7 +310,7 @@ export function CreateModuleWizardClient({
           errors.checklist = "All checklist steps must have a description.";
         }
       }
-    } else if (materialCategory === "POWERPOINT_PRESENTATION" && trainingUploadMethod === "link") {
+    } else if (materialType === "link") {
       const trimmedUrl = materialUrl.trim();
       if (!trimmedUrl) {
         errors.fileOrUrl = "Please enter a valid video or external training URL (e.g., YouTube link).";
@@ -341,11 +319,7 @@ export function CreateModuleWizardClient({
       }
     } else {
       if (!selectedFile) {
-        if (materialCategory === "POWERPOINT_PRESENTATION") {
-          errors.fileOrUrl = "Please upload a training file (slides, PDF, video, or audio) or switch to External Link.";
-        } else {
-          errors.fileOrUrl = "Please select or upload a file for this learning material.";
-        }
+        errors.fileOrUrl = `Please select or upload a ${materialType === "pdf" ? "PDF" : materialType} file.`;
       }
     }
 
@@ -374,7 +348,40 @@ export function CreateModuleWizardClient({
 
       if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
         const file = e.dataTransfer.files[0];
+        if (materialCategory === "PRACTICAL_ASSESSMENT") {
+          if (!isAllowedResourceFile(file)) {
+            setSelectedFile(null);
+            setStep2Errors((prev) => ({
+              ...prev,
+              fileOrUrl: RESOURCE_ALLOWED_ERROR_MESSAGE,
+            }));
+            return;
+          }
+        } else {
+          const activeChoice: Exclude<UploadResourceChoice, "link"> =
+            materialType === "link" ? "video" : materialType;
+          if (!isFileValidForUploadChoice(file, activeChoice)) {
+            setSelectedFile(null);
+            setStep2Errors((prev) => ({
+              ...prev,
+              fileOrUrl: getUploadChoiceErrorMessage(activeChoice),
+            }));
+            return;
+          }
+        }
+        setSelectedFile(file);
+        setStep2Errors((prev) => ({ ...prev, fileOrUrl: undefined }));
+      }
+    },
+    [materialCategory, materialType]
+  );
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      const file = e.target.files[0];
+      if (materialCategory === "PRACTICAL_ASSESSMENT") {
         if (!isAllowedResourceFile(file)) {
+          e.target.value = "";
           setSelectedFile(null);
           setStep2Errors((prev) => ({
             ...prev,
@@ -382,24 +389,18 @@ export function CreateModuleWizardClient({
           }));
           return;
         }
-        setSelectedFile(file);
-        setStep2Errors((prev) => ({ ...prev, fileOrUrl: undefined }));
-      }
-    },
-    []
-  );
-
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      const file = e.target.files[0];
-      if (!isAllowedResourceFile(file)) {
-        e.target.value = "";
-        setSelectedFile(null);
-        setStep2Errors((prev) => ({
-          ...prev,
-          fileOrUrl: RESOURCE_ALLOWED_ERROR_MESSAGE,
-        }));
-        return;
+      } else {
+        const activeChoice: Exclude<UploadResourceChoice, "link"> =
+          materialType === "link" ? "video" : materialType;
+        if (!isFileValidForUploadChoice(file, activeChoice)) {
+          e.target.value = "";
+          setSelectedFile(null);
+          setStep2Errors((prev) => ({
+            ...prev,
+            fileOrUrl: getUploadChoiceErrorMessage(activeChoice),
+          }));
+          return;
+        }
       }
       setSelectedFile(file);
       setStep2Errors((prev) => ({ ...prev, fileOrUrl: undefined }));
@@ -408,29 +409,32 @@ export function CreateModuleWizardClient({
 
   // Determine accepted file extensions
   const getAcceptedExtensions = (): string => {
-    switch (materialCategory) {
-      case "POWERPOINT_PRESENTATION":
-        return RESOURCE_FILE_ACCEPT_TRAINING;
-      case "FACILITATOR_GUIDE":
-      case "PARTICIPANT_MANUAL":
-      case "PRACTICAL_ASSESSMENT":
-      default:
-        return RESOURCE_FILE_ACCEPT_STANDARD;
+    if (materialCategory === "PRACTICAL_ASSESSMENT") {
+      return RESOURCE_FILE_ACCEPT_STANDARD;
     }
+    const activeChoice: Exclude<UploadResourceChoice, "link"> =
+      materialType === "link" ? "video" : materialType;
+    return RESOURCE_ACCEPT_BY_CHOICE[activeChoice];
   };
 
   // OSCE Checklist Builder Handlers
   const handleAddChecklistRow = () => {
+    const nextId = `step-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setChecklistItems((prev) => [
       ...prev,
       {
-        id: `step-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+        id: nextId,
         item_text: "",
-        weight: 10,
         is_critical: false,
       },
     ]);
     setStep2Errors((prev) => ({ ...prev, checklist: undefined }));
+    window.requestAnimationFrame(() => {
+      const rowEl = document.querySelector(`[data-wizard-step-id="${nextId}"]`);
+      rowEl?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      const textarea = rowEl?.querySelector("textarea") as HTMLTextAreaElement | null;
+      textarea?.focus();
+    });
   };
 
   const handleRemoveChecklistRow = (id: string) => {
@@ -457,14 +461,6 @@ export function CreateModuleWizardClient({
     }
   };
 
-  const handleLoadPresets = () => {
-    setChecklistItems(DEFAULT_OSCE_PRESETS);
-    setToastMessage({
-      type: "success",
-      text: "Loaded 5 standard midwifery clinical OSCE checklist steps.",
-    });
-  };
-
   const resetMaterialFormForNext = (_nextCategory?: WizardMaterialCategory) => {
     setSelectedFile(null);
     setMaterialUrl("");
@@ -472,7 +468,7 @@ export function CreateModuleWizardClient({
     setMaterialDescription("");
     setIsMaterialTitleCustomized(false);
     setMaterialTitle("");
-    setChecklistItems(DEFAULT_OSCE_PRESETS);
+    setChecklistItems([createEmptyChecklistRow()]);
     setStep2Errors({});
   };
 
@@ -497,7 +493,6 @@ export function CreateModuleWizardClient({
 
     try {
       if (materialCategory === "PRACTICAL_ASSESSMENT") {
-        const effectiveTopic = moduleTopicName.trim() || procedureName.trim();
         const referenceFileId = selectedFile
           ? await uploadChecklistReferenceFile(selectedFile)
           : undefined;
@@ -505,17 +500,14 @@ export function CreateModuleWizardClient({
         const checklistPayload = {
           thematic_area_id: Number(thematicAreaId) || 1,
           module_id: Number(createdModuleId),
-          procedure: effectiveTopic,
+          procedure: procedureName.trim(),
           title: materialTitle.trim(),
-          description:
-            materialDescription.trim() ||
-            `Topic/Resource: ${effectiveTopic}. Benchmark: ${practicalBenchmark}.`,
+          description: materialDescription.trim() || undefined,
           reference_file_id: referenceFileId,
           items: checklistItems.map((item) => ({
             item_text: item.item_text.trim(),
             is_required: true,
             is_critical: item.is_critical,
-            weight: item.weight,
           })),
         };
 
@@ -552,7 +544,6 @@ export function CreateModuleWizardClient({
         const contentPayload: AddContentPayload = {
           title: materialTitle.trim(),
           type: effectiveType,
-          description: materialDescription.trim() || undefined,
           file: resourceFile,
           url: isUsingTrainingLink ? materialUrl.trim() : undefined,
           order: addedMaterials.length + 1,
@@ -613,7 +604,6 @@ export function CreateModuleWizardClient({
   };
 
   // Calculations for OSCE Summary
-  const totalChecklistPoints = checklistItems.reduce((acc, i) => acc + (Number(i.weight) || 0), 0);
   const totalCriticalSteps = checklistItems.filter((i) => i.is_critical).length;
 
   return (
@@ -765,7 +755,7 @@ export function CreateModuleWizardClient({
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-gray-800 flex items-center justify-between">
                   <span>
-                    Module Title <span className="text-red-500">*</span>
+                    Title <span className="text-red-500">*</span>
                   </span>
                   <span className="text-[11px] text-gray-400 font-normal">
                     {title.length}/120 characters
@@ -834,7 +824,7 @@ export function CreateModuleWizardClient({
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-gray-800 flex items-center justify-between">
                   <span>
-                    Description & Syllabus Overview <span className="text-red-500">*</span>
+                    Description <span className="text-red-500">*</span>
                   </span>
                   <span className="text-[11px] text-gray-400 font-normal">
                     {description.length} characters
@@ -903,7 +893,7 @@ export function CreateModuleWizardClient({
               </div>
               <div>
                 <p className="text-xs font-bold text-emerald-950 uppercase tracking-wider">
-                  Module Created • ID #{createdModuleId}
+                  Module Created
                 </p>
                 <h4 className="text-sm font-bold text-emerald-900 truncate max-w-md">
                   {createdModuleTitle || title}
@@ -1088,79 +1078,39 @@ export function CreateModuleWizardClient({
                           <Badge className="bg-rose-600 text-white text-[10px]">OSCE Template</Badge>
                         </div>
 
-                        {/* Module Topic / Evaluated Resource */}
+                        {/* Procedure */}
                         <div className="space-y-1.5">
                           <label className="text-xs font-bold text-gray-800">
-                            Module Topic / Curriculum Resource Evaluated <span className="text-red-500">*</span>
+                            Procedure <span className="text-red-500">*</span>
                           </label>
                           <Input
                             type="text"
-                            placeholder="e.g., Topic 1: AMTSL & Third Stage Active Management"
-                            value={moduleTopicName}
+                            placeholder="e.g., Active Management of Third Stage of Labor (AMTSL)"
+                            value={procedureName}
                             onChange={(e) => {
-                              setModuleTopicName(e.target.value);
-                              if (!procedureName) setProcedureName(e.target.value);
+                              setProcedureName(e.target.value);
+                              if (step2Errors.procedureName) {
+                                setStep2Errors((prev) => ({ ...prev, procedureName: undefined }));
+                              }
                             }}
-                            className="h-10 text-sm bg-white border-gray-200 focus-visible:ring-[#194611]"
-                          />
-                          <p className="text-[11px] text-gray-500">
-                            Defines the clinical topic or practical learning resource under this module evaluated by this checklist.
-                          </p>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          {/* Procedure Name */}
-                          <div className="space-y-1.5">
-                            <label className="text-xs font-bold text-gray-800">
-                              Clinical Procedure / Practical Skill <span className="text-red-500">*</span>
-                            </label>
-                            <Input
-                              type="text"
-                              placeholder="e.g., Active Management of Third Stage of Labor (AMTSL)"
-                              value={procedureName}
-                              onChange={(e) => {
-                                setProcedureName(e.target.value);
-                                if (step2Errors.procedureName) {
-                                  setStep2Errors((prev) => ({ ...prev, procedureName: undefined }));
-                                }
-                              }}
-                              className={cn(
-                                "h-10 text-sm bg-white",
-                                step2Errors.procedureName
-                                  ? "border-red-500 focus-visible:ring-red-500"
-                                  : "border-gray-200 focus-visible:ring-[#194611]"
-                              )}
-                            />
-                            {step2Errors.procedureName && (
-                              <p className="text-red-500 text-xs mt-1 font-medium">
-                                {step2Errors.procedureName}
-                              </p>
+                            className={cn(
+                              "h-10 text-sm bg-white",
+                              step2Errors.procedureName
+                                ? "border-red-500 focus-visible:ring-red-500"
+                                : "border-gray-200 focus-visible:ring-[#194611]"
                             )}
-                          </div>
-
-                          {/* Benchmark Competency Level */}
-                          <div className="space-y-1.5">
-                            <label className="text-xs font-bold text-gray-800">
-                              Target Competency Benchmark
-                            </label>
-                            <select
-                              value={practicalBenchmark}
-                              onChange={(e) => setPracticalBenchmark(e.target.value)}
-                              className="h-10 w-full rounded-md border border-gray-200 bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#194611]"
-                            >
-                              <option value="Level 1 (Novice)">Level 1 (Novice)</option>
-                              <option value="Level 2 (Advanced Beginner)">Level 2 (Advanced Beginner)</option>
-                              <option value="Level 3 (Competent Benchmark)">Level 3 (Competent — National Benchmark)</option>
-                              <option value="Level 4 (Proficient)">Level 4 (Proficient)</option>
-                              <option value="Level 5 (Master / Expert)">Level 5 (Master / Expert)</option>
-                            </select>
-                          </div>
+                          />
+                          {step2Errors.procedureName && (
+                            <p className="text-red-500 text-xs mt-1 font-medium">
+                              {step2Errors.procedureName}
+                            </p>
+                          )}
                         </div>
 
                         {/* Title of Checklist */}
                         <div className="space-y-1.5">
                           <label className="text-xs font-bold text-gray-800">
-                            Practical Checklist Title <span className="text-red-500">*</span>
+                            Title <span className="text-red-500">*</span>
                           </label>
                           <Input
                             type="text"
@@ -1183,10 +1133,10 @@ export function CreateModuleWizardClient({
                           />
                         </div>
 
-                        {/* Preceptor Evaluation Guidance */}
+                        {/* Description */}
                         <div className="space-y-1.5">
                           <label className="text-xs font-bold text-gray-800">
-                            Preceptor Evaluation Guidelines (Optional)
+                            Description (Optional)
                           </label>
                           <Textarea
                             rows={3}
@@ -1203,7 +1153,7 @@ export function CreateModuleWizardClient({
                         {/* Material Title */}
                         <div className="space-y-1.5">
                           <label className="text-xs font-bold text-gray-800">
-                            Material Title <span className="text-red-500">*</span>
+                            Title <span className="text-red-500">*</span>
                           </label>
                           <Input
                             type="text"
@@ -1230,20 +1180,6 @@ export function CreateModuleWizardClient({
                               {step2Errors.materialTitle}
                             </p>
                           )}
-                        </div>
-
-                        {/* Material Description */}
-                        <div className="space-y-1.5">
-                          <label className="text-xs font-bold text-gray-800">
-                            Instructions / Syllabus Notes (Optional)
-                          </label>
-                          <Textarea
-                            rows={3}
-                            placeholder="Brief instructions or pre-requisite reading notes for mentees or mentors..."
-                            value={materialDescription}
-                            onChange={(e) => setMaterialDescription(e.target.value)}
-                            className="text-sm bg-white border-gray-200 focus-visible:ring-[#194611]"
-                          />
                         </div>
 
                         {/* Required Checkbox */}
@@ -1293,53 +1229,26 @@ export function CreateModuleWizardClient({
                   {/* TAILORED VIEW 1: PRACTICAL ASSESSMENT OSCE CHECKLIST BUILDER */}
                   {materialCategory === "PRACTICAL_ASSESSMENT" && (
                     <div className="space-y-5">
-                      {/* OSCE Header & Presets */}
-                      <div className="p-4 rounded-xl bg-rose-50/70 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2 text-rose-900 font-bold text-xs uppercase tracking-wider">
-                            <ClipboardCheck className="w-4 h-4 text-rose-700" />
-                            Procedure: {procedureName}
-                          </div>
-                          <p className="text-xs text-rose-800 mt-0.5">
-                            Benchmark: {practicalBenchmark} • Evaluated live by preceptors
-                          </p>
+                      {/* OSCE Header */}
+                      <div className="p-4 rounded-xl bg-rose-50/70 border border-rose-200">
+                        <div className="flex items-center gap-2 text-rose-900 font-bold text-xs uppercase tracking-wider">
+                          <ClipboardCheck className="w-4 h-4 text-rose-700" />
+                          Procedure: {procedureName}
                         </div>
-
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={handleLoadPresets}
-                          className="bg-white border-rose-300 text-rose-900 hover:bg-rose-100 text-xs h-8"
-                        >
-                          <Sparkles className="w-3.5 h-3.5 mr-1.5 text-rose-600" />
-                          Load Standard Midwifery Steps
-                        </Button>
+                        <p className="text-xs text-rose-800 mt-0.5">
+                          Evaluated live by preceptors
+                        </p>
                       </div>
 
                       {/* Score Summary Metrics */}
-                      <div className="space-y-2">
-                        <div className="grid grid-cols-3 gap-3 p-3 bg-gray-50 rounded-xl border border-gray-200 text-center">
-                          <div>
-                            <p className="text-[10px] text-gray-500 uppercase font-semibold">Total Steps</p>
-                            <p className="text-lg font-bold text-gray-900">{checklistItems.length}</p>
-                          </div>
-                          <div>
-                            <p className="text-[10px] text-gray-500 uppercase font-semibold">Total Weight Points</p>
-                            <p className="text-lg font-bold text-emerald-800">{totalChecklistPoints} pts</p>
-                          </div>
-                          <div>
-                            <p className="text-[10px] text-gray-500 uppercase font-semibold">Critical Steps</p>
-                            <p className="text-lg font-bold text-amber-800">{totalCriticalSteps}</p>
-                          </div>
+                      <div className="grid grid-cols-2 gap-3 p-3 bg-gray-50 rounded-xl border border-gray-200 text-center">
+                        <div>
+                          <p className="text-[10px] text-gray-500 uppercase font-semibold">Total Steps</p>
+                          <p className="text-lg font-bold text-gray-900">{checklistItems.length}</p>
                         </div>
-                        <div className="flex justify-end">
-                          <Badge
-                            variant="outline"
-                            className="bg-white text-[10px] font-semibold text-[#194611] border-emerald-200"
-                          >
-                            Composite Score Breakdown: Theory Weight + Practical Weight = 100%
-                          </Badge>
+                        <div>
+                          <p className="text-[10px] text-gray-500 uppercase font-semibold">Critical Steps</p>
+                          <p className="text-lg font-bold text-amber-800">{totalCriticalSteps}</p>
                         </div>
                       </div>
 
@@ -1347,7 +1256,7 @@ export function CreateModuleWizardClient({
                       <div className="space-y-3">
                         <div className="flex items-center justify-between">
                           <label className="text-xs font-bold text-gray-800">
-                            OSCE Task Steps & Weight Scoring <span className="text-red-500">*</span>
+                            Checklist Items <span className="text-red-500">*</span>
                           </label>
                           <span className="text-[11px] text-gray-500">
                             Critical steps must pass to achieve clinical competency
@@ -1365,6 +1274,7 @@ export function CreateModuleWizardClient({
                           {checklistItems.map((item, index) => (
                             <div
                               key={item.id}
+                              data-wizard-step-id={item.id}
                               className={cn(
                                 "p-3.5 rounded-xl border transition-all space-y-3",
                                 item.is_critical
@@ -1389,28 +1299,9 @@ export function CreateModuleWizardClient({
                                     className="text-xs bg-white border-gray-200 focus-visible:ring-[#194611]"
                                   />
 
-                                  {/* Row Controls: Points & Critical Toggle */}
+                                  {/* Row Controls: Critical Toggle */}
                                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                                     <div className="flex items-center gap-4">
-                                      {/* Points */}
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="text-xs text-gray-600 font-medium">Points:</span>
-                                        <Input
-                                          type="number"
-                                          min="1"
-                                          max="100"
-                                          value={item.weight}
-                                          onChange={(e) =>
-                                            handleUpdateChecklistItem(
-                                              item.id,
-                                              "weight",
-                                              Number(e.target.value) || 0
-                                            )
-                                          }
-                                          className="h-7 w-20 text-xs text-center bg-white"
-                                        />
-                                      </div>
-
                                       {/* Critical Step Toggle */}
                                       <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer select-none">
                                         <input
@@ -1467,10 +1358,10 @@ export function CreateModuleWizardClient({
                         </Button>
                       </div>
 
-                      {/* Optional Reference Document */}
+                      {/* Optional Reference File */}
                       <div className="pt-3 border-t border-gray-100 space-y-2">
                         <label className="text-xs font-bold text-gray-800 flex items-center justify-between">
-                          <span>Optional Reference Protocol Document</span>
+                          <span>Reference File</span>
                           <span className="text-[11px] text-gray-400 font-normal">Optional</span>
                         </label>
                         <Input
@@ -1506,88 +1397,32 @@ export function CreateModuleWizardClient({
                         </div>
                       )}
 
-                      {/* Training Material Upload Method Selector (File vs YouTube/External Link) */}
-                      {materialCategory === "POWERPOINT_PRESENTATION" && (
-                        <div className="space-y-4">
-                          <div className="p-4 rounded-xl bg-purple-50 border border-purple-200 text-purple-950 flex items-center justify-between">
-                            <div className="flex items-center gap-2.5">
-                              <FileText className="w-5 h-5 text-purple-700 shrink-0" />
-                              <div>
-                                <h4 className="text-xs font-bold uppercase tracking-wider text-purple-900">
-                                  Course Training Material
-                                </h4>
-                                <p className="text-xs text-purple-800 mt-0.5">
-                                  Choose how to provide this training resource: upload slides/video/audio or attach a YouTube/web link.
-                                </p>
-                              </div>
-                            </div>
-                            <Badge className="bg-purple-600 text-white text-[10px]">
-                              Training Media
-                            </Badge>
-                          </div>
+                      <UploadTypeSelector
+                        value={materialType}
+                        allowedChoices={
+                          materialCategory === "POWERPOINT_PRESENTATION"
+                            ? ["pdf", "presentation", "video", "audio", "link"]
+                            : ["pdf", "presentation"]
+                        }
+                        onChange={(choice) => {
+                          setMaterialType(choice);
+                          setTrainingUploadMethod(choice === "link" ? "link" : "file");
+                          setStep2Errors((prev) => ({ ...prev, fileOrUrl: undefined }));
+                          if (
+                            choice !== "link" &&
+                            selectedFile &&
+                            !isFileValidForUploadChoice(selectedFile, choice)
+                          ) {
+                            setSelectedFile(null);
+                          }
+                        }}
+                      />
 
-                          <div className="space-y-2">
-                            <label className="text-xs font-bold text-gray-800">
-                              Upload Method <span className="text-red-500">*</span>
-                            </label>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setTrainingUploadMethod("file");
-                                  setStep2Errors((prev) => ({ ...prev, fileOrUrl: undefined }));
-                                }}
-                                className={cn(
-                                  "p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer flex items-start gap-3",
-                                  trainingUploadMethod === "file"
-                                    ? "border-[#194611] bg-emerald-50/60 shadow-2xs"
-                                    : "border-gray-200 bg-white hover:border-gray-300"
-                                )}
-                              >
-                                <div className="w-9 h-9 rounded-lg bg-emerald-100 text-[#194611] flex items-center justify-center shrink-0">
-                                  <UploadCloud className="w-4 h-4" />
-                                </div>
-                                <div>
-                                  <div className="text-xs font-bold text-gray-900">Upload File</div>
-                                  <p className="text-[11px] text-gray-500 mt-0.5">
-                                    PowerPoint (.ppt/.pptx), PDF slides, Video (.mp4), or Audio
-                                  </p>
-                                </div>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setTrainingUploadMethod("link");
-                                  setStep2Errors((prev) => ({ ...prev, fileOrUrl: undefined }));
-                                }}
-                                className={cn(
-                                  "p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer flex items-start gap-3",
-                                  trainingUploadMethod === "link"
-                                    ? "border-[#194611] bg-emerald-50/60 shadow-2xs"
-                                    : "border-gray-200 bg-white hover:border-gray-300"
-                                )}
-                              >
-                                <div className="w-9 h-9 rounded-lg bg-purple-100 text-purple-800 flex items-center justify-center shrink-0">
-                                  <ExternalLink className="w-4 h-4" />
-                                </div>
-                                <div>
-                                  <div className="text-xs font-bold text-gray-900">Video / External Link</div>
-                                  <p className="text-[11px] text-gray-500 mt-0.5">
-                                    Link to YouTube, Vimeo, or external clinical training resource
-                                  </p>
-                                </div>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Link Input when Training Material uses External / YouTube Link */}
-                      {materialCategory === "POWERPOINT_PRESENTATION" && trainingUploadMethod === "link" ? (
+                      {/* Link Input when Video Link is selected */}
+                      {materialType === "link" ? (
                         <div className="space-y-2">
                           <label className="text-xs font-bold text-gray-800">
-                            Training Video / External URL <span className="text-red-500">*</span>
+                            Video URL <span className="text-red-500">*</span>
                           </label>
                           <div className="relative">
                             <Video className="w-4 h-4 text-gray-400 absolute left-3 top-3" />
@@ -1610,7 +1445,7 @@ export function CreateModuleWizardClient({
                             />
                           </div>
                           <p className="text-[11px] text-gray-500">
-                            Paste a YouTube, Vimeo, or direct clinical training link. A reference record will be attached cleanly for mentees.
+                            Paste a YouTube, Vimeo, or direct clinical training video link.
                           </p>
                           {step2Errors.fileOrUrl && (
                             <p className="text-red-500 text-xs flex items-center gap-1 mt-1 font-medium">
@@ -1623,7 +1458,15 @@ export function CreateModuleWizardClient({
                       /* File Upload Zone */
                       <div className="space-y-2">
                         <label className="text-xs font-bold text-gray-800">
-                          Upload Document File <span className="text-red-500">*</span>
+                          Upload{" "}
+                          {materialType === "pdf"
+                            ? "PDF Document"
+                            : materialType === "presentation"
+                            ? "Presentation Slides"
+                            : materialType === "video"
+                            ? "Video File"
+                            : "Audio Recording"}{" "}
+                          <span className="text-red-500">*</span>
                         </label>
 
                         <input
@@ -1654,12 +1497,17 @@ export function CreateModuleWizardClient({
                             </div>
                             <div>
                               <p className="text-sm font-semibold text-gray-900">
-                                Click to browse or drag and drop your file here
+                                Click to browse or drag and drop your{" "}
+                                {materialType === "pdf" ? "PDF" : materialType} file here
                               </p>
                               <p className="text-xs text-gray-500 mt-1">
-                                {materialCategory === "POWERPOINT_PRESENTATION"
-                                  ? "PPT, PPTX, PDF, Video, or Audio files up to 100MB"
-                                  : "PDF or PowerPoint (.ppt, .pptx) files up to 50MB"}
+                                {materialType === "pdf"
+                                  ? "PDF (.pdf) files up to 50MB"
+                                  : materialType === "presentation"
+                                  ? "PowerPoint (.ppt, .pptx, .odp) files up to 50MB"
+                                  : materialType === "video"
+                                  ? "Video (.mp4, .webm, .mov, .mkv) files up to 100MB"
+                                  : "Audio (.mp3, .wav, .m4a, .ogg) files up to 100MB"}
                               </p>
                             </div>
                           </div>

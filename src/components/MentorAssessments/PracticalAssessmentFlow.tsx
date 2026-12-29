@@ -976,7 +976,7 @@ export function PracticalAssessmentFlow({
                     const suffix = conflict?.exactMatch
                       ? " — Already assigned"
                       : conflict?.areaMatch
-                        ? ` — Active course assessment #${conflict.areaMatch.id}`
+                        ? " — Active course assessment"
                         : "";
                     return (
                       <option key={m.id} value={String(m.id)}>
@@ -1003,9 +1003,7 @@ export function PracticalAssessmentFlow({
                   </div>
                 ) : selectedMenteeConflict.areaMatch ? (
                   <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950 mt-2">
-                    <strong>{selectedMentee?.name}</strong> already has an assessment (
-                    <strong>#{selectedMenteeConflict.areaMatch.id}</strong>) in this thematic area. Assigning this checklist links directly to Assessment #
-                    {selectedMenteeConflict.areaMatch.id} so all modules combine toward finalization.
+                    <strong>{selectedMentee?.name}</strong> already has an active assessment in this thematic area. Assigning this checklist links it directly to that course assessment so all modules combine toward finalization.
                   </div>
                 ) : null}
                 {mentees.length === 0 && (

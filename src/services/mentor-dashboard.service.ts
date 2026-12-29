@@ -2,7 +2,12 @@ import { apiClient } from "@/lib/api-client";
 import { ENDPOINTS } from "@/services/endpoints";
 import { getMyMentees } from "@/services/my-mentees.service";
 import { getAssessments, parseAssessmentSummary } from "@/services/mentor-assessments.service";
-import { getMentorModuleCompletionActions } from "@/services/notifications.service";
+import {
+    formatNotificationCopy,
+    getLocalDeletedIds,
+    getMentorModuleCompletionActions,
+    isMenteeSelfNotification,
+} from "@/services/notifications.service";
 import type {
     ActivityItem,
     ActivityKind,
@@ -231,9 +236,11 @@ export async function getMentorDashboard(mentorIdOverride?: string | number): Pr
             schedule.filter((s) => s.status === "UPCOMING" || s.status === "NOW").length;
 
         // 5. Recent Activity Feed (Combine pending completion actions, notifications, assessments, sessions & activity logs)
+        const deletedIds = getLocalDeletedIds();
         const rankedActivity: Array<{ sortTs: number; item: ActivityItem }> = [];
 
         for (const act of completionActions) {
+            if (deletedIds.has(act.id)) continue;
             const ts = act.completedAt ? new Date(act.completedAt).getTime() : Date.now();
             rankedActivity.push({
                 sortTs: Number.isNaN(ts) ? Date.now() : ts,
@@ -262,24 +269,40 @@ export async function getMentorDashboard(mentorIdOverride?: string | number): Pr
         const rawNotifications = extractItemsArray(notificationsRes);
         for (let i = 0; i < rawNotifications.length; i++) {
             const n = rawNotifications[i];
-            const title = String(n.title ?? "").trim();
-            const message = String(n.message ?? n.body ?? "").trim();
-            if (!title && !message) continue;
+            const nId = String(n.id ?? i);
+            if (deletedIds.has(nId)) continue;
+            const rawTitle = String(n.title ?? "").trim();
+            const rawMessage = String(n.message ?? n.body ?? "").trim();
+            if (!rawTitle && !rawMessage) continue;
+            if (isMenteeSelfNotification(rawTitle, rawMessage)) {
+                continue;
+            }
+            const formatted = formatNotificationCopy(rawTitle, rawMessage, "Clinical Update");
             const createdAt = String(n.created_at ?? n.createdAt ?? "");
             const ts = createdAt ? new Date(createdAt).getTime() : 0;
-            const lower = `${title} ${message}`.toLowerCase();
+            const lower = `${formatted.title} ${formatted.message}`.toLowerCase();
             const kind: ActivityKind = lower.includes("message")
                 ? "MESSAGE"
                 : lower.includes("assessment")
                   ? "MISSED_ASSESSMENT"
                   : "LOGBOOK";
+            const rawHref =
+                typeof n.action_url === "string" && n.action_url ? n.action_url : "";
+            const resolvedHref =
+                rawHref && !rawHref.toLowerCase().includes("/my-assessments")
+                    ? rawHref
+                    : kind === "MESSAGE"
+                      ? "/messaging"
+                      : lower.includes("module") || lower.includes("pre-exam") || lower.includes("post-exam")
+                        ? "/learning/modules"
+                        : "/my-assessments";
             rankedActivity.push({
                 sortTs: Number.isNaN(ts) ? 0 : ts,
                 item: {
-                    id: `notif-${String(n.id ?? i)}`,
+                    id: `notif-${nId}`,
                     kind,
-                    actor: title || "Clinical Update",
-                    text: message || "Updated clinical activity.",
+                    actor: formatted.title,
+                    text: formatted.message || "Updated clinical activity.",
                     timeAgo: formatTimeAgo(createdAt),
                     actionLabel:
                         kind === "MESSAGE"
@@ -287,12 +310,7 @@ export async function getMentorDashboard(mentorIdOverride?: string | number): Pr
                             : kind === "MISSED_ASSESSMENT"
                               ? "Open Assessments →"
                               : "View Details →",
-                    href:
-                        typeof n.action_url === "string" && n.action_url
-                            ? n.action_url
-                            : kind === "MESSAGE"
-                              ? "/messaging"
-                              : "/my-assessments",
+                    href: resolvedHref,
                 },
             });
         }

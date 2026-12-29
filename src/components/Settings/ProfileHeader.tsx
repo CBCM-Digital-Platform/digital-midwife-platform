@@ -1,10 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { Briefcase, Building2, Camera } from "lucide-react";
+import { Briefcase, Building2 } from "lucide-react";
 import type { AdminProfile } from "@/types/settings";
-
-const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2 MB
 
 function initials(name: string) {
     return name
@@ -25,39 +22,6 @@ function formatMemberSince(iso: string) {
 }
 
 export default function ProfileHeader({ profile }: { profile: AdminProfile }) {
-    const [preview, setPreview] = useState<string | null>(profile.avatarUrl);
-    const [error, setError] = useState<string | null>(null);
-    const objectUrl = useRef<string | null>(null);
-    const fileInput = useRef<HTMLInputElement>(null);
-
-    useEffect(() => {
-        return () => {
-            if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
-        };
-    }, []);
-
-    const onPick = (e: ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        e.target.value = ""; // allow picking the same file again
-        if (!file) return;
-
-        if (!file.type.startsWith("image/")) {
-            setError("Please choose an image file.");
-            return;
-        }
-        if (file.size > MAX_AVATAR_BYTES) {
-            setError("Image must be 2 MB or smaller.");
-            return;
-        }
-
-        if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
-        const url = URL.createObjectURL(file);
-        objectUrl.current = url;
-        setPreview(url);
-        setError(null);
-        // TODO: upload the file to the backend and store the returned avatar URL
-    };
-
     const active = profile.status === "ACTIVE";
 
     return (
@@ -68,10 +32,10 @@ export default function ProfileHeader({ profile }: { profile: AdminProfile }) {
             <div className="relative flex flex-wrap items-start justify-between gap-4">
                 <div className="flex items-center gap-5">
                     <div className="relative h-24 w-24 shrink-0">
-                        {preview ? (
+                        {profile.avatarUrl ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img
-                                src={preview}
+                                src={profile.avatarUrl}
                                 alt={`${profile.fullName} profile photo`}
                                 className="h-24 w-24 rounded-full object-cover"
                             />
@@ -80,21 +44,6 @@ export default function ProfileHeader({ profile }: { profile: AdminProfile }) {
                                 {initials(profile.fullName)}
                             </div>
                         )}
-                        <button
-                            type="button"
-                            aria-label="Change profile photo"
-                            onClick={() => fileInput.current?.click()}
-                            className="absolute bottom-0 right-0 flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-[#0B5D3B] text-white hover:bg-[#094d31]"
-                        >
-                            <Camera className="h-4 w-4" />
-                        </button>
-                        <input
-                            ref={fileInput}
-                            type="file"
-                            accept="image/*"
-                            onChange={onPick}
-                            className="hidden"
-                        />
                     </div>
 
                     <div>
@@ -107,7 +56,6 @@ export default function ProfileHeader({ profile }: { profile: AdminProfile }) {
                             <Briefcase className="h-4 w-4" />
                             {profile.position}
                         </p>
-                        {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
                     </div>
                 </div>
 

@@ -154,12 +154,7 @@ export async function addContent(
       backendCategory === "FACILITATOR_GUIDE";
 
     // Detect actual file type from uploaded file to prevent MIME type mismatch errors on the backend
-    const resolvedInputType =
-      payload.type === "link"
-        ? /youtube\.com|youtu\.be|vimeo\.com/i.test(trimmedUrl)
-          ? "video"
-          : "presentation"
-        : payload.type;
+    const resolvedInputType = payload.type === "link" ? "video" : payload.type;
     const detectedType = detectBackendResourceType(resolvedInputType, payload.file);
 
     const rawData = await createResource({
@@ -299,11 +294,7 @@ export async function updateContent(
 
   const detectedType = payload.type
     ? detectBackendResourceType(
-        payload.type === "link" && isExternalLink
-          ? /youtube\.com|youtu\.be|vimeo\.com/i.test(trimmedUrl)
-            ? "video"
-            : "presentation"
-          : payload.type,
+        payload.type === "link" && isExternalLink ? "video" : payload.type,
         payload.file
       )
     : payload.file

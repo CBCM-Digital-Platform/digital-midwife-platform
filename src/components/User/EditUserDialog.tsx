@@ -154,8 +154,20 @@ export function EditUserDialog({
       onUserUpdated(updated);
       onOpenChange(false);
     } catch (err: any) {
+      const rawMsg = String(err?.message || "").trim();
+      const lowerMsg = rawMsg.toLowerCase();
+      const isEmailConflict =
+        err?.status === 409 ||
+        (lowerMsg.includes("email") &&
+          (lowerMsg.includes("already exists") ||
+            lowerMsg.includes("already registered") ||
+            lowerMsg.includes("taken") ||
+            lowerMsg.includes("duplicate")));
+
       setSubmitError(
-        err?.message || "Failed to update user details. Please check inputs and try again."
+        isEmailConflict
+          ? "An account with this email already exists. Please use a different email address."
+          : rawMsg || "Failed to update user details. Please check inputs and try again."
       );
     } finally {
       setIsSubmitting(false);

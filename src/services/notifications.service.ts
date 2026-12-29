@@ -110,6 +110,46 @@ export function setLocalAllRead(role?: string, value: boolean = true) {
   }
 }
 
+export function isMenteeSelfNotification(title?: string, message?: string): boolean {
+  const combined = `${title ?? ""} ${message ?? ""}`.toLowerCase();
+  const titleLower = String(title ?? "").trim().toLowerCase();
+  return (
+    titleLower === "batch completed" ||
+    /\byou completed\b/.test(combined) ||
+    /\byour pre[_\s-]?test\b/.test(combined) ||
+    /\byour post[_\s-]?test\b/.test(combined) ||
+    /\byour pre-exam\b/.test(combined) ||
+    /\byour post-exam\b/.test(combined)
+  );
+}
+
+export function formatNotificationCopy(
+  rawTitle?: string,
+  rawMessage?: string,
+  fallbackTitle = "Notification"
+): { title: string; message: string } {
+  let title = String(rawTitle ?? "").trim() || fallbackTitle;
+  let message = String(rawMessage ?? "").trim();
+
+  if (/^batch completed$/i.test(title)) {
+    title = "Module Completed";
+  } else if (/^pre[_\s-]?test completed$/i.test(title)) {
+    title = "Pre-Exam Completed";
+  } else if (/^post[_\s-]?test completed$/i.test(title)) {
+    title = "Post-Exam Completed";
+  } else {
+    title = title
+      .replace(/\bPRE_TEST\b/g, "Pre-Exam")
+      .replace(/\bPOST_TEST\b/g, "Post-Exam");
+  }
+
+  message = message
+    .replace(/\bPRE_TEST\b/g, "Pre-Exam")
+    .replace(/\bPOST_TEST\b/g, "Post-Exam");
+
+  return { title, message };
+}
+
 function normalizeNotification(raw: any, role?: string): AppNotification {
   const id = String(raw?.id ?? raw?._id ?? "");
   const isReadRaw =
@@ -179,18 +219,23 @@ function normalizeNotification(raw: any, role?: string): AppNotification {
     actionUrl = "/learning/modules";
   }
 
-  const title =
+  const rawTitle =
     raw?.title ??
     raw?.subject ??
     (type.includes("message") ? "New message" : "Notification");
 
-  const message = raw?.message ?? raw?.body ?? raw?.content ?? "";
+  const rawMessage = raw?.message ?? raw?.body ?? raw?.content ?? "";
+  const formatted = formatNotificationCopy(
+    rawTitle,
+    rawMessage,
+    type.includes("message") ? "New message" : "Notification"
+  );
 
   return {
     id,
     userId: raw?.user_id ?? raw?.userId,
-    title,
-    message,
+    title: formatted.title,
+    message: formatted.message,
     type: ["info", "success", "warning", "alert", "system"].includes(type) ? type : "info",
     category: category || (type.includes("message") ? "mentorship" : "general"),
     isRead,
@@ -522,8 +567,14 @@ export async function getNotifications(role?: string): Promise<AppNotification[]
       : [];
 
     if (rawList.length > 0) {
+      const isNonMenteeRole =
+        normalizedRole === "mentor" ||
+        normalizedRole.includes("admin");
       for (const item of rawList) {
         const n = normalizeNotification(item, role);
+        if (isNonMenteeRole && isMenteeSelfNotification(n.title, n.message)) {
+          continue;
+        }
         if (!deletedIds.has(n.id)) {
           resultList.push(n);
         }

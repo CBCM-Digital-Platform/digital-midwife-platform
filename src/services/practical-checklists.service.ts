@@ -27,7 +27,6 @@ export interface PracticalChecklistItem {
   item_text: string;
   is_required?: boolean;
   is_critical?: boolean;
-  weight?: number;
   sort_order?: number;
 }
 
@@ -164,10 +163,6 @@ function normalizeChecklistItem(rawItem: unknown): PracticalChecklistItem {
     is_required:
       rec.is_required !== undefined ? Boolean(rec.is_required) : true,
     is_critical: Boolean(rec.is_critical),
-    weight:
-      rec.weight !== undefined && Number.isFinite(Number(rec.weight))
-        ? Number(rec.weight)
-        : undefined,
     sort_order: Number.isFinite(sortOrderNum) ? sortOrderNum : undefined,
   };
 }

@@ -1126,6 +1126,9 @@ export function isAssessmentMaterial(item: {
 }
 
 function emitNotificationsRefresh(): void {
+  import("@/services/notifications.service")
+    .then((m) => m.clearMentorActionsNotificationCache())
+    .catch(() => {});
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("notifications:refresh"));
   }
