@@ -120,9 +120,16 @@ function getMenteeAreaProgressSummary(
   flow?: MenteeCourseFlowContext
 ) {
   const stage = flow?.stage ?? 1;
-  const sortedModules = [...area.modules].sort(
-    (a, b) => Number(a.order ?? 0) - Number(b.order ?? 0)
-  );
+  const sortedModules = [...area.modules].sort((a, b) => {
+    const orderDiff = Number(a.order ?? 0) - Number(b.order ?? 0);
+    if (orderDiff !== 0) return orderDiff;
+    const idA = Number(a.id);
+    const idB = Number(b.id);
+    if (Number.isFinite(idA) && Number.isFinite(idB) && idA !== idB) {
+      return idA - idB;
+    }
+    return a.title.localeCompare(b.title, undefined, { numeric: true });
+  });
   const currentModule =
     sortedModules.find(
       (m) => !flow?.moduleProgressMap?.[String(m.id)]?.completed
@@ -208,6 +215,7 @@ export function LearningModulesListClient({
   const [isLoadingCourseFlow, setIsLoadingCourseFlow] = useState(false);
   const [activeExamModalBank, setActiveExamModalBank] = useState<StageExamBank | null>(null);
   const [examSubmitResult, setExamSubmitResult] = useState<ExamStageResult | null>(null);
+  const [isExamSessionLocked, setIsExamSessionLocked] = useState(false);
 
   // Mentor Cohort Readiness summary for active Thematic Area
   const [cohortReadiness, setCohortReadiness] = useState<{
@@ -850,6 +858,7 @@ export function LearningModulesListClient({
 
   const handleOpenCourseExam = (bank: StageExamBank) => {
     setExamSubmitResult(null);
+    setIsExamSessionLocked(false);
     setActiveExamModalBank(bank);
   };
 
@@ -907,15 +916,8 @@ export function LearningModulesListClient({
       return a.title.localeCompare(b.title, undefined, { numeric: true });
     };
 
-    return [...baseList].sort((a, b) => {
-      if (isMentee && courseFlow && courseFlow.stage >= 2) {
-        const aDone = Boolean(courseFlow.moduleProgressMap?.[String(a.id)]?.completed);
-        const bDone = Boolean(courseFlow.moduleProgressMap?.[String(b.id)]?.completed);
-        if (aDone !== bDone) return aDone ? 1 : -1;
-      }
-      return compareOrder(a, b);
-    });
-  }, [selectedArea, search, isMentee, courseFlow]);
+    return [...baseList].sort(compareOrder);
+  }, [selectedArea, search]);
 
   if (isFacilityAdmin) {
     return null;
@@ -1561,16 +1563,16 @@ export function LearningModulesListClient({
               : ([
                   { id: "all", label: "Course Outline" },
                   {
+                    id: "modules",
+                    label: `Course Modules (${selectedArea.modules.length})`,
+                  },
+                  {
                     id: "manuals",
                     label: `Participant Manual (${selectedArea.manuals.length})`,
                   },
                   {
                     id: "guides",
                     label: `Facilitator Guide (${selectedArea.guides.length})`,
-                  },
-                  {
-                    id: "modules",
-                    label: `Course Modules (${selectedArea.modules.length})`,
                   },
                   ...(!isMentor
                     ? [
@@ -2054,15 +2056,10 @@ export function LearningModulesListClient({
             </div>
           ) : null;
 
-            return isMentee ? (
+            return (
               <>
                 {modulesSection}
                 {manualsSection}
-              </>
-            ) : (
-              <>
-                {manualsSection}
-                {modulesSection}
               </>
             );
           })()}
@@ -2339,17 +2336,30 @@ export function LearningModulesListClient({
       {isMentee && (
         <Dialog
           open={Boolean(activeExamModalBank)}
+          disablePointerDismissal={isExamSessionLocked}
           onOpenChange={(open) => {
+            if (!open && isExamSessionLocked) {
+              return;
+            }
             if (!open) {
+              setIsExamSessionLocked(false);
               setActiveExamModalBank(null);
               setExamSubmitResult(null);
             }
           }}
         >
-          <DialogContent className="w-[95vw] max-w-4xl sm:max-w-4xl bg-white p-6 sm:p-8 rounded-2xl shadow-xl max-h-[90vh] overflow-y-auto">
+          <DialogContent
+            showCloseButton={!isExamSessionLocked}
+            className={cn(
+              "bg-white overflow-y-auto shadow-xl",
+              isExamSessionLocked
+                ? "w-screen h-screen max-w-none sm:max-w-none rounded-none border-0 p-4 sm:p-8 max-h-screen"
+                : "w-[95vw] max-w-4xl sm:max-w-4xl p-6 sm:p-8 rounded-2xl max-h-[90vh]"
+            )}
+          >
             {activeExamModalBank && (
               <>
-                <DialogHeader className="pb-3 border-b border-gray-100">
+                <DialogHeader className="pb-3 border-b border-gray-100 max-w-5xl mx-auto w-full">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge className="bg-[#194611] text-white text-[10px]">
                       {activeExamModalBank.stage === "PRE_TEST"
@@ -2372,7 +2382,7 @@ export function LearningModulesListClient({
                   </DialogDescription>
                 </DialogHeader>
 
-                <div className="py-3">
+                <div className="py-3 max-w-5xl mx-auto w-full">
                   <TimedExamRunner
                     key={`${activeExamModalBank.id}-${activeExamModalBank.stage}`}
                     bank={activeExamModalBank}
@@ -2382,10 +2392,12 @@ export function LearningModulesListClient({
                         ? "Submit Pre-Exam & Unlock Modules"
                         : "Submit Post-Exam"
                     }
+                    onRunningStateChange={setIsExamSessionLocked}
                     onAttemptFinalized={(result) =>
                       handleExamAttemptFinalized(activeExamModalBank, result)
                     }
                     onDone={() => {
+                      setIsExamSessionLocked(false);
                       setActiveExamModalBank(null);
                       setExamSubmitResult(null);
                     }}

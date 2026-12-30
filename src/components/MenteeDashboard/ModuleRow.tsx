@@ -97,7 +97,8 @@ export function ModuleRow({ module: m }: { module: CurriculumModule }) {
 
   const pct = pctOf(m.lessonsDone, m.lessonsTotal);
   const href = m.href || `/learning/modules/${m.id}`;
-  const title = `Module ${m.number}: ${m.title}`;
+  const hasModulePrefix = /^module\s+\d+\b/i.test(m.title.trim());
+  const title = hasModulePrefix ? m.title : `Module ${m.number}: ${m.title}`;
   const rowBase =
     "flex flex-wrap items-center justify-between gap-2 rounded-lg px-4 py-3 text-sm transition";
 

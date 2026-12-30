@@ -755,11 +755,17 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
     const durationMins = asNumber(
       modSource.estimatedDurationMinutes ?? modSource.estimated_duration_minutes
     );
-    const orderNum = asNumber(modSource.orderNumber ?? modSource.order_number);
+    const orderNum = asNumber(
+      modSource.orderIndex ??
+        modSource.order_index ??
+        modSource.orderNumber ??
+        modSource.order_number ??
+        modSource.order
+    );
 
     const modItem: CurriculumModule = {
       id: String(moduleId),
-      number: orderNum && orderNum > 0 ? orderNum : idx + 1,
+      number: orderNum && orderNum > 0 ? orderNum : 0,
       title: moduleTitle,
       href: `/learning/modules/${moduleId}`,
       kind: areaTitle,
@@ -814,16 +820,27 @@ export async function getMenteeDashboard(): Promise<MenteeDashboardData> {
       flow!.pretestCompletedAt === null;
 
     const sortedModules = [...group.modules]
-      .sort((a, b) => a.number - b.number)
-      .map((m) =>
-        preExamMissing && m.status !== "PASSED"
+      .sort((a, b) => {
+        if (a.number > 0 && b.number > 0 && a.number !== b.number) {
+          return a.number - b.number;
+        }
+        const idA = Number(a.id);
+        const idB = Number(b.id);
+        if (Number.isFinite(idA) && Number.isFinite(idB) && idA !== idB) {
+          return idA - idB;
+        }
+        return a.title.localeCompare(b.title, undefined, { numeric: true });
+      })
+      .map((m, mIdx) => {
+        const numbered = { ...m, number: mIdx + 1 };
+        return preExamMissing && numbered.status !== "PASSED"
           ? {
-              ...m,
+              ...numbered,
               status: "AVAILABLE" as ModuleStatus,
               lockedNote: "Complete Baseline Pre-Exam first",
             }
-          : m
-      );
+          : numbered;
+      });
     const allPassed =
       sortedModules.length > 0 &&
       sortedModules.every((m) => m.status === "PASSED");

@@ -1,709 +1,1107 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Building2,
-  ShieldCheck,
-  Layers,
-  FileSpreadsheet,
-  Download,
-  RotateCcw,
-  Search,
-  MapPin,
-  Filter,
-  Activity,
+  AlertTriangle,
+  Award,
   BarChart3,
-  Eye,
+  Building2,
+  CheckCircle2,
+  Clock,
+  Download,
+  Loader2,
+  RotateCcw,
+  TrendingUp,
 } from "lucide-react";
 import type { Facility } from "@/types/facility";
-import type { FacilityAdmin } from "@/types/facility-admin";
+import type {
+  AdminCertificationLedgerData,
+  AdminExportType,
+  AdminFacilityComparisonData,
+  AdminOutcomeGroupBy,
+  AdminReportFilters,
+  AdminReportsBundle,
+  ReportTrendInterval,
+  SortOrder,
+} from "@/types/report";
 import type { ThematicArea } from "@/types/thematic-area";
-import type { ActivityLogRecord, SuperAdminReportData } from "@/types/report";
-import { getActivityLogById } from "@/services/super-admin-reports.service";
+import {
+  exportAdminReportCsv,
+  getAdminCertificationLedger,
+  getAdminFacilityComparison,
+  getAdminLearningOutcomes,
+  getAdminOsceFailures,
+  getAdminReportsBundle,
+  getAdminTrends,
+} from "@/services/admin-reports.service";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatCard } from "@/components/common/StatCard";
+import {
+  FunnelStageList,
+  PaginationBar,
+  SortableHeader,
+  TableSearchInput,
+  TrendSeriesTable,
+  fmtDateShort,
+  fmtInt,
+  fmtNum,
+  fmtPct,
+  fmtSignedLift,
+  triggerCsvDownload,
+} from "@/components/Reports/ReportVisuals";
 
 interface SuperAdminReportsViewProps {
   facilities: Facility[];
-  facilityAdmins: FacilityAdmin[];
   thematicAreas: ThematicArea[];
-  reportData: SuperAdminReportData;
+  initialBundle: AdminReportsBundle;
 }
 
-type ReportTab = "facilities" | "thematic" | "regional" | "activity";
+type AdminReportTab =
+  | "outcomes"
+  | "comparison"
+  | "diagnostics"
+  | "ledger";
+
+const EXPORT_OPTIONS: Array<{ value: AdminExportType; label: string }> = [
+  { value: "certification_ledger", label: "Certification Ledger" },
+  { value: "facility_comparison", label: "Facility Comparison" },
+  { value: "learning_outcomes", label: "Learning Outcomes" },
+  { value: "funnel", label: "Cohort Funnel" },
+  { value: "assessment_failures", label: "Exam Question Failures" },
+  { value: "osce_failures", label: "OSCE Step Failures" },
+];
+
+const LEDGER_STATUS_STYLE: Record<string, string> = {
+  Passed: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  "Cert Ready": "bg-green-100 text-[#194611] border-emerald-300",
+  "Needs Remediation": "bg-amber-50 text-amber-800 border-amber-200",
+  Incomplete: "bg-gray-100 text-gray-600 border-gray-200",
+};
+
 export function SuperAdminReportsView({
-  facilities: initialFacilities,
-  facilityAdmins,
-  thematicAreas: initialThematicAreas,
-  reportData,
+  facilities,
+  thematicAreas,
+  initialBundle,
 }: SuperAdminReportsViewProps) {
-  const [activeTab, setActiveTab] = useState<ReportTab>("facilities");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedRegion, setSelectedRegion] = useState("ALL");
-  const [selectedType, setSelectedType] = useState("ALL");
-  const [selectedLog, setSelectedLog] = useState<ActivityLogRecord | null>(null);
-  const [isLogLoading, setIsLogLoading] = useState(false);
-  const [logError, setLogError] = useState<string | null>(null);
-  const thematicAreas = initialThematicAreas;
+  const [activeTab, setActiveTab] = useState<AdminReportTab>("outcomes");
+  const [bundle, setBundle] = useState<AdminReportsBundle>(initialBundle);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
-  // Map of facilityId -> facility name
-  const facilityNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    initialFacilities.forEach((f) => {
-      if (f.id && f.name) map.set(String(f.id), f.name);
-    });
-    return map;
-  }, [initialFacilities]);
+  // Shared Admin Report Filters
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [region, setRegion] = useState<string>("ALL");
+  const [facilityId, setFacilityId] = useState<string>("ALL");
+  const [thematicAreaId, setThematicAreaId] = useState<string>("ALL");
+  const [search, setSearch] = useState("");
 
-  // Map of facilityId -> facilityAdmin
-  const adminByFacility = useMemo(() => {
-    const map = new Map<string, FacilityAdmin>();
-    facilityAdmins.forEach((admin) => {
-      if (admin.facilityId !== undefined && admin.facilityId !== null) {
-        map.set(String(admin.facilityId), admin);
-      }
-    });
-    return map;
-  }, [facilityAdmins]);
+  // Section-specific controls
+  const [outcomeGroupBy, setOutcomeGroupBy] =
+    useState<AdminOutcomeGroupBy>("thematic_area");
+  const [trendInterval, setTrendInterval] = useState<ReportTrendInterval>("month");
+  const [osceCriticalOnly, setOsceCriticalOnly] = useState(false);
 
-  // Unique filter lists
+  // Facility comparison table state
+  const [comparisonData, setComparisonData] =
+    useState<AdminFacilityComparisonData>(initialBundle.facilityComparison);
+  const [compSort, setCompSort] = useState<string | undefined>(undefined);
+  const [compOrder, setCompOrder] = useState<SortOrder>("asc");
+
+  // Certification ledger table state
+  const [ledgerData, setLedgerData] = useState<AdminCertificationLedgerData>(
+    initialBundle.certificationLedger
+  );
+  const [ledgerSort, setLedgerSort] = useState<string | undefined>(undefined);
+  const [ledgerOrder, setLedgerOrder] = useState<SortOrder>("asc");
+
+  // Export state
+  const [exportType, setExportType] =
+    useState<AdminExportType>("certification_ledger");
+  const [isExporting, setIsExporting] = useState(false);
+
+  const isFirstRender = useRef(true);
+
   const regionsList = useMemo(() => {
     const set = new Set<string>();
-    initialFacilities.forEach((f) => {
-      if (f.region && f.region.trim()) set.add(f.region.trim());
+    facilities.forEach((f) => {
+      if (f.region?.trim()) set.add(f.region.trim());
     });
     return Array.from(set).sort();
-  }, [initialFacilities]);
+  }, [facilities]);
 
-  const facilityTypesList = useMemo(() => {
-    const set = new Set<string>();
-    initialFacilities.forEach((f) => {
-      if (f.type && f.type.trim()) set.add(f.type.trim());
+  const areaNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    thematicAreas.forEach((a) => {
+      if (a.id && a.name) map.set(String(a.id), a.name);
     });
-    return Array.from(set).sort();
-  }, [initialFacilities]);
+    return map;
+  }, [thematicAreas]);
 
-  // Build report rows from facility records without generating audit metrics.
-  const facilityAuditRecords = useMemo(() => {
-    return initialFacilities.map((facility) => {
-      const admin = adminByFacility.get(String(facility.id));
-
-      return {
-        id: facility.id,
-        code: facility.code || "",
-        name: facility.name,
-        type: facility.type || "",
-        region: facility.region || "",
-        adminName: admin ? admin.name : facility.contactPerson || "",
-        adminEmail: admin ? admin.email : facility.contactEmail || "",
-      };
-    });
-  }, [initialFacilities, adminByFacility]);
-
-  // Filtered Facility Records
   const filteredFacilities = useMemo(() => {
-    return facilityAuditRecords.filter((record) => {
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchesName = record.name.toLowerCase().includes(q);
-        const matchesCode = record.code.toLowerCase().includes(q);
-        const matchesAdmin = record.adminName.toLowerCase().includes(q);
-        const matchesRegion = record.region.toLowerCase().includes(q);
-        if (!matchesName && !matchesCode && !matchesAdmin && !matchesRegion) {
-          return false;
-        }
-      }
+    if (region === "ALL") return facilities;
+    return facilities.filter(
+      (f) => f.region?.trim().toLowerCase() === region.trim().toLowerCase()
+    );
+  }, [facilities, region]);
 
-      if (selectedRegion !== "ALL" && record.region !== selectedRegion) {
-        return false;
-      }
+  const activeFilters: AdminReportFilters = useMemo(
+    () => ({
+      date_from: dateFrom || undefined,
+      date_to: dateTo || undefined,
+      region: region !== "ALL" ? region : undefined,
+      facility_id: facilityId !== "ALL" ? Number(facilityId) : undefined,
+      thematic_area_id:
+        thematicAreaId !== "ALL" ? Number(thematicAreaId) : undefined,
+      search: search.trim() || undefined,
+    }),
+    [dateFrom, dateTo, region, facilityId, thematicAreaId, search]
+  );
 
-      if (selectedType !== "ALL" && record.type !== selectedType) {
-        return false;
-      }
-
-      return true;
-    });
-  }, [facilityAuditRecords, searchQuery, selectedRegion, selectedType]);
-
-  // Overall metrics come from the analytics APIs.
-  const { dashboard, activitySummary, activityLogs, activityLogTotal, refreshedAt } = reportData;
-
-  // Reset all filters
-  const handleResetFilters = () => {
-    setSearchQuery("");
-    setSelectedRegion("ALL");
-    setSelectedType("ALL");
-  };
-
-  const handleViewActivityLog = async (id: number) => {
-    setLogError(null);
-    setIsLogLoading(true);
+  // Re-fetch full bundle helper (shared across filter updates, manual refresh, and SSR recovery)
+  const refreshBundle = async (filters: AdminReportFilters) => {
+    setIsRefreshing(true);
+    setFetchError(null);
     try {
-      setSelectedLog(await getActivityLogById(id));
-    } catch (error) {
-      setLogError(error instanceof Error ? error.message : "Unable to load activity log details.");
+      const next = await getAdminReportsBundle(filters, {
+        outcomeGroupBy,
+        trendInterval,
+        osceCriticalOnly,
+        facilitySort: compSort,
+        facilityOrder: compOrder,
+        ledgerSort,
+        ledgerOrder,
+      });
+      setBundle(next);
+      setComparisonData(next.facilityComparison);
+      setLedgerData(next.certificationLedger);
+    } catch (err) {
+      setFetchError(
+        err instanceof Error ? err.message : "Failed to refresh admin reports."
+      );
     } finally {
-      setIsLogLoading(false);
+      setIsRefreshing(false);
     }
   };
 
-  // Export CSV for Facilities Audit
-  const handleExportCsv = () => {
-    const headers = [
-      "Facility Code",
-      "Facility Name",
-      "Type",
-      "Region",
-      "Appointed Administrator",
-    ];
-    const rows = filteredFacilities.map((f) => [
-      f.code,
-      `"${f.name}"`,
-      `"${f.type}"`,
-      `"${f.region}"`,
-      `"${f.adminName}"`,
-    ]);
-    const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", "national-facilities-report.csv");
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  // Re-fetch on mount if SSR reported errors (e.g., expired SSR token or cold start),
+  // and whenever global filters change (debounced for search).
+  useEffect(() => {
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      if (initialBundle.errors && initialBundle.errors.length > 0) {
+        void refreshBundle(activeFilters);
+      }
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      if (!active) return;
+      await refreshBundle(activeFilters);
+    }, 250);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeFilters]);
+
+  const handleOutcomeGroupChange = async (groupBy: AdminOutcomeGroupBy) => {
+    setOutcomeGroupBy(groupBy);
+    setFetchError(null);
+    try {
+      const next = await getAdminLearningOutcomes(activeFilters, groupBy);
+      setBundle((prev) => ({ ...prev, learningOutcomes: next }));
+    } catch (err) {
+      setFetchError(
+        err instanceof Error ? err.message : "Failed to load learning outcomes."
+      );
+    }
   };
 
-  // Export Thematic Area Summary CSV
-  const handleExportThematicCsv = () => {
-    const headers = ["Thematic Area Name", "Modules Count", "Competencies Count"];
-    const rows = thematicAreas.map((t) => [
-      `"${t.name}"`,
-      t.modulesCount ?? "",
-      t.competenciesCount ?? "",
-    ]);
-    const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", `thematic-areas-competency-report.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const handleTrendIntervalChange = async (interval: ReportTrendInterval) => {
+    setTrendInterval(interval);
+    setFetchError(null);
+    try {
+      const next = await getAdminTrends(activeFilters, interval);
+      setBundle((prev) => ({ ...prev, trends: next }));
+    } catch (err) {
+      setFetchError(
+        err instanceof Error ? err.message : "Failed to load performance trends."
+      );
+    }
   };
+
+  const handleOsceCriticalToggle = async (criticalOnly: boolean) => {
+    setOsceCriticalOnly(criticalOnly);
+    setFetchError(null);
+    try {
+      const next = await getAdminOsceFailures(activeFilters, criticalOnly);
+      setBundle((prev) => ({ ...prev, osceFailures: next }));
+    } catch (err) {
+      setFetchError(
+        err instanceof Error ? err.message : "Failed to load OSCE step failures."
+      );
+    }
+  };
+
+  const loadComparisonPage = async (
+    page: number,
+    sort = compSort,
+    order = compOrder
+  ) => {
+    setFetchError(null);
+    try {
+      const next = await getAdminFacilityComparison(activeFilters, {
+        page,
+        sort,
+        order,
+      });
+      setComparisonData(next);
+    } catch (err) {
+      setFetchError(
+        err instanceof Error ? err.message : "Failed to load facility comparison."
+      );
+    }
+  };
+
+  const handleCompSort = (field: string) => {
+    const nextOrder: SortOrder =
+      compSort === field && compOrder === "asc" ? "desc" : "asc";
+    setCompSort(field);
+    setCompOrder(nextOrder);
+    void loadComparisonPage(1, field, nextOrder);
+  };
+
+  const loadLedgerPage = async (
+    page: number,
+    sort = ledgerSort,
+    order = ledgerOrder
+  ) => {
+    setFetchError(null);
+    try {
+      const next = await getAdminCertificationLedger(activeFilters, {
+        page,
+        sort,
+        order,
+      });
+      setLedgerData(next);
+    } catch (err) {
+      setFetchError(
+        err instanceof Error ? err.message : "Failed to load certification ledger."
+      );
+    }
+  };
+
+  const handleLedgerSort = (field: string) => {
+    const nextOrder: SortOrder =
+      ledgerSort === field && ledgerOrder === "asc" ? "desc" : "asc";
+    setLedgerSort(field);
+    setLedgerOrder(nextOrder);
+    void loadLedgerPage(1, field, nextOrder);
+  };
+
+  const handleExportCsv = async () => {
+    setIsExporting(true);
+    setFetchError(null);
+    try {
+      const blob = await exportAdminReportCsv(exportType, activeFilters);
+      triggerCsvDownload(blob, `admin-${exportType}-report.csv`);
+    } catch (err) {
+      setFetchError(
+        err instanceof Error ? err.message : "Failed to export CSV report."
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleTabChange = (nextTab: AdminReportTab) => {
+    setActiveTab(nextTab);
+    if (search) setSearch("");
+  };
+
+  const handleResetFilters = () => {
+    setDateFrom("");
+    setDateTo("");
+    setRegion("ALL");
+    setFacilityId("ALL");
+    setThematicAreaId("ALL");
+    setSearch("");
+  };
+
+  const { outcomeSummary, learningOutcomes, trends, theoryVsPractical, funnel, assessmentFailures, osceFailures } =
+    bundle;
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
-      {/* 1. SUPER ADMIN REPORTS HEADER */}
+      {/* 1. HEADER */}
       <PageHeader
-        title="System & Facility Reports"
-        description="System analytics, facility records, learning progress, and activity logs."
+        title="System Outcome Reports"
+        description="Organization-wide competency outcomes, cohort funnels, exam diagnostics, facility comparison, and certification ledger."
         actions={
-          <>
-            <span className="text-xs text-gray-500 bg-white border border-gray-200 px-3 py-1.5 rounded-lg font-medium">
-              Refreshed: <span className="font-semibold text-gray-900">{refreshedAt}</span>
-            </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={exportType}
+              onChange={(e) => setExportType(e.target.value as AdminExportType)}
+              aria-label="Export report dataset"
+              className="h-8 rounded-lg border border-gray-200 bg-white pl-3 pr-8 text-xs font-medium text-gray-800 outline-none cursor-pointer"
+            >
+              {EXPORT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
-              onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold transition cursor-pointer"
+              disabled={isExporting}
+              onClick={() => void handleExportCsv()}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold transition cursor-pointer disabled:opacity-60"
             >
-              <Download className="h-3.5 w-3.5" />
-              <span>Export Audit CSV</span>
+              {isExporting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              <span>Export CSV</span>
             </button>
-            <button
-              type="button"
-              onClick={handleExportThematicCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FDD028] hover:bg-yellow-400 text-gray-900 text-xs font-semibold transition cursor-pointer"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5" />
-              <span>Export Thematic Areas</span>
-            </button>
-          </>
+          </div>
         }
       />
 
-      {/* 2. SUPER ADMIN COMPACT REPORT KPIS */}
+      {/* 2. OUTCOME SUMMARY STRIP */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
-          title="Facilities"
-          value={dashboard.facilities.total}
-          subtext={`${dashboard.cycles.active} active cycles · ${facilityAdmins.length} admins`}
-          icon={Building2}
+          title="Avg Knowledge Lift"
+          value={fmtSignedLift(outcomeSummary.avg_knowledge_lift)}
+          subtext={`${fmtInt(outcomeSummary.assessment_count)} assessments`}
+          icon={TrendingUp}
           iconBgColor="bg-green-50"
           iconColor="text-[#194611]"
         />
-
         <StatCard
-          title="Mentors & Mentees"
-          value={dashboard.mentors.total + dashboard.mentees.total}
-          subtext={`${dashboard.mentors.total} mentors · ${dashboard.mentees.total} mentees`}
-          icon={ShieldCheck}
-          iconBgColor="bg-blue-50"
-          iconColor="text-blue-600"
-        />
-
-        <StatCard
-          title="Assessments"
-          value={dashboard.assessments.finalized}
-          subtext={`${dashboard.assessments.finalized} finalized of ${dashboard.assessments.total}`}
-          icon={Layers}
-          iconBgColor="bg-amber-50"
-          iconColor="text-amber-600"
-        />
-
-        <StatCard
-          title="Activity Events"
-          value={activitySummary.total_events}
-          subtext={`${activitySummary.success} successful · ${activitySummary.failure} failed`}
-          icon={Activity}
+          title="Avg OSCE Score"
+          value={
+            outcomeSummary.avg_osce_score !== null
+              ? fmtPct(outcomeSummary.avg_osce_score)
+              : "—"
+          }
+          subtext="Practical evaluation mean"
+          icon={CheckCircle2}
           iconBgColor="bg-emerald-50"
-          iconColor="text-emerald-600"
+          iconColor="text-emerald-700"
+        />
+        <StatCard
+          title="Competency Pass Rate"
+          value={fmtPct(outcomeSummary.competency_pass_rate)}
+          subtext={`Cohort size: ${fmtInt(outcomeSummary.cohort_size)}`}
+          icon={Award}
+          iconBgColor="bg-amber-50"
+          iconColor="text-amber-700"
+        />
+        <StatCard
+          title="Avg Days to Complete"
+          value={
+            outcomeSummary.avg_days_to_complete !== null
+              ? `${fmtNum(outcomeSummary.avg_days_to_complete, 1)} days`
+              : "—"
+          }
+          subtext="End-to-end completion duration"
+          icon={Clock}
+          iconBgColor="bg-blue-50"
+          iconColor="text-blue-700"
         />
       </div>
 
-      {/* 3. REPORT VIEWS TAB NAVIGATION */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-200">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab("facilities")}
-            className={`px-4 py-2.5 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer flex items-center gap-2 ${
-              activeTab === "facilities"
-                ? "border-[#194611] text-[#194611] bg-emerald-50/50"
-                : "border-transparent text-gray-500 hover:text-gray-900 hover:bg-gray-50"
-            }`}
-          >
-            <Building2 className="w-4 h-4" />
-            <span>Facilities</span>
-          </button>
+      {/* 3. ROLE-TAILORED REPORT TABS */}
+      <div className="flex flex-wrap items-center gap-1 border-b border-gray-200">
+        {(
+          [
+            { id: "outcomes", label: "Outcomes & Funnel", icon: BarChart3 },
+            { id: "comparison", label: "Facility Comparison", icon: Building2 },
+            { id: "diagnostics", label: "Diagnostics", icon: AlertTriangle },
+            { id: "ledger", label: "Certification Ledger", icon: Award },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleTabChange(tab.id)}
+              className={`px-4 py-2.5 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer flex items-center gap-2 ${
+                activeTab === tab.id
+                  ? "border-[#194611] text-[#194611] bg-emerald-50/50"
+                  : "border-transparent text-gray-500 hover:text-gray-900 hover:bg-gray-50"
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab("thematic")}
-            className={`px-4 py-2.5 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer flex items-center gap-2 ${
-              activeTab === "thematic"
-                ? "border-[#194611] text-[#194611] bg-emerald-50/50"
-                : "border-transparent text-gray-500 hover:text-gray-900 hover:bg-gray-50"
-            }`}
-          >
-            <Layers className="w-4 h-4" />
-            <span>Thematic Areas</span>
-          </button>
+      {/* 4. SINGLE-ROW REPORT FILTER BAR */}
+      <div className="bg-white rounded-xl border border-gray-200 px-3 py-2.5 shadow-xs flex items-center justify-between gap-2 overflow-x-auto">
+        <div className="flex items-center gap-2 shrink-0">
+          <input
+            type="date"
+            value={dateFrom}
+            max={dateTo || undefined}
+            onChange={(e) => setDateFrom(e.target.value)}
+            aria-label="Date from"
+            className="h-8 px-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700"
+          />
+          <span className="text-xs text-gray-400">–</span>
+          <input
+            type="date"
+            value={dateTo}
+            min={dateFrom || undefined}
+            onChange={(e) => setDateTo(e.target.value)}
+            aria-label="Date to"
+            className="h-8 px-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700"
+          />
 
-          <button
-            type="button"
-            onClick={() => setActiveTab("activity")}
-            className={`px-4 py-2.5 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer flex items-center gap-2 ${
-              activeTab === "activity"
-                ? "border-[#194611] text-[#194611] bg-emerald-50/50"
-                : "border-transparent text-gray-500 hover:text-gray-900 hover:bg-gray-50"
-            }`}
-          >
-            <Activity className="w-4 h-4" />
-            <span>Activity Logs</span>
-          </button>
+          {activeTab !== "comparison" && filteredFacilities.length > 0 && (
+            <select
+              value={facilityId}
+              onChange={(e) => setFacilityId(e.target.value)}
+              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer max-w-[180px]"
+            >
+              <option value="ALL">All Facilities</option>
+              {filteredFacilities.map((f) => (
+                <option key={f.id} value={String(f.id)}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          )}
 
-          <button
-            type="button"
-            onClick={() => setActiveTab("regional")}
-            className={`px-4 py-2.5 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer flex items-center gap-2 ${
-              activeTab === "regional"
-                ? "border-[#194611] text-[#194611] bg-emerald-50/50"
-                : "border-transparent text-gray-500 hover:text-gray-900 hover:bg-gray-50"
-            }`}
-          >
-            <BarChart3 className="w-4 h-4" />
-            <span>Regional & Network Distribution</span>
-          </button>
+          {regionsList.length > 0 && (
+            <select
+              value={region}
+              onChange={(e) => {
+                const nextRegion = e.target.value;
+                setRegion(nextRegion);
+                if (nextRegion !== "ALL" && facilityId !== "ALL") {
+                  const chosen = facilities.find(
+                    (f) => String(f.id) === facilityId
+                  );
+                  if (
+                    chosen &&
+                    chosen.region?.trim().toLowerCase() !==
+                      nextRegion.trim().toLowerCase()
+                  ) {
+                    setFacilityId("ALL");
+                  }
+                }
+              }}
+              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer max-w-[150px]"
+            >
+              <option value="ALL">All Regions</option>
+              {regionsList.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {thematicAreas.length > 0 && (
+            <select
+              value={thematicAreaId}
+              onChange={(e) => setThematicAreaId(e.target.value)}
+              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer max-w-[180px]"
+            >
+              <option value="ALL">All Thematic Areas</option>
+              {thematicAreas.map((a) => (
+                <option key={a.id} value={String(a.id)}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
+        <div className="flex items-center gap-2 shrink-0">
+          {isRefreshing && (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#194611]" />
+          )}
+          <button
+            type="button"
+            onClick={handleResetFilters}
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-100 transition cursor-pointer whitespace-nowrap"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Reset</span>
+          </button>
+        </div>
       </div>
 
-      {/* 4. TAB CONTENT: 1. FACILITY COMPLIANCE & AUDIT MATRIX */}
-      {activeTab === "facilities" && (
-        <div className="space-y-4">
-          {/* Filter Bar */}
-          <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-xs space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              {/* Search */}
-              <div className="relative w-full sm:flex-1 sm:max-w-md">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search by facility name, code, administrator, or region..."
-                  className="w-full pl-10 pr-4 py-2 bg-gray-50/70 border border-gray-200 rounded-lg text-xs placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#194611]/20 focus:border-[#194611]"
-                />
-              </div>
-
-              {/* Reset Filters */}
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-gray-800 transition cursor-pointer self-end sm:self-center"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reset Filters</span>
-              </button>
-            </div>
-
-            {/* Filter Dropdowns */}
-            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100">
-              <span className="text-xs font-semibold text-gray-500 flex items-center gap-1 mr-1">
-                <Filter className="h-3.5 w-3.5" />
-                Filter by:
-              </span>
-
-              {/* Region Filter */}
-              <select
-                value={selectedRegion}
-                onChange={(e) => setSelectedRegion(e.target.value)}
-                className="pl-3 pr-8 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 hover:bg-gray-100 focus:outline-none cursor-pointer"
-              >
-                <option value="ALL">All Regions ({regionsList.length})</option>
-                {regionsList.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-
-              {/* Facility Type Filter */}
-              <select
-                value={selectedType}
-                onChange={(e) => setSelectedType(e.target.value)}
-                className="pl-3 pr-8 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 hover:bg-gray-100 focus:outline-none cursor-pointer"
-              >
-                <option value="ALL">All Facility Types ({facilityTypesList.length})</option>
-                {facilityTypesList.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-
-            </div>
-          </div>
-
-          {/* Table Container */}
-          <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
-            <div className="px-4 py-3 bg-gray-50/70 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-gray-700">
-                Displaying {filteredFacilities.length} of {facilityAuditRecords.length} Facilities
-              </span>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-gray-200 bg-gray-50/50 text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-                    <th className="px-4 py-3">Facility</th>
-                    <th className="px-4 py-3">Region</th>
-                    <th className="px-4 py-3">Type</th>
-                    <th className="px-4 py-3">Administrator</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {filteredFacilities.length > 0 ? (
-                    filteredFacilities.map((fac) => (
-                      <tr key={fac.id} className="hover:bg-gray-50/80 transition-colors">
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-2.5">
-                            <div className="p-2 rounded-lg bg-emerald-50 text-[#194611] shrink-0">
-                              <Building2 className="w-4 h-4" />
-                            </div>
-                            <p className="font-bold text-gray-900 leading-snug">{fac.name}</p>
-                          </div>
-                        </td>
-
-                        <td className="px-4 py-3 font-semibold text-gray-800">
-                          {fac.region || "—"}
-                        </td>
-
-                        <td className="px-4 py-3 text-gray-600">
-                          {fac.type || "—"}
-                        </td>
-
-                        <td className="px-4 py-3">
-                          <div className="flex flex-col">
-                            <span className="font-semibold text-gray-900">{fac.adminName || "Unassigned"}</span>
-                            <span className="text-[11px] text-gray-400 truncate max-w-[180px]">{fac.adminEmail || "—"}</span>
-                          </div>
-                        </td>
-
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan={4} className="px-6 py-12 text-center text-gray-400">
-                        No facilities match the active filter criteria.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+      {fetchError && (
+        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center justify-between gap-2">
+          <span>{fetchError}</span>
+          <button
+            type="button"
+            onClick={() => setFetchError(null)}
+            className="font-bold cursor-pointer"
+          >
+            ✕
+          </button>
         </div>
       )}
 
-      {/* 5. TAB CONTENT: THEMATIC AREAS */}
-      {activeTab === "thematic" && (
+      {bundle.errors && bundle.errors.length > 0 ? (
+        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <p className="font-semibold">
+              Unable to load {bundle.errors.length} report section
+              {bundle.errors.length === 1 ? "" : "s"} from the server.
+            </p>
+            <p className="text-[11px] text-amber-800">
+              {bundle.errors
+                .slice(0, 3)
+                .map((e) => `${e.endpoint}${e.status ? ` (${e.status})` : ""}: ${e.message}`)
+                .join(" · ")}
+              {bundle.errors.length > 3 ? ` (+${bundle.errors.length - 3} more)` : ""}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isRefreshing}
+            onClick={() => void refreshBundle(activeFilters)}
+            className="px-2.5 py-1 rounded-lg border border-amber-300 bg-white text-amber-900 font-semibold hover:bg-amber-100 transition cursor-pointer disabled:opacity-50"
+          >
+            Retry
+          </button>
+        </div>
+      ) : (
+        outcomeSummary.cohort_size === 0 &&
+        outcomeSummary.assessment_count === 0 &&
+        learningOutcomes.items.length === 0 && (
+          <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 text-blue-900 text-xs">
+            Connected to the server, but there are no completed exams, practical evaluations, or finished mentorship records in this filter window yet.
+          </div>
+        )
+      )}
+
+      {/* ERROR / STATUS BANNERS */}
+
+      {/* TAB 1: OUTCOMES & FUNNEL */}
+      {activeTab === "outcomes" && (
         <div className="space-y-6">
-          <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-xs">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
-              <div>
-                <h3 className="text-base font-bold text-gray-900">
-                  Thematic Areas
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Learning Outcomes grouped by dimension */}
+            <div className="lg:col-span-7 bg-white rounded-xl border border-gray-200 p-5 shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-100">
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900">
+                    Learning Outcomes (Pre vs Post Lift)
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Mean Pre-Exam vs Post-Exam scores and knowledge lift.
+                  </p>
+                </div>
+                <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
+                  {(
+                    [
+                      { value: "thematic_area", label: "Thematic Area" },
+                      { value: "region", label: "Region" },
+                      { value: "cycle", label: "Cycle" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => void handleOutcomeGroupChange(opt.value)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
+                        outcomeGroupBy === opt.value
+                          ? "bg-[#194611] text-white"
+                          : "text-gray-600 hover:text-gray-900"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {learningOutcomes.items.length === 0 ? (
+                <p className="text-xs text-gray-400 py-8 text-center">
+                  No learning outcome data recorded for this filter scope.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-gray-200 bg-gray-50/60 text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                        <th className="px-3 py-2.5">Dimension</th>
+                        <th className="px-3 py-2.5 text-right">Assessments</th>
+                        <th className="px-3 py-2.5 text-right">Pre-Exam</th>
+                        <th className="px-3 py-2.5 text-right">Post-Exam</th>
+                        <th className="px-3 py-2.5 text-right">Knowledge Lift</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {learningOutcomes.items.map((row, idx) => (
+                        <tr
+                          key={`${row.group_key ?? idx}-${idx}`}
+                          className="hover:bg-gray-50/80"
+                        >
+                          <td className="px-3 py-2.5 font-semibold text-gray-900">
+                            {row.group_label || String(row.group_key ?? "Unspecified")}
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-gray-700">
+                            {fmtInt(row.assessment_count)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-gray-600">
+                            {fmtPct(row.avg_pre_score)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-gray-800 font-medium">
+                            {fmtPct(row.avg_post_score)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-bold text-[#194611]">
+                            {fmtSignedLift(row.avg_knowledge_lift)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Theory vs Practical Gap */}
+            <div className="lg:col-span-5 bg-white rounded-xl border border-gray-200 p-5 shadow-xs space-y-4">
+              <div className="pb-3 border-b border-gray-100">
+                <h3 className="text-sm font-bold text-gray-900">
+                  Theory vs Practical (OSCE) Score Gap
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Curriculum modules and competencies linked to each thematic area.
+                  Comparison between written exam mastery and bedside clinical evaluation.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleExportThematicCsv}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#194611] border border-emerald-200 text-xs font-semibold transition cursor-pointer self-start sm:self-center"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export Thematic Areas</span>
-              </button>
-            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mt-5">
-              {thematicAreas.map((area) => (
-                  <div
-                    key={area.id}
-                    className="p-4 rounded-xl border border-gray-200 bg-gray-50/40 hover:bg-white hover:border-[#194611]/30 hover:shadow-sm transition-all"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="p-1.5 rounded-md bg-purple-100 text-purple-800">
-                        <Layers className="w-4 h-4" />
-                      </span>
-                    </div>
+              <div className="grid grid-cols-3 gap-3 text-center">
+                <div className="p-3 rounded-xl bg-blue-50/60 border border-blue-200">
+                  <p className="text-[11px] font-semibold text-blue-900">Theory Mean</p>
+                  <p className="text-xl font-bold text-blue-950 mt-1">
+                    {fmtPct(theoryVsPractical.avg_theory_score)}
+                  </p>
+                  <p className="text-[11px] text-blue-700 mt-0.5">
+                    {theoryVsPractical.theory_assessment_count} evaluations
+                  </p>
+                </div>
 
-                    <h4 className="font-bold text-gray-900 text-sm mt-3 leading-snug">
-                      {area.name}
-                    </h4>
-                    <p className="text-[11px] text-gray-500 mt-1 line-clamp-2">
-                      {area.description || "No description provided."}
-                    </p>
+                <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200">
+                  <p className="text-[11px] font-semibold text-[#194611]">OSCE Mean</p>
+                  <p className="text-xl font-bold text-[#194611] mt-1">
+                    {fmtPct(theoryVsPractical.avg_practical_score)}
+                  </p>
+                  <p className="text-[11px] text-emerald-700 mt-0.5">
+                    {theoryVsPractical.practical_assessment_count} evaluations
+                  </p>
+                </div>
 
-                    <div className="mt-4 pt-3 border-t border-gray-200/60 grid grid-cols-2 gap-2 text-center text-xs">
-                      <div>
-                        <span className="text-[10px] text-gray-400 block font-medium">Modules</span>
-                        <span className="font-bold text-gray-800">{area.modulesCount ?? "—"}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-gray-400 block font-medium">Competencies</span>
-                        <span className="font-bold text-gray-800">{area.competenciesCount ?? "—"}</span>
-                      </div>
-                    </div>
-                  </div>
-              ))}
+                <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200">
+                  <p className="text-[11px] font-semibold text-amber-900">Score Gap</p>
+                  <p className="text-xl font-bold text-amber-950 mt-1">
+                    {theoryVsPractical.theory_practical_gap !== null
+                      ? `${fmtNum(theoryVsPractical.theory_practical_gap, 1)} pts`
+                      : "—"}
+                  </p>
+                  <p className="text-[11px] text-amber-700 mt-0.5">Theory − Practical</p>
+                </div>
+              </div>
             </div>
           </div>
+
+          <FunnelStageList
+            stages={funnel.funnel}
+            cohortSize={funnel.cohort_size}
+            subtitle="Progression from enrollment through Pre-Exam, modules, Post-Exam, OSCE, and certification."
+          />
+
+          <TrendSeriesTable
+            series={trends.series}
+            interval={trendInterval}
+            onIntervalChange={(next) => void handleTrendIntervalChange(next)}
+          />
         </div>
       )}
 
-      {activeTab === "activity" && (
+      {/* TAB 2: FACILITY COMPARISON MATRIX */}
+      {activeTab === "comparison" && (
         <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xs">
-          <div className="flex items-center justify-between border-b border-gray-200 bg-gray-50/70 px-4 py-3 text-xs">
-            <span className="font-semibold text-gray-700">Recent system activity</span>
-            <span className="text-gray-500">Showing {activityLogs.length} of {activityLogTotal}</span>
+          <div className="px-4 py-3 bg-gray-50/70 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-gray-700">
+              Facility Outcome Comparison ({comparisonData.meta.total} facilities)
+            </span>
+            <TableSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder="Search facility name..."
+            />
           </div>
+
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-gray-200 text-[11px] font-bold uppercase tracking-wider text-gray-500">
-                  <th className="px-4 py-3">Action</th>
-                  <th className="px-4 py-3">Entity</th>
-                  <th className="px-4 py-3">Actor</th>
-                  <th className="px-4 py-3">Facility</th>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3 text-right">Details</th>
+                <tr className="border-b border-gray-200 bg-gray-50/50">
+                  <th className="px-4 py-3">
+                    <SortableHeader
+                      label="Facility"
+                      field="facility_name"
+                      activeSort={compSort}
+                      order={compOrder}
+                      onSort={handleCompSort}
+                    />
+                  </th>
+                  <th className="px-4 py-3 text-right">
+                    <SortableHeader
+                      label="Mentees"
+                      field="mentee_count"
+                      activeSort={compSort}
+                      order={compOrder}
+                      onSort={handleCompSort}
+                      align="right"
+                    />
+                  </th>
+                  <th className="px-4 py-3 text-right">
+                    <SortableHeader
+                      label="Completion"
+                      field="completion_rate"
+                      activeSort={compSort}
+                      order={compOrder}
+                      onSort={handleCompSort}
+                      align="right"
+                    />
+                  </th>
+                  <th className="px-4 py-3 text-right">
+                    <SortableHeader
+                      label="Avg Lift"
+                      field="avg_knowledge_lift"
+                      activeSort={compSort}
+                      order={compOrder}
+                      onSort={handleCompSort}
+                      align="right"
+                    />
+                  </th>
+                  <th className="px-4 py-3 text-right">
+                    <SortableHeader
+                      label="Avg OSCE"
+                      field="avg_osce_score"
+                      activeSort={compSort}
+                      order={compOrder}
+                      onSort={handleCompSort}
+                      align="right"
+                    />
+                  </th>
+                  <th className="px-4 py-3 text-right">
+                    <SortableHeader
+                      label="Pass / Cert"
+                      field="pass_cert_rate"
+                      activeSort={compSort}
+                      order={compOrder}
+                      onSort={handleCompSort}
+                      align="right"
+                    />
+                  </th>
+                  <th className="px-4 py-3 text-right">
+                    <SortableHeader
+                      label="Stalled"
+                      field="overdue_stalled_rate"
+                      activeSort={compSort}
+                      order={compOrder}
+                      onSort={handleCompSort}
+                      align="right"
+                    />
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {activityLogs.length > 0 ? activityLogs.map((log) => (
-                  <tr key={log.id} className="hover:bg-gray-50">
-                    <td className="px-4 py-3 font-semibold text-gray-800">{log.action}</td>
-                    <td className="px-4 py-3 text-gray-600">
-                      {log.entity_type}{log.entity_id ? ` #${log.entity_id}` : ""}
-                    </td>
-                    <td className="px-4 py-3 text-gray-600">{log.actor_id ?? "—"}</td>
-                    <td className="px-4 py-3 text-gray-600">
-                      {log.facility_id !== undefined && log.facility_id !== null
-                        ? facilityNameById.get(String(log.facility_id)) || "Assigned Facility"
-                        : "—"}
-                    </td>
-                    <td className="px-4 py-3 text-gray-600">
-                      {new Date(log.created_at).toLocaleString()}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleViewActivityLog(log.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2.5 py-1.5 font-medium text-gray-700 hover:bg-gray-100"
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                        View
-                      </button>
-                    </td>
-                  </tr>
-                )) : (
+                {comparisonData.items.length > 0 ? (
+                  comparisonData.items.map((row) => (
+                    <tr key={row.facility_id} className="hover:bg-gray-50/80">
+                      <td className="px-4 py-3 font-semibold text-gray-900">
+                        {row.facility_name}
+                      </td>
+                      <td className="px-4 py-3 text-right text-gray-700">
+                        {fmtInt(row.mentee_count)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-semibold text-emerald-700">
+                        {fmtPct(row.completion_rate)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-semibold text-[#194611]">
+                        {fmtSignedLift(row.avg_knowledge_lift)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-gray-800">
+                        {fmtPct(row.avg_osce_score)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-semibold text-gray-900">
+                        {fmtPct(row.pass_cert_rate)}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <span className="font-semibold text-amber-800">
+                          {fmtPct(row.overdue_stalled_rate)}
+                        </span>
+                        {row.stalled_mentee_count > 0 && (
+                          <span className="block text-[11px] text-gray-400">
+                            {row.stalled_mentee_count} stalled
+                            {row.avg_days_waiting_stalled !== null
+                              ? ` (${fmtNum(row.avg_days_waiting_stalled, 0)}d)`
+                              : ""}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                ) : (
                   <tr>
-                    <td colSpan={6} className="px-6 py-12 text-center text-gray-400">
-                      No activity logs were returned by the API.
+                    <td colSpan={7} className="px-6 py-12 text-center text-gray-400">
+                      No facility comparison outcomes available for the selected filters.
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
+
+          <PaginationBar
+            meta={comparisonData.meta}
+            onPageChange={(p) => void loadComparisonPage(p)}
+          />
         </section>
       )}
 
-      {/* 6. TAB CONTENT: 3. REGIONAL & NETWORK DISTRIBUTION */}
-      {activeTab === "regional" && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Regional Distribution Breakdown */}
-            <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-xs space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-                <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
-                  <MapPin className="w-4 h-4 text-[#194611]" />
-                  Geographic Province / Regional Rollout
-                </h3>
-                <span className="text-xs text-gray-400 font-medium">
-                  {regionsList.length} Reporting Regions
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                {regionsList.map((region) => {
-                  const facilitiesInRegion = initialFacilities.filter((f) => f.region === region).length;
-                  const pct = initialFacilities.length
-                    ? Math.round((facilitiesInRegion / initialFacilities.length) * 100)
-                    : 0;
-
-                  return (
-                    <div key={region} className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-gray-800">{region}</span>
-                        <span className="text-gray-500 font-medium">
-                          {facilitiesInRegion} Facilities ({pct}%)
-                        </span>
-                      </div>
-                      <div className="w-full bg-gray-100 rounded-full h-2 overflow-hidden">
-                        <div
-                          className="bg-[#194611] h-2 rounded-full"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Facility Level & Tier Breakdown */}
-            <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-xs space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-                <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-[#194611]" />
-                  Healthcare Operational Tier Breakdown
-                </h3>
-                <span className="text-xs text-gray-400 font-medium">
-                  {facilityTypesList.length} Facility Tiers
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                {facilityTypesList.map((type) => {
-                  const count = initialFacilities.filter((f) => f.type === type).length;
-                  const pct = initialFacilities.length
-                    ? Math.round((count / initialFacilities.length) * 100)
-                    : 0;
-
-                  return (
-                    <div key={type} className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-gray-800">{type}</span>
-                        <span className="text-gray-500 font-medium">
-                          {count} Facilities ({pct}%)
-                        </span>
-                      </div>
-                      <div className="w-full bg-gray-100 rounded-full h-2 overflow-hidden">
-                        <div
-                          className="bg-[#FDD028] h-2 rounded-full"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+      {/* TAB 3: DIAGNOSTICS */}
+      {activeTab === "diagnostics" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-gray-500">
+              Search missed exam questions or OSCE checklist steps
+            </span>
+            <TableSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder="Search question or checklist step..."
+            />
           </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Most-Missed Theoretical Exam Questions */}
+          <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-xs space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <div>
+                <h3 className="text-sm font-bold text-gray-900">
+                  Most-Missed Theoretical Exam Questions
+                </h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Ranked by wrong-answer rate across submitted exams.
+                </p>
+              </div>
+              <span className="text-xs text-gray-500 font-medium">
+                {assessmentFailures.total} items
+              </span>
+            </div>
+
+            {assessmentFailures.items.length === 0 ? (
+              <p className="text-xs text-gray-400 py-8 text-center">
+                No exam question failure records in this filter window.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {assessmentFailures.items.map((item) => (
+                  <div
+                    key={item.question_id}
+                    className="p-3 rounded-lg border border-gray-200 bg-gray-50/40 space-y-1.5"
+                  >
+                    <p className="text-xs font-semibold text-gray-900 leading-snug">
+                      {item.question_text}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-500">
+                      <span>
+                        {item.thematic_area_id
+                          ? areaNameById.get(String(item.thematic_area_id)) ??
+                            "Curriculum Area"
+                          : "Theoretical Exam"}
+                      </span>
+                      <span className="font-bold text-red-700">
+                        {item.wrong_count}/{item.attempt_count} wrong (
+                        {fmtPct(item.wrong_answer_rate)})
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Top OSCE Critical-Step Failures */}
+          <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-100">
+              <div>
+                <h3 className="text-sm font-bold text-gray-900">
+                  Top OSCE Step Failures
+                </h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Checklist steps ranked by failure rate during practical evaluations.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={osceCriticalOnly}
+                  onChange={(e) => void handleOsceCriticalToggle(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-gray-300 text-[#194611]"
+                />
+                <span>Critical steps only</span>
+              </label>
+            </div>
+
+            {osceFailures.items.length === 0 ? (
+              <p className="text-xs text-gray-400 py-8 text-center">
+                No OSCE failure records in this filter window.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {osceFailures.items.map((item) => (
+                  <div
+                    key={item.checklist_item_id}
+                    className="p-3 rounded-lg border border-gray-200 bg-gray-50/40 space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-xs font-semibold text-gray-900 leading-snug">
+                        {item.item_text}
+                      </p>
+                      {item.is_critical && (
+                        <span className="shrink-0 rounded-full bg-amber-100 text-amber-900 px-2 py-0.5 text-[10px] font-bold">
+                          Critical
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-500">
+                      <span>{item.procedure || "OSCE Procedure"}</span>
+                      <span className="font-bold text-red-700">
+                        {item.fail_count}/{item.evaluation_count} failed (
+                        {fmtPct(item.fail_rate)})
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
         </div>
       )}
 
-      {(selectedLog || isLogLoading || logError) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="activity-log-dialog-title"
-            className="w-full max-w-xl rounded-xl border border-gray-200 bg-white p-6 shadow-xl"
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <h2 id="activity-log-dialog-title" className="text-lg font-semibold text-gray-900">
-                Activity Log Details
-              </h2>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedLog(null);
-                  setLogError(null);
-                }}
-                className="rounded-md px-2 py-1 text-sm text-gray-500 hover:bg-gray-100"
-              >
-                Close
-              </button>
-            </div>
-            {isLogLoading ? (
-              <p className="text-sm text-gray-500">Loading activity details...</p>
-            ) : logError ? (
-              <p role="alert" className="text-sm text-red-700">{logError}</p>
-            ) : selectedLog ? (
-              <dl className="space-y-3 text-sm">
-                <div><dt className="font-medium text-gray-500">Action</dt><dd>{selectedLog.action}</dd></div>
-                <div><dt className="font-medium text-gray-500">Entity</dt><dd>{selectedLog.entity_type} {selectedLog.entity_id ?? ""}</dd></div>
-                <div>
-                  <dt className="font-medium text-gray-500">Actor / Facility</dt>
-                  <dd>
-                    {selectedLog.actor_id ?? "—"} /{" "}
-                    {selectedLog.facility_id !== undefined && selectedLog.facility_id !== null
-                      ? facilityNameById.get(String(selectedLog.facility_id)) || "Assigned Facility"
-                      : "—"}
-                  </dd>
-                </div>
-                <div><dt className="font-medium text-gray-500">Created</dt><dd>{new Date(selectedLog.created_at).toLocaleString()}</dd></div>
-                <div>
-                  <dt className="font-medium text-gray-500">Details</dt>
-                  <dd className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-gray-50 p-3 font-mono text-xs">
-                    {selectedLog.details || "No details recorded."}
-                  </dd>
-                </div>
-              </dl>
-            ) : null}
-          </section>
-        </div>
+      {/* TAB 4: CERTIFICATION & REMEDIATION LEDGER */}
+      {activeTab === "ledger" && (
+        <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xs">
+          <div className="px-4 py-3 bg-gray-50/70 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-gray-700">
+              Certification, Remediation &amp; Audit Ledger ({ledgerData.meta.total} records)
+            </span>
+            <TableSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder="Search mentee or facility..."
+            />
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-gray-200 bg-gray-50/50">
+                  <th className="px-4 py-3">
+                    <SortableHeader
+                      label="Mentee"
+                      field="mentee_name"
+                      activeSort={ledgerSort}
+                      order={ledgerOrder}
+                      onSort={handleLedgerSort}
+                    />
+                  </th>
+                  <th className="px-4 py-3">
+                    <SortableHeader
+                      label="Facility"
+                      field="facility_name"
+                      activeSort={ledgerSort}
+                      order={ledgerOrder}
+                      onSort={handleLedgerSort}
+                    />
+                  </th>
+                  <th className="px-4 py-3">Thematic Area</th>
+                  <th className="px-4 py-3 text-right">Theory</th>
+                  <th className="px-4 py-3 text-right">Practical</th>
+                  <th className="px-4 py-3 text-right">Composite</th>
+                  <th className="px-4 py-3">Completion</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Cert / CPD</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {ledgerData.items.length > 0 ? (
+                  ledgerData.items.map((row, idx) => (
+                    <tr
+                      key={`${row.mentee_id}-${row.thematic_area ?? idx}`}
+                      className="hover:bg-gray-50/80"
+                    >
+                      <td className="px-4 py-3 font-semibold text-gray-900">
+                        {row.mentee_name || "Mentee"}
+                      </td>
+                      <td className="px-4 py-3 text-gray-700">
+                        {row.facility_name || "—"}
+                      </td>
+                      <td className="px-4 py-3 text-gray-700">
+                        {row.thematic_area || "—"}
+                      </td>
+                      <td className="px-4 py-3 text-right text-gray-700">
+                        {fmtPct(row.theory_score)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-gray-700">
+                        {fmtPct(row.practical_score)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-bold text-[#194611]">
+                        {fmtPct(row.composite_score)}
+                      </td>
+                      <td className="px-4 py-3 text-gray-600">
+                        {fmtDateShort(row.completion_date)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                            LEDGER_STATUS_STYLE[row.status] ??
+                            "bg-gray-100 text-gray-700 border-gray-200"
+                          }`}
+                        >
+                          {row.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-gray-700 font-medium">
+                        {row.cert_or_cpd_status || "—"}
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={9} className="px-6 py-12 text-center text-gray-400">
+                      No certification ledger records match the active filters.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <PaginationBar
+            meta={ledgerData.meta}
+            onPageChange={(p) => void loadLedgerPage(p)}
+          />
+        </section>
       )}
     </div>
   );
