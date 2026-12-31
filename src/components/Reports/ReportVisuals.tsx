@@ -69,14 +69,14 @@ export function triggerCsvDownload(blob: Blob, filename: string): void {
 
 const FUNNEL_STAGE_LABELS: Record<string, string> = {
   enrolled: "Enrolled",
-  paired: "Paired with Mentor",
-  pre_exam_done: "Pre-Exam Done",
-  modules_done: "All Modules Done",
-  modules_complete: "All Modules Done",
-  post_exam_done: "Post-Exam Done",
-  osce_evaluated: "OSCE Evaluated",
+  paired: "Assigned a Mentor",
+  pre_exam_done: "Completed Pre-Exam",
+  modules_done: "Completed All Modules",
+  modules_complete: "Completed All Modules",
+  post_exam_done: "Completed Post-Exam",
+  osce_evaluated: "Practical Assessment Done",
   certified: "Certified",
-  cert_ready: "Cert-Ready",
+  cert_ready: "Ready for Certificate",
 };
 
 function formatStageLabel(raw: string): string {
@@ -90,7 +90,7 @@ function formatStageLabel(raw: string): string {
 export function FunnelStageList({
   stages,
   cohortSize,
-  title = "Cohort Funnel & Stage Timing",
+  title = "Mentee Progress Step by Step",
   subtitle,
 }: {
   stages: ReportFunnelStage[];
@@ -108,13 +108,13 @@ export function FunnelStageList({
           {subtitle && <p className="text-xs text-gray-500 mt-0.5">{subtitle}</p>}
         </div>
         <span className="text-xs font-semibold text-[#194611] bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
-          Cohort: {fmtInt(cohortSize)}
+          Total Mentees: {fmtInt(cohortSize)}
         </span>
       </div>
 
       {stages.length === 0 ? (
         <p className="text-xs text-gray-400 py-8 text-center">
-          No funnel stage data available for the selected filters.
+          No progress data available for the selected filters.
         </p>
       ) : (
         <div className="space-y-3">
@@ -135,7 +135,7 @@ export function FunnelStageList({
                     {st.avg_days_from_previous !== null &&
                       st.avg_days_from_previous !== undefined && (
                         <span className="text-[11px] text-gray-400">
-                          {fmtNum(st.avg_days_from_previous, 1)}d avg
+                          {fmtNum(st.avg_days_from_previous, 1)} days avg
                         </span>
                       )}
                     <span className="font-bold text-gray-900">
@@ -162,7 +162,7 @@ export function TrendSeriesTable({
   series,
   interval,
   onIntervalChange,
-  title = "Period-over-Period Performance Trends",
+  title = "Monthly & Quarterly Performance",
 }: {
   series: ReportTrendPoint[];
   interval: ReportTrendInterval;
@@ -175,7 +175,7 @@ export function TrendSeriesTable({
         <div>
           <h3 className="text-sm font-bold text-gray-900">{title}</h3>
           <p className="text-xs text-gray-500 mt-0.5">
-            Exam pass rates and assessment completion across time windows.
+            How many exams were submitted, passed, and finished over time.
           </p>
         </div>
         <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
@@ -198,18 +198,18 @@ export function TrendSeriesTable({
 
       {series.length === 0 ? (
         <p className="text-xs text-gray-400 py-8 text-center">
-          No trend series records found for the selected filters.
+          No monthly or quarterly records found for the selected filters.
         </p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-gray-200 bg-gray-50/60 text-[11px] font-bold uppercase tracking-wider text-gray-500">
-                <th className="px-3 py-2.5">Period</th>
-                <th className="px-3 py-2.5 text-right">Submissions</th>
+                <th className="px-3 py-2.5">Month / Quarter</th>
+                <th className="px-3 py-2.5 text-right">Exams Submitted</th>
                 <th className="px-3 py-2.5 text-right">Pass Rate</th>
-                <th className="px-3 py-2.5 text-right">Created</th>
-                <th className="px-3 py-2.5 text-right">Completed</th>
+                <th className="px-3 py-2.5 text-right">Started</th>
+                <th className="px-3 py-2.5 text-right">Finished</th>
                 <th className="px-3 py-2.5 text-right">Completion Rate</th>
               </tr>
             </thead>

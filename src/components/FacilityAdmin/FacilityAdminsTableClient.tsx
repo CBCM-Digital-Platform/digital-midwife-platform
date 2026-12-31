@@ -407,12 +407,12 @@ export function FacilityAdminsTableClient({
         searchPlaceholder="Search admins by name, email, or facility..."
         emptyMessage="No facility administrators found matching the criteria."
         filters={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             {/* Status Filter */}
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-9 px-3 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#194611] cursor-pointer"
+              className="h-9 px-3 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#194611] cursor-pointer w-full sm:w-auto"
             >
               <option value="all">All Statuses</option>
               <option value="active">Active</option>
@@ -424,7 +424,7 @@ export function FacilityAdminsTableClient({
             <select
               value={facilityFilter}
               onChange={(e) => setFacilityFilter(e.target.value)}
-              className="h-9 px-3 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#194611] cursor-pointer max-w-[200px] truncate"
+              className="h-9 px-3 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#194611] cursor-pointer w-full sm:w-auto sm:max-w-[200px] truncate"
             >
               <option value="all">All Facilities</option>
               {facilities.map((f) => (

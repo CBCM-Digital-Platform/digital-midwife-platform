@@ -264,7 +264,7 @@ export function ProgressView({ initialData }: { initialData: ProgressPageData })
         <Card className="bg-white border border-gray-200 shadow-xs">
           <CardContent className="p-4 flex flex-wrap items-end gap-4">
             {isMentorOrAdmin && data.menteeOptions.length > 0 && (
-              <div className="min-w-[200px] flex-1 max-w-xs space-y-1">
+              <div className="w-full sm:min-w-[200px] sm:flex-1 sm:max-w-xs space-y-1">
                 <Label className="text-xs font-semibold text-gray-600">Mentee</Label>
                 <select
                   value={selectedMenteeId}
@@ -286,7 +286,7 @@ export function ProgressView({ initialData }: { initialData: ProgressPageData })
             )}
 
             {data.thematicAreaOptions.length > 0 && (
-              <div className="min-w-[200px] flex-1 max-w-xs space-y-1">
+              <div className="w-full sm:min-w-[200px] sm:flex-1 sm:max-w-xs space-y-1">
                 <Label className="text-xs font-semibold text-gray-600">Thematic Area</Label>
                 <select
                   value={selectedThematicAreaId}

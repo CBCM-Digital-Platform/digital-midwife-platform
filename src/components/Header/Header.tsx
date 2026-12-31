@@ -135,7 +135,7 @@ export function Header({ role, onToggleMobileMenu }: HeaderProps) {
         )}
       </div>
 
-      <div className="flex items-center gap-2.5 sm:gap-3.5">
+      <div className="flex items-center gap-1.5 sm:gap-3.5">
         <LanguageToggle />
         <ThemeToggle showLabel />
 
@@ -158,7 +158,7 @@ export function Header({ role, onToggleMobileMenu }: HeaderProps) {
 
           {/* Quick Notification Dropdown Popover */}
           {isOpen && (
-            <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-white border border-gray-200/90 shadow-xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-96 rounded-2xl bg-white border border-gray-200/90 shadow-xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
               {/* Header */}
               <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 bg-[#fafbf9]">
                 <div className="flex items-center gap-2">

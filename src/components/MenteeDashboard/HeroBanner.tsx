@@ -11,7 +11,7 @@ export function HeroBanner({
   const firstName = displayName.trim().split(/\s+/)[0] || displayName;
 
   return (
-    <section className="rounded-2xl bg-gradient-to-br from-[#194611] to-[#2F5D2A] p-6 text-white shadow-sm sm:p-8">
+    <section className="rounded-2xl bg-gradient-to-br from-[#194611] to-[#2F5D2A] p-5 text-white shadow-sm sm:p-8">
       <div className="flex flex-wrap items-start justify-between gap-6">
         <div className="min-w-0 flex-1 max-w-2xl">
           {resume && (
@@ -21,7 +21,7 @@ export function HeroBanner({
             </p>
           )}
 
-          <h1 className="mt-3 text-3xl font-bold tracking-tight">
+          <h1 className="mt-3 text-2xl sm:text-3xl font-bold tracking-tight">
             {`Welcome back, ${firstName}!`}
           </h1>
 

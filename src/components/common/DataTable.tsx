@@ -85,8 +85,8 @@ export function DataTable<TData, TValue>({
     <div className={`space-y-4 ${className || ""}`}>
       {/* Table Toolbar: Search, Filters & Actions */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="flex flex-1 items-center gap-3">
-          <div className="relative w-full max-w-sm">
+        <div className="flex flex-1 flex-wrap items-center gap-2.5">
+          <div className="relative w-full sm:max-w-sm">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 pointer-events-none" />
             <Input
               value={globalFilter ?? ""}
@@ -97,7 +97,7 @@ export function DataTable<TData, TValue>({
           </div>
           {filters}
         </div>
-        {actions && <div className="flex items-center gap-2 self-end sm:self-auto">{actions}</div>}
+        {actions && <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">{actions}</div>}
       </div>
 
       {/* Main Table Container */}

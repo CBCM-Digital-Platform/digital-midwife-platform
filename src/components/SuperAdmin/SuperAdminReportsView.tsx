@@ -63,12 +63,12 @@ type AdminReportTab =
   | "ledger";
 
 const EXPORT_OPTIONS: Array<{ value: AdminExportType; label: string }> = [
-  { value: "certification_ledger", label: "Certification Ledger" },
+  { value: "certification_ledger", label: "Mentee Results & Certificates" },
   { value: "facility_comparison", label: "Facility Comparison" },
-  { value: "learning_outcomes", label: "Learning Outcomes" },
-  { value: "funnel", label: "Cohort Funnel" },
-  { value: "assessment_failures", label: "Exam Question Failures" },
-  { value: "osce_failures", label: "OSCE Step Failures" },
+  { value: "learning_outcomes", label: "Pre vs. Post Exam Improvement" },
+  { value: "funnel", label: "Mentee Progress Steps" },
+  { value: "assessment_failures", label: "Most-Missed Exam Questions" },
+  { value: "osce_failures", label: "Most-Missed Practical Steps" },
 ];
 
 const LEDGER_STATUS_STYLE: Record<string, string> = {
@@ -338,8 +338,8 @@ export function SuperAdminReportsView({
     <div className="max-w-7xl mx-auto space-y-6">
       {/* 1. HEADER */}
       <PageHeader
-        title="System Outcome Reports"
-        description="Organization-wide competency outcomes, cohort funnels, exam diagnostics, facility comparison, and certification ledger."
+        title="Program Reports"
+        description="Track mentee learning progress, exam pass rates, facility performance, and certification across all facilities."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -374,41 +374,41 @@ export function SuperAdminReportsView({
       {/* 2. OUTCOME SUMMARY STRIP */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
-          title="Avg Knowledge Lift"
+          title="Avg. Score Improvement"
           value={fmtSignedLift(outcomeSummary.avg_knowledge_lift)}
-          subtext={`${fmtInt(outcomeSummary.assessment_count)} assessments`}
+          subtext={`Pre-exam to post-exam gain (${fmtInt(outcomeSummary.assessment_count)} exams)`}
           icon={TrendingUp}
           iconBgColor="bg-green-50"
           iconColor="text-[#194611]"
         />
         <StatCard
-          title="Avg OSCE Score"
+          title="Avg. Practical Score"
           value={
             outcomeSummary.avg_osce_score !== null
               ? fmtPct(outcomeSummary.avg_osce_score)
               : "—"
           }
-          subtext="Practical evaluation mean"
+          subtext="Average hands-on clinical score"
           icon={CheckCircle2}
           iconBgColor="bg-emerald-50"
           iconColor="text-emerald-700"
         />
         <StatCard
-          title="Competency Pass Rate"
+          title="Overall Pass Rate"
           value={fmtPct(outcomeSummary.competency_pass_rate)}
-          subtext={`Cohort size: ${fmtInt(outcomeSummary.cohort_size)}`}
+          subtext={`Out of ${fmtInt(outcomeSummary.cohort_size)} total mentees`}
           icon={Award}
           iconBgColor="bg-amber-50"
           iconColor="text-amber-700"
         />
         <StatCard
-          title="Avg Days to Complete"
+          title="Avg. Time to Finish"
           value={
             outcomeSummary.avg_days_to_complete !== null
               ? `${fmtNum(outcomeSummary.avg_days_to_complete, 1)} days`
               : "—"
           }
-          subtext="End-to-end completion duration"
+          subtext="From enrollment to completion"
           icon={Clock}
           iconBgColor="bg-blue-50"
           iconColor="text-blue-700"
@@ -419,10 +419,10 @@ export function SuperAdminReportsView({
       <div className="flex flex-wrap items-center gap-1 border-b border-gray-200">
         {(
           [
-            { id: "outcomes", label: "Outcomes & Funnel", icon: BarChart3 },
+            { id: "outcomes", label: "Progress & Scores", icon: BarChart3 },
             { id: "comparison", label: "Facility Comparison", icon: Building2 },
-            { id: "diagnostics", label: "Diagnostics", icon: AlertTriangle },
-            { id: "ledger", label: "Certification Ledger", icon: Award },
+            { id: "diagnostics", label: "Hardest Questions & Skills", icon: AlertTriangle },
+            { id: "ledger", label: "Mentee Results", icon: Award },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -431,7 +431,7 @@ export function SuperAdminReportsView({
               key={tab.id}
               type="button"
               onClick={() => handleTabChange(tab.id)}
-              className={`px-4 py-2.5 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer flex items-center gap-2 ${
+              className={`px-3 sm:px-4 py-2.5 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer flex items-center gap-1.5 sm:gap-2 ${
                 activeTab === tab.id
                   ? "border-[#194611] text-[#194611] bg-emerald-50/50"
                   : "border-transparent text-gray-500 hover:text-gray-900 hover:bg-gray-50"
@@ -444,32 +444,34 @@ export function SuperAdminReportsView({
         })}
       </div>
 
-      {/* 4. SINGLE-ROW REPORT FILTER BAR */}
-      <div className="bg-white rounded-xl border border-gray-200 px-3 py-2.5 shadow-xs flex items-center justify-between gap-2 overflow-x-auto">
-        <div className="flex items-center gap-2 shrink-0">
-          <input
-            type="date"
-            value={dateFrom}
-            max={dateTo || undefined}
-            onChange={(e) => setDateFrom(e.target.value)}
-            aria-label="Date from"
-            className="h-8 px-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700"
-          />
-          <span className="text-xs text-gray-400">–</span>
-          <input
-            type="date"
-            value={dateTo}
-            min={dateFrom || undefined}
-            onChange={(e) => setDateTo(e.target.value)}
-            aria-label="Date to"
-            className="h-8 px-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700"
-          />
+      {/* 4. RESPONSIVE REPORT FILTER BAR */}
+      <div className="bg-white rounded-xl border border-gray-200 px-3 py-2.5 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="flex items-center gap-1.5 w-full sm:w-auto">
+            <input
+              type="date"
+              value={dateFrom}
+              max={dateTo || undefined}
+              onChange={(e) => setDateFrom(e.target.value)}
+              aria-label="Date from"
+              className="h-8 px-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700 flex-1 min-w-0 sm:flex-none"
+            />
+            <span className="text-xs text-gray-400 shrink-0">–</span>
+            <input
+              type="date"
+              value={dateTo}
+              min={dateFrom || undefined}
+              onChange={(e) => setDateTo(e.target.value)}
+              aria-label="Date to"
+              className="h-8 px-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700 flex-1 min-w-0 sm:flex-none"
+            />
+          </div>
 
           {activeTab !== "comparison" && filteredFacilities.length > 0 && (
             <select
               value={facilityId}
               onChange={(e) => setFacilityId(e.target.value)}
-              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer max-w-[180px]"
+              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer w-full sm:w-auto sm:max-w-[180px]"
             >
               <option value="ALL">All Facilities</option>
               {filteredFacilities.map((f) => (
@@ -499,7 +501,7 @@ export function SuperAdminReportsView({
                   }
                 }
               }}
-              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer max-w-[150px]"
+              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer w-full sm:w-auto sm:max-w-[150px]"
             >
               <option value="ALL">All Regions</option>
               {regionsList.map((r) => (
@@ -514,7 +516,7 @@ export function SuperAdminReportsView({
             <select
               value={thematicAreaId}
               onChange={(e) => setThematicAreaId(e.target.value)}
-              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer max-w-[180px]"
+              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer w-full sm:w-auto sm:max-w-[180px]"
             >
               <option value="ALL">All Thematic Areas</option>
               {thematicAreas.map((a) => (
@@ -526,7 +528,7 @@ export function SuperAdminReportsView({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center justify-end gap-2 shrink-0">
           {isRefreshing && (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[#194611]" />
           )}
@@ -599,10 +601,10 @@ export function SuperAdminReportsView({
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-100">
                 <div>
                   <h3 className="text-sm font-bold text-gray-900">
-                    Learning Outcomes (Pre vs Post Lift)
+                    Pre-Exam vs. Post-Exam Improvement
                   </h3>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    Mean Pre-Exam vs Post-Exam scores and knowledge lift.
+                    Average scores before and after training, and how much mentees improved.
                   </p>
                 </div>
                 <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
@@ -631,18 +633,24 @@ export function SuperAdminReportsView({
 
               {learningOutcomes.items.length === 0 ? (
                 <p className="text-xs text-gray-400 py-8 text-center">
-                  No learning outcome data recorded for this filter scope.
+                  No exam score comparison data recorded for these filters.
                 </p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-gray-200 bg-gray-50/60 text-[11px] font-bold uppercase tracking-wider text-gray-500">
-                        <th className="px-3 py-2.5">Dimension</th>
-                        <th className="px-3 py-2.5 text-right">Assessments</th>
-                        <th className="px-3 py-2.5 text-right">Pre-Exam</th>
-                        <th className="px-3 py-2.5 text-right">Post-Exam</th>
-                        <th className="px-3 py-2.5 text-right">Knowledge Lift</th>
+                        <th className="px-3 py-2.5">
+                          {outcomeGroupBy === "region"
+                            ? "Region"
+                            : outcomeGroupBy === "cycle"
+                            ? "Cycle"
+                            : "Thematic Area"}
+                        </th>
+                        <th className="px-3 py-2.5 text-right">Paired Exams</th>
+                        <th className="px-3 py-2.5 text-right">Pre-Exam Avg</th>
+                        <th className="px-3 py-2.5 text-right">Post-Exam Avg</th>
+                        <th className="px-3 py-2.5 text-right">Score Gain</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
@@ -678,26 +686,26 @@ export function SuperAdminReportsView({
             <div className="lg:col-span-5 bg-white rounded-xl border border-gray-200 p-5 shadow-xs space-y-4">
               <div className="pb-3 border-b border-gray-100">
                 <h3 className="text-sm font-bold text-gray-900">
-                  Theory vs Practical (OSCE) Score Gap
+                  Written Exam vs. Practical Skills
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Comparison between written exam mastery and bedside clinical evaluation.
+                  Compares written exam scores with hands-on clinical evaluation scores.
                 </p>
               </div>
 
-              <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
                 <div className="p-3 rounded-xl bg-blue-50/60 border border-blue-200">
-                  <p className="text-[11px] font-semibold text-blue-900">Theory Mean</p>
+                  <p className="text-[11px] font-semibold text-blue-900">Written Exam Avg</p>
                   <p className="text-xl font-bold text-blue-950 mt-1">
                     {fmtPct(theoryVsPractical.avg_theory_score)}
                   </p>
                   <p className="text-[11px] text-blue-700 mt-0.5">
-                    {theoryVsPractical.theory_assessment_count} evaluations
+                    {theoryVsPractical.theory_assessment_count} exams
                   </p>
                 </div>
 
                 <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200">
-                  <p className="text-[11px] font-semibold text-[#194611]">OSCE Mean</p>
+                  <p className="text-[11px] font-semibold text-[#194611]">Practical Avg</p>
                   <p className="text-xl font-bold text-[#194611] mt-1">
                     {fmtPct(theoryVsPractical.avg_practical_score)}
                   </p>
@@ -707,13 +715,13 @@ export function SuperAdminReportsView({
                 </div>
 
                 <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200">
-                  <p className="text-[11px] font-semibold text-amber-900">Score Gap</p>
+                  <p className="text-[11px] font-semibold text-amber-900">Difference</p>
                   <p className="text-xl font-bold text-amber-950 mt-1">
                     {theoryVsPractical.theory_practical_gap !== null
                       ? `${fmtNum(theoryVsPractical.theory_practical_gap, 1)} pts`
                       : "—"}
                   </p>
-                  <p className="text-[11px] text-amber-700 mt-0.5">Theory − Practical</p>
+                  <p className="text-[11px] text-amber-700 mt-0.5">Written − Practical</p>
                 </div>
               </div>
             </div>
@@ -722,7 +730,7 @@ export function SuperAdminReportsView({
           <FunnelStageList
             stages={funnel.funnel}
             cohortSize={funnel.cohort_size}
-            subtitle="Progression from enrollment through Pre-Exam, modules, Post-Exam, OSCE, and certification."
+            subtitle="How many mentees reach each step from enrollment to certification, and average days per step."
           />
 
           <TrendSeriesTable
@@ -738,7 +746,7 @@ export function SuperAdminReportsView({
         <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xs">
           <div className="px-4 py-3 bg-gray-50/70 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-gray-700">
-              Facility Outcome Comparison ({comparisonData.meta.total} facilities)
+              Facilities Overview ({comparisonData.meta.total} facilities)
             </span>
             <TableSearchInput
               value={search}
@@ -772,7 +780,7 @@ export function SuperAdminReportsView({
                   </th>
                   <th className="px-4 py-3 text-right">
                     <SortableHeader
-                      label="Completion"
+                      label="Completed"
                       field="completion_rate"
                       activeSort={compSort}
                       order={compOrder}
@@ -782,7 +790,7 @@ export function SuperAdminReportsView({
                   </th>
                   <th className="px-4 py-3 text-right">
                     <SortableHeader
-                      label="Avg Lift"
+                      label="Avg. Score Gain"
                       field="avg_knowledge_lift"
                       activeSort={compSort}
                       order={compOrder}
@@ -792,7 +800,7 @@ export function SuperAdminReportsView({
                   </th>
                   <th className="px-4 py-3 text-right">
                     <SortableHeader
-                      label="Avg OSCE"
+                      label="Avg. Practical"
                       field="avg_osce_score"
                       activeSort={compSort}
                       order={compOrder}
@@ -802,7 +810,7 @@ export function SuperAdminReportsView({
                   </th>
                   <th className="px-4 py-3 text-right">
                     <SortableHeader
-                      label="Pass / Cert"
+                      label="Pass Rate"
                       field="pass_cert_rate"
                       activeSort={compSort}
                       order={compOrder}
@@ -812,7 +820,7 @@ export function SuperAdminReportsView({
                   </th>
                   <th className="px-4 py-3 text-right">
                     <SortableHeader
-                      label="Stalled"
+                      label="Waiting / Stuck"
                       field="overdue_stalled_rate"
                       activeSort={compSort}
                       order={compOrder}
@@ -850,9 +858,9 @@ export function SuperAdminReportsView({
                         </span>
                         {row.stalled_mentee_count > 0 && (
                           <span className="block text-[11px] text-gray-400">
-                            {row.stalled_mentee_count} stalled
+                            {row.stalled_mentee_count} waiting
                             {row.avg_days_waiting_stalled !== null
-                              ? ` (${fmtNum(row.avg_days_waiting_stalled, 0)}d)`
+                              ? ` (${fmtNum(row.avg_days_waiting_stalled, 0)} days)`
                               : ""}
                           </span>
                         )}
@@ -882,12 +890,12 @@ export function SuperAdminReportsView({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium text-gray-500">
-              Search missed exam questions or OSCE checklist steps
+              Find specific missed exam questions or practical checklist steps
             </span>
             <TableSearchInput
               value={search}
               onChange={setSearch}
-              placeholder="Search question or checklist step..."
+              placeholder="Search question or practical step..."
             />
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -896,10 +904,10 @@ export function SuperAdminReportsView({
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div>
                 <h3 className="text-sm font-bold text-gray-900">
-                  Most-Missed Theoretical Exam Questions
+                  Most-Missed Written Questions
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Ranked by wrong-answer rate across submitted exams.
+                  Questions mentees get wrong most often across submitted exams.
                 </p>
               </div>
               <span className="text-xs text-gray-500 font-medium">
@@ -909,7 +917,7 @@ export function SuperAdminReportsView({
 
             {assessmentFailures.items.length === 0 ? (
               <p className="text-xs text-gray-400 py-8 text-center">
-                No exam question failure records in this filter window.
+                No missed exam questions recorded for these filters.
               </p>
             ) : (
               <div className="space-y-2.5">
@@ -926,7 +934,7 @@ export function SuperAdminReportsView({
                         {item.thematic_area_id
                           ? areaNameById.get(String(item.thematic_area_id)) ??
                             "Curriculum Area"
-                          : "Theoretical Exam"}
+                          : "Written Exam"}
                       </span>
                       <span className="font-bold text-red-700">
                         {item.wrong_count}/{item.attempt_count} wrong (
@@ -944,10 +952,10 @@ export function SuperAdminReportsView({
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-100">
               <div>
                 <h3 className="text-sm font-bold text-gray-900">
-                  Top OSCE Step Failures
+                  Most-Missed Practical Steps
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Checklist steps ranked by failure rate during practical evaluations.
+                  Hands-on checklist steps mentees miss most often during evaluation.
                 </p>
               </div>
               <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 cursor-pointer">
@@ -963,7 +971,7 @@ export function SuperAdminReportsView({
 
             {osceFailures.items.length === 0 ? (
               <p className="text-xs text-gray-400 py-8 text-center">
-                No OSCE failure records in this filter window.
+                No missed practical steps recorded for these filters.
               </p>
             ) : (
               <div className="space-y-2.5">
@@ -983,9 +991,9 @@ export function SuperAdminReportsView({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-500">
-                      <span>{item.procedure || "OSCE Procedure"}</span>
+                      <span>{item.procedure || "Practical Skill"}</span>
                       <span className="font-bold text-red-700">
-                        {item.fail_count}/{item.evaluation_count} failed (
+                        {item.fail_count}/{item.evaluation_count} missed (
                         {fmtPct(item.fail_rate)})
                       </span>
                     </div>
@@ -1003,7 +1011,7 @@ export function SuperAdminReportsView({
         <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xs">
           <div className="px-4 py-3 bg-gray-50/70 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-gray-700">
-              Certification, Remediation &amp; Audit Ledger ({ledgerData.meta.total} records)
+              Mentee Results &amp; Certificate Status ({ledgerData.meta.total} records)
             </span>
             <TableSearchInput
               value={search}
@@ -1035,12 +1043,12 @@ export function SuperAdminReportsView({
                     />
                   </th>
                   <th className="px-4 py-3">Thematic Area</th>
-                  <th className="px-4 py-3 text-right">Theory</th>
+                  <th className="px-4 py-3 text-right">Written Exam</th>
                   <th className="px-4 py-3 text-right">Practical</th>
-                  <th className="px-4 py-3 text-right">Composite</th>
-                  <th className="px-4 py-3">Completion</th>
+                  <th className="px-4 py-3 text-right">Final Score</th>
+                  <th className="px-4 py-3">Finished On</th>
                   <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Cert / CPD</th>
+                  <th className="px-4 py-3">Certificate / CPD</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">

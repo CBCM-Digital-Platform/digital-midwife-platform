@@ -25,7 +25,7 @@ interface AssignmentFiltersProps {
 }
 
 const selectClass =
-    "h-9 rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#FDD028]";
+    "h-9 w-full sm:w-auto rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#FDD028]";
 
 export default function AssignmentFilters({
     filters,
@@ -39,7 +39,7 @@ export default function AssignmentFilters({
 
     return (
         <div className="flex flex-wrap items-center gap-3">
-            <div className="relative min-w-[260px] flex-1 sm:max-w-md">
+            <div className="relative min-w-0 w-full sm:min-w-[240px] sm:flex-1 sm:max-w-md">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-gray-400" />
                 <input
                     type="search"

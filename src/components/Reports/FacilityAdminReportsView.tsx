@@ -70,13 +70,13 @@ type FacilityReportTab =
   | "ledger";
 
 const EXPORT_OPTIONS: Array<{ value: FacilityExportType; label: string }> = [
-  { value: "completion_ledger", label: "Completion Ledger" },
-  { value: "mentor_performance", label: "Mentor Performance" },
-  { value: "session_attendance_log", label: "Session Attendance Log" },
+  { value: "completion_ledger", label: "Mentee Results" },
+  { value: "mentor_performance", label: "Mentor Follow-up" },
+  { value: "session_attendance_log", label: "Session Log" },
   { value: "session_attendance", label: "Session Attendance Summary" },
-  { value: "lift_trends", label: "Lift & Cycle Trends" },
-  { value: "funnel", label: "Facility Funnel" },
-  { value: "department_rollup", label: "Thematic Area Rollup" },
+  { value: "lift_trends", label: "Score Improvement Trends" },
+  { value: "funnel", label: "Mentee Progress Steps" },
+  { value: "department_rollup", label: "Results by Thematic Area" },
 ];
 
 const FINAL_STATUS_STYLE: Record<string, { label: string; cls: string }> = {
@@ -383,8 +383,8 @@ export function FacilityAdminReportsView({
         title="Facility Reports"
         description={
           facilityName
-            ? `Clinical mentorship outcomes, session attendance, mentor performance, and completion ledger for ${facilityName}.`
-            : "Facility-scoped clinical mentorship outcomes, session attendance, mentor performance, and completion ledger."
+            ? `Track mentee progress, mentoring sessions, mentor follow-up, and results at ${facilityName}.`
+            : "Track mentee progress, mentoring sessions, mentor follow-up, and results at your facility."
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -422,39 +422,39 @@ export function FacilityAdminReportsView({
         <StatCard
           title="Facility Pass Rate"
           value={fmtPct(outcomeSummary.facility_pass_rate)}
-          subtext={`Cohort size: ${fmtInt(outcomeSummary.cohort_size)}`}
+          subtext={`Out of ${fmtInt(outcomeSummary.cohort_size)} total mentees`}
           icon={Award}
           iconBgColor="bg-green-50"
           iconColor="text-[#194611]"
         />
         <StatCard
-          title="Session Completion"
+          title="Sessions Completed"
           value={fmtPct(outcomeSummary.session_completion_rate)}
           subtext={
             outcomeSummary.avg_days_to_complete !== null
-              ? `${fmtNum(outcomeSummary.avg_days_to_complete, 1)} avg days to complete`
-              : "Mentorship sessions completed"
+              ? `Avg ${fmtNum(outcomeSummary.avg_days_to_complete, 1)} days to finish mentorship`
+              : "Share of scheduled sessions held"
           }
           icon={CalendarCheck}
           iconBgColor="bg-emerald-50"
           iconColor="text-emerald-700"
         />
         <StatCard
-          title="Knowledge Lift & OSCE"
+          title="Avg. Score Gain"
           value={fmtSignedLift(outcomeSummary.aggregate_knowledge_lift)}
           subtext={
             outcomeSummary.avg_osce_score !== null
-              ? `Avg OSCE: ${fmtPct(outcomeSummary.avg_osce_score)}`
-              : "Pre vs Post exam delta"
+              ? `Avg. practical score: ${fmtPct(outcomeSummary.avg_osce_score)}`
+              : "Pre-exam to post-exam gain"
           }
           icon={TrendingUp}
           iconBgColor="bg-blue-50"
           iconColor="text-blue-700"
         />
         <StatCard
-          title="Unassigned Mentees"
+          title="Needs a Mentor"
           value={fmtInt(outcomeSummary.unassigned_mentees)}
-          subtext="Mentees awaiting mentor pairing"
+          subtext="Mentees waiting to be paired"
           icon={Users}
           iconBgColor="bg-amber-50"
           iconColor="text-amber-700"
@@ -465,20 +465,20 @@ export function FacilityAdminReportsView({
       <div className="bg-white rounded-xl border border-gray-200 px-4 py-3 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs">
         <span className="font-semibold text-gray-800 flex items-center gap-2">
           <UserCheck className="w-4 h-4 text-[#194611]" />
-          Mentor Capacity Distribution
+          Mentor Workload
         </span>
         <div className="flex flex-wrap items-center gap-2">
           <span className="px-2.5 py-1 rounded-full bg-gray-100 text-gray-700 font-semibold">
-            Zero load: {outcomeSummary.mentor_capacity?.zero ?? 0}
+            No mentees: {outcomeSummary.mentor_capacity?.zero ?? 0}
           </span>
           <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-800 font-semibold">
-            Under capacity: {outcomeSummary.mentor_capacity?.under_capacity ?? 0}
+            Has room: {outcomeSummary.mentor_capacity?.under_capacity ?? 0}
           </span>
           <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-[#194611] font-semibold">
-            At capacity: {outcomeSummary.mentor_capacity?.at_capacity ?? 0}
+            Full: {outcomeSummary.mentor_capacity?.at_capacity ?? 0}
           </span>
           <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 font-semibold">
-            Over capacity: {outcomeSummary.mentor_capacity?.over_capacity ?? 0}
+            Overloaded: {outcomeSummary.mentor_capacity?.over_capacity ?? 0}
           </span>
         </div>
       </div>
@@ -487,10 +487,10 @@ export function FacilityAdminReportsView({
       <div className="flex flex-wrap items-center gap-1 border-b border-gray-200">
         {(
           [
-            { id: "outcomes", label: "Outcomes & Funnel", icon: BarChart3 },
-            { id: "attendance", label: "Session Attendance", icon: CalendarCheck },
-            { id: "mentors", label: "Mentor Performance", icon: UserCheck },
-            { id: "ledger", label: "Completion Ledger", icon: Award },
+            { id: "outcomes", label: "Progress & Scores", icon: BarChart3 },
+            { id: "attendance", label: "Mentoring Sessions", icon: CalendarCheck },
+            { id: "mentors", label: "Mentor Follow-up", icon: UserCheck },
+            { id: "ledger", label: "Mentee Results", icon: Award },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -499,7 +499,7 @@ export function FacilityAdminReportsView({
               key={tab.id}
               type="button"
               onClick={() => handleTabChange(tab.id)}
-              className={`px-4 py-2.5 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer flex items-center gap-2 ${
+              className={`px-3 sm:px-4 py-2.5 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer flex items-center gap-1.5 sm:gap-2 ${
                 activeTab === tab.id
                   ? "border-[#194611] text-[#194611] bg-emerald-50/50"
                   : "border-transparent text-gray-500 hover:text-gray-900 hover:bg-gray-50"
@@ -512,32 +512,34 @@ export function FacilityAdminReportsView({
         })}
       </div>
 
-      {/* 4. SINGLE-ROW FACILITY FILTER BAR */}
-      <div className="bg-white rounded-xl border border-gray-200 px-3 py-2.5 shadow-xs flex items-center justify-between gap-2 overflow-x-auto">
-        <div className="flex items-center gap-2 shrink-0">
-          <input
-            type="date"
-            value={dateFrom}
-            max={dateTo || undefined}
-            onChange={(e) => setDateFrom(e.target.value)}
-            aria-label="Date from"
-            className="h-8 px-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700"
-          />
-          <span className="text-xs text-gray-400">–</span>
-          <input
-            type="date"
-            value={dateTo}
-            min={dateFrom || undefined}
-            onChange={(e) => setDateTo(e.target.value)}
-            aria-label="Date to"
-            className="h-8 px-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700"
-          />
+      {/* 4. RESPONSIVE FACILITY FILTER BAR */}
+      <div className="bg-white rounded-xl border border-gray-200 px-3 py-2.5 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="flex items-center gap-1.5 w-full sm:w-auto">
+            <input
+              type="date"
+              value={dateFrom}
+              max={dateTo || undefined}
+              onChange={(e) => setDateFrom(e.target.value)}
+              aria-label="Date from"
+              className="h-8 px-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700 flex-1 min-w-0 sm:flex-none"
+            />
+            <span className="text-xs text-gray-400 shrink-0">–</span>
+            <input
+              type="date"
+              value={dateTo}
+              min={dateFrom || undefined}
+              onChange={(e) => setDateTo(e.target.value)}
+              aria-label="Date to"
+              className="h-8 px-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700 flex-1 min-w-0 sm:flex-none"
+            />
+          </div>
 
           {cycles.length > 0 && (
             <select
               value={cycleId}
               onChange={(e) => setCycleId(e.target.value)}
-              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer max-w-[160px]"
+              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer w-full sm:w-auto sm:max-w-[160px]"
             >
               <option value="ALL">All Cycles</option>
               {cycles.map((c) => (
@@ -552,7 +554,7 @@ export function FacilityAdminReportsView({
             <select
               value={thematicAreaId}
               onChange={(e) => setThematicAreaId(e.target.value)}
-              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer max-w-[180px]"
+              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer w-full sm:w-auto sm:max-w-[180px]"
             >
               <option value="ALL">All Thematic Areas</option>
               {thematicAreas.map((a) => (
@@ -567,7 +569,7 @@ export function FacilityAdminReportsView({
             <select
               value={mentorId}
               onChange={(e) => setMentorId(e.target.value)}
-              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer max-w-[160px]"
+              className="h-8 pl-2.5 pr-7 bg-gray-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 cursor-pointer w-full sm:w-auto sm:max-w-[160px]"
             >
               <option value="ALL">All Mentors</option>
               {mentors.map((m) => (
@@ -579,7 +581,7 @@ export function FacilityAdminReportsView({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center justify-end gap-2 shrink-0">
           {isRefreshing && (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[#194611]" />
           )}
@@ -650,10 +652,10 @@ export function FacilityAdminReportsView({
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-100">
               <div>
                 <h3 className="text-sm font-bold text-gray-900">
-                  Aggregate Lift &amp; OSCE Performance
+                  Score Improvement &amp; Practical Results
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Mean knowledge lift, OSCE score, and pass/cert-ready rate grouped by cycle or thematic area.
+                  Average pre-to-post exam gain, practical score, and pass rate by cycle or thematic area.
                 </p>
               </div>
               <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
@@ -681,7 +683,7 @@ export function FacilityAdminReportsView({
 
             {liftTrends.items.length === 0 ? (
               <p className="text-xs text-gray-400 py-8 text-center">
-                No lift trend data recorded for the selected filters.
+                No score improvement data recorded for the selected filters.
               </p>
             ) : (
               <div className="overflow-x-auto">
@@ -691,10 +693,10 @@ export function FacilityAdminReportsView({
                       <th className="px-3 py-2.5">
                         {liftGroupBy === "cycle" ? "Cycle" : "Thematic Area"}
                       </th>
-                      <th className="px-3 py-2.5 text-right">Assessments</th>
-                      <th className="px-3 py-2.5 text-right">Knowledge Lift</th>
-                      <th className="px-3 py-2.5 text-right">Avg OSCE</th>
-                      <th className="px-3 py-2.5 text-right">Pass / Cert Ready</th>
+                      <th className="px-3 py-2.5 text-right">Paired Exams</th>
+                      <th className="px-3 py-2.5 text-right">Score Gain</th>
+                      <th className="px-3 py-2.5 text-right">Avg. Practical</th>
+                      <th className="px-3 py-2.5 text-right">Pass Rate</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
@@ -731,17 +733,17 @@ export function FacilityAdminReportsView({
               <FunnelStageList
                 stages={funnel.funnel}
                 cohortSize={funnel.cohort_size}
-                title="Facility Stage Bottlenecks & Funnel"
-                subtitle="Paired → Pre-Exam Done → Modules Complete → Post-Exam Done → OSCE Evaluated → Cert-Ready"
+                title="Where Mentees Are in Training"
+                subtitle="Step-by-step progress from getting a mentor to finishing all evaluations."
               />
               {funnel.stalled_mentee_count > 0 && (
                 <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
                   <span>
                     <strong>{funnel.stalled_mentee_count}</strong> mentee
-                    {funnel.stalled_mentee_count === 1 ? "" : "s"} currently stalled
+                    {funnel.stalled_mentee_count === 1 ? " has" : "s have"} not moved forward recently
                     {funnel.avg_days_waiting_stalled !== null
-                      ? ` (avg ${fmtNum(funnel.avg_days_waiting_stalled, 1)} days waiting)`
+                      ? ` (waiting an average of ${fmtNum(funnel.avg_days_waiting_stalled, 1)} days)`
                       : ""}
                     .
                   </span>
@@ -753,16 +755,16 @@ export function FacilityAdminReportsView({
             <div className="lg:col-span-6 bg-white rounded-xl border border-gray-200 p-5 shadow-xs space-y-4">
               <div className="pb-3 border-b border-gray-100">
                 <h3 className="text-sm font-bold text-gray-900">
-                  Thematic Area Outcome &amp; Score-Band Rollup
+                  Results by Thematic Area
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Pass rate, completion rate, and score-band distribution per thematic area.
+                  Pass rate, completion rate, and how many mentees scored in each range.
                 </p>
               </div>
 
               {departmentRollup.items.length === 0 ? (
                 <p className="text-xs text-gray-400 py-8 text-center">
-                  No rollup items recorded for the selected filters.
+                  No results recorded for the selected filters.
                 </p>
               ) : (
                 <div className="overflow-x-auto">
@@ -771,9 +773,9 @@ export function FacilityAdminReportsView({
                       <tr className="border-b border-gray-200 bg-gray-50/60 text-[11px] font-bold uppercase tracking-wider text-gray-500">
                         <th className="px-3 py-2.5">Thematic Area</th>
                         <th className="px-3 py-2.5 text-right">Mentees</th>
-                        <th className="px-3 py-2.5 text-right">Pass</th>
-                        <th className="px-3 py-2.5 text-right">Complete</th>
-                        <th className="px-3 py-2.5 text-right">Score Bands (0–49 / 50–69 / 70–84 / 85–100)</th>
+                        <th className="px-3 py-2.5 text-right">Pass Rate</th>
+                        <th className="px-3 py-2.5 text-right">Completed</th>
+                        <th className="px-3 py-2.5 text-right">Score Ranges (0–49 / 50–69 / 70–84 / 85–100)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
@@ -825,14 +827,14 @@ export function FacilityAdminReportsView({
             <div className="lg:col-span-5 bg-white rounded-xl border border-gray-200 p-5 shadow-xs space-y-4">
               <div className="pb-3 border-b border-gray-100">
                 <h3 className="text-sm font-bold text-gray-900">
-                  Attendance by Modality
+                  Session Outcomes
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Completed, cancelled, and missed session counts across formats.
+                  How many scheduled mentoring sessions were held, cancelled, or missed.
                 </p>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5 text-center">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-center">
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
                   <p className="text-[11px] text-[#194611] font-semibold">Completed</p>
                   <p className="text-xl font-bold text-[#194611] mt-1">
@@ -877,13 +879,13 @@ export function FacilityAdminReportsView({
 
             {/* Adherence Over Time */}
             <div className="lg:col-span-7 bg-white rounded-xl border border-gray-200 p-5 shadow-xs space-y-4">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-gray-100">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-100">
                 <div>
                   <h3 className="text-sm font-bold text-gray-900">
-                    Session Adherence Over Time
+                    Session Attendance Over Time
                   </h3>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    Scheduled vs completed sessions and adherence percentage.
+                    Scheduled vs. completed sessions by month or quarter.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -927,11 +929,11 @@ export function FacilityAdminReportsView({
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-gray-200 bg-gray-50/60 text-[11px] font-bold uppercase tracking-wider text-gray-500">
-                        <th className="px-3 py-2.5">Period</th>
+                        <th className="px-3 py-2.5">Month / Quarter</th>
                         <th className="px-3 py-2.5 text-right">Scheduled</th>
                         <th className="px-3 py-2.5 text-right">Completed</th>
                         <th className="px-3 py-2.5 text-right">Missed</th>
-                        <th className="px-3 py-2.5 text-right">Adherence</th>
+                        <th className="px-3 py-2.5 text-right">Attendance Rate</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
@@ -965,7 +967,7 @@ export function FacilityAdminReportsView({
           <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xs">
             <div className="px-4 py-3 bg-gray-50/70 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-gray-700">
-                Session Attendance Metadata Log ({attendanceLogData.meta.total} sessions)
+                All Mentoring Sessions ({attendanceLogData.meta.total} sessions)
               </span>
               <TableSearchInput
                 value={search}
@@ -990,7 +992,7 @@ export function FacilityAdminReportsView({
                     <th className="px-4 py-3">Mentee</th>
                     <th className="px-4 py-3">Format</th>
                     <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3 text-right">Duration</th>
+                    <th className="px-4 py-3 text-right">Length</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -1040,7 +1042,7 @@ export function FacilityAdminReportsView({
         <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xs">
           <div className="px-4 py-3 bg-gray-50/70 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-gray-700">
-              Mentor Execution &amp; Turnaround ({mentorPerfData.meta.total} mentors)
+              Mentor Activity &amp; Response Speed ({mentorPerfData.meta.total} mentors)
             </span>
             <TableSearchInput
               value={search}
@@ -1061,7 +1063,7 @@ export function FacilityAdminReportsView({
                       onSort={handleMentorSort}
                     />
                   </th>
-                  <th className="px-4 py-3 text-right">Sessions</th>
+                  <th className="px-4 py-3 text-right">Sessions Held</th>
                   <th className="px-4 py-3 text-right">
                     <SortableHeader
                       label="Session Rate"
@@ -1072,11 +1074,11 @@ export function FacilityAdminReportsView({
                       align="right"
                     />
                   </th>
-                  <th className="px-4 py-3 text-right">Avg Days Unlock Post-Exam</th>
-                  <th className="px-4 py-3 text-right">Avg Days Review OSCE</th>
+                  <th className="px-4 py-3 text-right">Days to Unlock Post-Exam</th>
+                  <th className="px-4 py-3 text-right">Days to Grade Practical</th>
                   <th className="px-4 py-3 text-right">
                     <SortableHeader
-                      label="Overdue Actions"
+                      label="Overdue Tasks"
                       field="overdue_action_count"
                       activeSort={mentorSort}
                       order={mentorOrder}
@@ -1104,12 +1106,12 @@ export function FacilityAdminReportsView({
                       </td>
                       <td className="px-4 py-3 text-right text-gray-700">
                         {row.avg_days_to_unlock_post_exam !== null
-                          ? `${fmtNum(row.avg_days_to_unlock_post_exam, 1)}d`
+                          ? `${fmtNum(row.avg_days_to_unlock_post_exam, 1)} days`
                           : "—"}
                       </td>
                       <td className="px-4 py-3 text-right text-gray-700">
                         {row.avg_days_to_review_osce !== null
-                          ? `${fmtNum(row.avg_days_to_review_osce, 1)}d`
+                          ? `${fmtNum(row.avg_days_to_review_osce, 1)} days`
                           : "—"}
                       </td>
                       <td className="px-4 py-3 text-right">
@@ -1147,7 +1149,7 @@ export function FacilityAdminReportsView({
         <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xs">
           <div className="px-4 py-3 bg-gray-50/70 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-gray-700">
-              Facility Completion &amp; Remediation Ledger ({ledgerData.meta.total} records)
+              Mentee Completion &amp; Status ({ledgerData.meta.total} records)
             </span>
             <TableSearchInput
               value={search}
@@ -1172,7 +1174,7 @@ export function FacilityAdminReportsView({
                   <th className="px-4 py-3">Cycle</th>
                   <th className="px-4 py-3">Thematic Area</th>
                   <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Completion Date</th>
+                  <th className="px-4 py-3">Finished On</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">

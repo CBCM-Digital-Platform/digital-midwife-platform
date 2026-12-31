@@ -40,7 +40,7 @@ export function ChapterCard({ chapter }: { chapter: Chapter }) {
                 ✓ Completed 100%
             </span>
         ) : chapter.status === "ACTIVE" ? (
-            <div className="min-w-[200px] text-right">
+            <div className="w-full sm:w-auto sm:min-w-[200px] text-left sm:text-right">
                 <p className="text-xs font-medium text-gray-700">
                     {done} of {total} Materials
                     {openModule && ` (${pctOf(openModule.lessonsDone, openModule.lessonsTotal)}% on Module ${openModule.number})`}

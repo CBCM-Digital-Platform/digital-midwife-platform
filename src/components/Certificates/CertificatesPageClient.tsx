@@ -323,7 +323,7 @@ export function CertificatesPageClient({
                     </Badge>
                   </CardHeader>
                   <CardContent className="p-4 space-y-3 text-xs">
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div className="rounded-lg border border-gray-100 bg-gray-50/70 p-2.5">
                         <p className="text-[10px] font-semibold uppercase text-gray-500">
                           Post-Test
