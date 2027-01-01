@@ -1,7 +1,17 @@
 "use client";
 
-import React from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Loader2,
+  Search,
+} from "lucide-react";
 import type {
   ReportFunnelStage,
   ReportPaginationMeta,
@@ -342,6 +352,85 @@ export function TableSearchInput({
         placeholder={placeholder}
         className="w-full pl-8 pr-3 py-1.5 bg-white border border-gray-200 rounded-lg text-xs placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#194611]/20 focus:border-[#194611]"
       />
+    </div>
+  );
+}
+
+/** Single dropdown button that immediately exports the chosen report as CSV. */
+export function ReportExportMenu<T extends string>({
+  options,
+  isExporting,
+  onExport,
+}: {
+  options: Array<{ value: T; label: string }>;
+  isExporting: boolean;
+  onExport: (value: T) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (!containerRef.current?.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="relative" ref={containerRef}>
+      <button
+        type="button"
+        disabled={isExporting}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold transition cursor-pointer disabled:opacity-60"
+      >
+        {isExporting ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <Download className="h-3.5 w-3.5" />
+        )}
+        <span>{isExporting ? "Exporting..." : "Export CSV"}</span>
+        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 mt-1.5 w-60 rounded-xl border border-gray-200 bg-white py-1.5 shadow-lg z-40"
+        >
+          <p className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-gray-400">
+            Download Report as CSV
+          </p>
+          {options.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onExport(opt.value);
+              }}
+              className="w-full px-3 py-2 text-left text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-[#194611] flex items-center justify-between gap-2 transition cursor-pointer"
+            >
+              <span>{opt.label}</span>
+              <Download className="h-3 w-3 text-gray-400 shrink-0" />
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

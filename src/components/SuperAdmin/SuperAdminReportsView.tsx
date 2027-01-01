@@ -8,7 +8,6 @@ import {
   Building2,
   CheckCircle2,
   Clock,
-  Download,
   Loader2,
   RotateCcw,
   TrendingUp,
@@ -39,6 +38,7 @@ import { StatCard } from "@/components/common/StatCard";
 import {
   FunnelStageList,
   PaginationBar,
+  ReportExportMenu,
   SortableHeader,
   TableSearchInput,
   TrendSeriesTable,
@@ -89,8 +89,6 @@ export function SuperAdminReportsView({
   const [fetchError, setFetchError] = useState<string | null>(null);
 
   // Shared Admin Report Filters
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
   const [region, setRegion] = useState<string>("ALL");
   const [facilityId, setFacilityId] = useState<string>("ALL");
   const [thematicAreaId, setThematicAreaId] = useState<string>("ALL");
@@ -116,8 +114,6 @@ export function SuperAdminReportsView({
   const [ledgerOrder, setLedgerOrder] = useState<SortOrder>("asc");
 
   // Export state
-  const [exportType, setExportType] =
-    useState<AdminExportType>("certification_ledger");
   const [isExporting, setIsExporting] = useState(false);
 
   const isFirstRender = useRef(true);
@@ -147,15 +143,13 @@ export function SuperAdminReportsView({
 
   const activeFilters: AdminReportFilters = useMemo(
     () => ({
-      date_from: dateFrom || undefined,
-      date_to: dateTo || undefined,
       region: region !== "ALL" ? region : undefined,
       facility_id: facilityId !== "ALL" ? Number(facilityId) : undefined,
       thematic_area_id:
         thematicAreaId !== "ALL" ? Number(thematicAreaId) : undefined,
       search: search.trim() || undefined,
     }),
-    [dateFrom, dateTo, region, facilityId, thematicAreaId, search]
+    [region, facilityId, thematicAreaId, search]
   );
 
   // Re-fetch full bundle helper (shared across filter updates, manual refresh, and SSR recovery)
@@ -253,11 +247,14 @@ export function SuperAdminReportsView({
   ) => {
     setFetchError(null);
     try {
-      const next = await getAdminFacilityComparison(activeFilters, {
-        page,
-        sort,
-        order,
-      });
+      const next = await getAdminFacilityComparison(
+        { ...activeFilters, facility_id: undefined },
+        {
+          page,
+          sort,
+          order,
+        }
+      );
       setComparisonData(next);
     } catch (err) {
       setFetchError(
@@ -302,12 +299,12 @@ export function SuperAdminReportsView({
     void loadLedgerPage(1, field, nextOrder);
   };
 
-  const handleExportCsv = async () => {
+  const handleExportCsv = async (selectedType: AdminExportType) => {
     setIsExporting(true);
     setFetchError(null);
     try {
-      const blob = await exportAdminReportCsv(exportType, activeFilters);
-      triggerCsvDownload(blob, `admin-${exportType}-report.csv`);
+      const blob = await exportAdminReportCsv(selectedType, activeFilters);
+      triggerCsvDownload(blob, `admin-${selectedType}-report.csv`);
     } catch (err) {
       setFetchError(
         err instanceof Error ? err.message : "Failed to export CSV report."
@@ -323,8 +320,6 @@ export function SuperAdminReportsView({
   };
 
   const handleResetFilters = () => {
-    setDateFrom("");
-    setDateTo("");
     setRegion("ALL");
     setFacilityId("ALL");
     setThematicAreaId("ALL");
@@ -341,33 +336,11 @@ export function SuperAdminReportsView({
         title="Program Reports"
         description="Track mentee learning progress, exam pass rates, facility performance, and certification across all facilities."
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={exportType}
-              onChange={(e) => setExportType(e.target.value as AdminExportType)}
-              aria-label="Export report dataset"
-              className="h-8 rounded-lg border border-gray-200 bg-white pl-3 pr-8 text-xs font-medium text-gray-800 outline-none cursor-pointer"
-            >
-              {EXPORT_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={isExporting}
-              onClick={() => void handleExportCsv()}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold transition cursor-pointer disabled:opacity-60"
-            >
-              {isExporting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
-              )}
-              <span>Export CSV</span>
-            </button>
-          </div>
+          <ReportExportMenu
+            options={EXPORT_OPTIONS}
+            isExporting={isExporting}
+            onExport={(type) => void handleExportCsv(type)}
+          />
         }
       />
 
@@ -447,26 +420,6 @@ export function SuperAdminReportsView({
       {/* 4. RESPONSIVE REPORT FILTER BAR */}
       <div className="bg-white rounded-xl border border-gray-200 px-3 py-2.5 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <div className="flex items-center gap-1.5 w-full sm:w-auto">
-            <input
-              type="date"
-              value={dateFrom}
-              max={dateTo || undefined}
-              onChange={(e) => setDateFrom(e.target.value)}
-              aria-label="Date from"
-              className="h-8 px-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700 flex-1 min-w-0 sm:flex-none"
-            />
-            <span className="text-xs text-gray-400 shrink-0">–</span>
-            <input
-              type="date"
-              value={dateTo}
-              min={dateFrom || undefined}
-              onChange={(e) => setDateTo(e.target.value)}
-              aria-label="Date to"
-              className="h-8 px-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700 flex-1 min-w-0 sm:flex-none"
-            />
-          </div>
-
           {activeTab !== "comparison" && filteredFacilities.length > 0 && (
             <select
               value={facilityId}

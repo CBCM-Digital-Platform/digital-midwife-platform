@@ -509,12 +509,15 @@ export async function getAdminReportsBundle(
     ),
     capture(
       "facility-comparison",
-      getAdminFacilityComparison(filters, {
-        page: options.facilityPage ?? 1,
-        sort: options.facilitySort,
-        order: options.facilityOrder ?? "asc",
-        token: options.token,
-      }),
+      getAdminFacilityComparison(
+        { ...filters, facility_id: undefined },
+        {
+          page: options.facilityPage ?? 1,
+          sort: options.facilitySort,
+          order: options.facilityOrder ?? "asc",
+          token: options.token,
+        }
+      ),
       { items: [], meta: DEFAULT_META }
     ),
     capture(

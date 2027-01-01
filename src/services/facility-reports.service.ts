@@ -415,12 +415,15 @@ export async function getFacilityReportsBundle(
     ),
     capture(
       "mentor-performance",
-      getFacilityMentorPerformance(filters, {
-        page: options.mentorPage ?? 1,
-        sort: options.mentorSort,
-        order: options.mentorOrder ?? "asc",
-        token: options.token,
-      }),
+      getFacilityMentorPerformance(
+        { ...filters, mentor_id: undefined },
+        {
+          page: options.mentorPage ?? 1,
+          sort: options.mentorSort,
+          order: options.mentorOrder ?? "asc",
+          token: options.token,
+        }
+      ),
       { items: [], meta: DEFAULT_META }
     ),
     capture(

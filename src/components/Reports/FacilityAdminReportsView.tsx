@@ -7,7 +7,6 @@ import {
   BarChart3,
   CalendarCheck,
   CheckCircle2,
-  Download,
   Loader2,
   RotateCcw,
   TrendingUp,
@@ -44,6 +43,7 @@ import { StatCard } from "@/components/common/StatCard";
 import {
   FunnelStageList,
   PaginationBar,
+  ReportExportMenu,
   SortableHeader,
   TableSearchInput,
   TrendSeriesTable,
@@ -111,8 +111,6 @@ export function FacilityAdminReportsView({
   const [fetchError, setFetchError] = useState<string | null>(null);
 
   // Facility-scoped filter controls
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
   const [cycleId, setCycleId] = useState("ALL");
   const [thematicAreaId, setThematicAreaId] = useState("ALL");
   const [mentorId, setMentorId] = useState("ALL");
@@ -143,16 +141,12 @@ export function FacilityAdminReportsView({
   const [ledgerSort, setLedgerSort] = useState<string | undefined>(undefined);
   const [ledgerOrder, setLedgerOrder] = useState<SortOrder>("asc");
 
-  const [exportType, setExportType] =
-    useState<FacilityExportType>("completion_ledger");
   const [isExporting, setIsExporting] = useState(false);
 
   const isFirstRender = useRef(true);
 
   const activeFilters: FacilityReportFilters = useMemo(
     () => ({
-      date_from: dateFrom || undefined,
-      date_to: dateTo || undefined,
       cycle_id: cycleId !== "ALL" ? Number(cycleId) : undefined,
       thematic_area_id:
         thematicAreaId !== "ALL" ? Number(thematicAreaId) : undefined,
@@ -160,7 +154,7 @@ export function FacilityAdminReportsView({
       session_format: sessionFormat,
       search: search.trim() || undefined,
     }),
-    [dateFrom, dateTo, cycleId, thematicAreaId, mentorId, sessionFormat, search]
+    [cycleId, thematicAreaId, mentorId, sessionFormat, search]
   );
 
   const refreshBundle = async (filters: FacilityReportFilters) => {
@@ -288,11 +282,14 @@ export function FacilityAdminReportsView({
   ) => {
     setFetchError(null);
     try {
-      const next = await getFacilityMentorPerformance(activeFilters, {
-        page,
-        sort,
-        order,
-      });
+      const next = await getFacilityMentorPerformance(
+        { ...activeFilters, mentor_id: undefined },
+        {
+          page,
+          sort,
+          order,
+        }
+      );
       setMentorPerfData(next);
     } catch (err) {
       setFetchError(
@@ -337,12 +334,12 @@ export function FacilityAdminReportsView({
     void loadLedgerPage(1, field, nextOrder);
   };
 
-  const handleExportCsv = async () => {
+  const handleExportCsv = async (selectedType: FacilityExportType) => {
     setIsExporting(true);
     setFetchError(null);
     try {
-      const blob = await exportFacilityReportCsv(exportType, activeFilters);
-      triggerCsvDownload(blob, `facility-${exportType}-report.csv`);
+      const blob = await exportFacilityReportCsv(selectedType, activeFilters);
+      triggerCsvDownload(blob, `facility-${selectedType}-report.csv`);
     } catch (err) {
       setFetchError(
         err instanceof Error ? err.message : "Failed to export facility CSV."
@@ -358,8 +355,6 @@ export function FacilityAdminReportsView({
   };
 
   const handleResetFilters = () => {
-    setDateFrom("");
-    setDateTo("");
     setCycleId("ALL");
     setThematicAreaId("ALL");
     setMentorId("ALL");
@@ -387,33 +382,11 @@ export function FacilityAdminReportsView({
             : "Track mentee progress, mentoring sessions, mentor follow-up, and results at your facility."
         }
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={exportType}
-              onChange={(e) => setExportType(e.target.value as FacilityExportType)}
-              aria-label="Export facility report dataset"
-              className="h-8 rounded-lg border border-gray-200 bg-white pl-3 pr-8 text-xs font-medium text-gray-800 outline-none cursor-pointer"
-            >
-              {EXPORT_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={isExporting}
-              onClick={() => void handleExportCsv()}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#194611] hover:bg-[#12330c] text-white text-xs font-semibold transition cursor-pointer disabled:opacity-60"
-            >
-              {isExporting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
-              )}
-              <span>Export CSV</span>
-            </button>
-          </div>
+          <ReportExportMenu
+            options={EXPORT_OPTIONS}
+            isExporting={isExporting}
+            onExport={(type) => void handleExportCsv(type)}
+          />
         }
       />
 
@@ -515,26 +488,6 @@ export function FacilityAdminReportsView({
       {/* 4. RESPONSIVE FACILITY FILTER BAR */}
       <div className="bg-white rounded-xl border border-gray-200 px-3 py-2.5 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <div className="flex items-center gap-1.5 w-full sm:w-auto">
-            <input
-              type="date"
-              value={dateFrom}
-              max={dateTo || undefined}
-              onChange={(e) => setDateFrom(e.target.value)}
-              aria-label="Date from"
-              className="h-8 px-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700 flex-1 min-w-0 sm:flex-none"
-            />
-            <span className="text-xs text-gray-400 shrink-0">–</span>
-            <input
-              type="date"
-              value={dateTo}
-              min={dateFrom || undefined}
-              onChange={(e) => setDateTo(e.target.value)}
-              aria-label="Date to"
-              className="h-8 px-2.5 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700 flex-1 min-w-0 sm:flex-none"
-            />
-          </div>
-
           {cycles.length > 0 && (
             <select
               value={cycleId}
